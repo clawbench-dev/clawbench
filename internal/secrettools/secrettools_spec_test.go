@@ -446,3 +446,10 @@ func TestSecretRunRefusesAnUnknownName(t *testing.T) {
 	require.True(t, res.IsError)
 	assert.Contains(t, res.Text, "NOPE")
 }
+
+// Both network/shell tools require the exec capability: a run without exec must
+// not get a credential-filling HTTP or shell escape hatch.
+func TestSecretToolsRequireExecCapability(t *testing.T) {
+	assert.Equal(t, "exec", (httpTool{}).RequiredCapability())
+	assert.Equal(t, "exec", (runTool{}).RequiredCapability())
+}

@@ -52,7 +52,7 @@
           <div class="dlg-actions">
             <button
               v-if="dlg.state.value.type === 'prompt' && dlg.state.value.generateText"
-              class="fbtn dlg-generate"
+              class="fbtn fbtn--lg dlg-generate"
               :disabled="generating"
               @click="handleGenerate"
             >
@@ -62,17 +62,17 @@
             </button>
             <button
               v-if="dlg.state.value.extraText && dlg.state.value.type !== 'alert'"
-              class="fbtn fbtn-danger dlg-extra"
+              class="fbtn fbtn--lg fbtn-danger dlg-extra"
               :class="{ 'dlg-extra-primed': extraPrimed }"
               @click="handleExtraClick"
             >{{ extraPrimed ? (dlg.state.value.extraPrimedText || t('common.confirm')) : dlg.state.value.extraText }}</button>
             <button
               v-if="dlg.state.value.type !== 'alert'"
-              class="fbtn dlg-cancel"
+              class="fbtn fbtn--lg dlg-cancel"
               @click="handleCancel"
             >{{ dlg.state.value.cancelText || t('common.cancel') }}</button>
             <button
-              class="fbtn dlg-ok"
+              class="fbtn fbtn--lg dlg-ok"
               :class="dlg.state.value.dangerous ? 'fbtn-danger' : 'fbtn-primary'"
               @click="handleConfirm"
             >{{ dlg.state.value.confirmText || (dlg.state.value.type === 'alert' ? t('common.ok') : t('common.confirm')) }}</button>

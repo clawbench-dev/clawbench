@@ -22,7 +22,7 @@
           v-for="opt in options"
           :key="opt.id"
           type="button"
-          class="fbtn confirm-card__option"
+          class="fbtn fbtn--lg confirm-card__option"
           :class="optionClass(opt)"
           :disabled="busy || expired"
           @click="choose(opt.id)"

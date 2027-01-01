@@ -160,7 +160,7 @@ func TestSubagent_FreshContextAndNarrowedPolicy(t *testing.T) {
 	childRun := (&taskTool{r: &runner{spec: Spec{
 		PriorContextTokens: 900_000,
 		PromptParts:        []llm.Part{{Image: &llm.Image{MediaType: "image/png", Data: []byte("parent image")}}},
-	}}}).childSpec("find the file", 1)
+	}}}).childSpec("find the file", 1, nil)
 	if childRun.PriorContextTokens != 0 {
 		t.Fatalf("the child must not inherit the parent's context measurement, got %d", childRun.PriorContextTokens)
 	}

@@ -68,6 +68,15 @@ export function registerIdentityUpdaters(opts: {
 }
 
 // Singleton state — shared across the whole app
+export interface DelegationModel {
+  /** 模型 id（带提供商范围，如 "p12:gpt-4o-mini"），也是 task 的 model 参数值。 */
+  model: string
+  /** 用户写的使用条件；和 model 都填了才生效。 */
+  prompt: string
+  /** 这个委派模型的思考深度：'' / 'auto' = 自动，另有 low / medium / high。 */
+  thinkingEffort?: string
+}
+
 export interface AgentRecord {
   id: string
   name: string
@@ -82,6 +91,8 @@ export interface AgentRecord {
   specialty?: string
   models?: Array<{ id: string; name: string; default: boolean; price?: ModelPrice; credits?: string; provider?: string; providerId?: number }>
   preferredModel?: string
+  /** 委派模型：子任务可以换用的模型，每条带一段「什么情况下用它」。 */
+  delegationModels?: DelegationModel[]
   thinkingEffort?: string
   thinkingEffortLevels?: string[]
   preferredThinkingEffort?: string

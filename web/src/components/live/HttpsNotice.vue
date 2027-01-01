@@ -8,7 +8,6 @@
       <div class="https-notice__actions">
         <button
           class="fbtn fbtn-primary"
-          :class="{ 'fbtn-sm': variant === 'banner' }"
           type="button"
           data-action="https-notice-generate"
           :disabled="busy !== 'idle'"
@@ -19,7 +18,6 @@
         <button
           v-if="needsForce"
           class="fbtn fbtn-danger"
-          :class="{ 'fbtn-sm': variant === 'banner' }"
           type="button"
           data-action="https-notice-force"
           :disabled="busy !== 'idle'"
@@ -250,14 +248,6 @@ function httpsFallback(): string {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-4);
-}
-
-/* The banner is a strip, not a dialog footer: a full-height pill would read as
-   the panel's primary action and push the list down. */
-.fbtn-sm {
-  height: calc(26 * var(--dp));
-  padding: 0 var(--space-5);
-  font-size: var(--font-size-sm);
 }
 
 .https-notice__hint {

@@ -2,10 +2,13 @@ package workflow
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"clawbench/internal/ai"
 	"clawbench/internal/cardkit"
 	"clawbench/internal/cardsettle"
 	"clawbench/internal/model"
@@ -91,13 +94,13 @@ func TestHandoff_WaitsForUserWhenNodeAsks(t *testing.T) {
 
 	// s 没开「交接前问我」，自动提交一路跑过；a 开着，停在这里等用户点。
 	require.Equal(t, NodeSucceeded, run.State.NodeStatuses["s"], "没开交接前问我的节点直接往下走")
-	require.Equal(t, NodeWaitingInput, run.State.NodeStatuses["a"])
+	require.Equal(t, NodePaused, run.State.NodeStatuses["a"])
 	require.False(t, run.State.Verdicts["ea"], "点提交前不应判定出边")
 	require.Equal(t, []string{"s", "a"}, exec.calls, "后面的节点不能先跑")
 
 	row, err := latestRunNode(run.ID, "a", 0)
 	require.NoError(t, err)
-	require.Equal(t, NodeWaitingInput, row.Status)
+	require.Equal(t, NodePaused, row.Status)
 	require.Equal(t, "a 的交接", row.Output, "产出是交接卡里的交接内容")
 }
 
@@ -159,9 +162,9 @@ func TestHandoff_RoutesPickConditionalEdges(t *testing.T) {
 			node("s"), node("a"), node("b"), node("c"),
 		},
 		Edges: []Edge{
-			{ID: "e_a", From: "s", To: "a", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "命中 a"}},
-			{ID: "e_b", From: "s", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "命中 b"}},
-			{ID: "e_def", From: "s", To: "c", When: WhenSuccess, Condition: Condition{Type: ConditionNone}, Default: true},
+			{ID: "e_a", From: "s", To: "a", Condition: Condition{Type: ConditionPrompt, Prompt: "命中 a"}},
+			{ID: "e_b", From: "s", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "命中 b"}},
+			{ID: "e_def", From: "s", To: "c", Condition: Condition{Type: ConditionNone}, Default: true},
 		},
 	}.normalized()
 	run := &Run{ID: "r_route", WorkflowID: "wf", WorkflowName: "路由", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes), Unattended: true}
@@ -188,8 +191,8 @@ func TestHandoff_InteractiveNoCardWaits(t *testing.T) {
 		"a": {Status: NodeSucceeded, Output: "还在聊，没写交接卡"},
 	}}
 	res := runInteractive(t, run, exec)
-	require.Equal(t, RunWaitingInput, res.status, "没写交接卡说明还没聊完")
-	require.Equal(t, NodeWaitingInput, run.State.NodeStatuses["a"])
+	require.Equal(t, RunPaused, res.status, "没写交接卡说明还没聊完")
+	require.Equal(t, NodePaused, run.State.NodeStatuses["a"])
 	require.Equal(t, []string{"s", "a"}, exec.calls, "不推进下游")
 }
 
@@ -198,11 +201,11 @@ func TestSubmitHandoff_SettlesNodeAndTakesEdges(t *testing.T) {
 	useWorkflowRunDB(t)
 	require.NoError(t, createCardSettlementsTable(t))
 	g := handoffGraph()
-	run := &Run{ID: "r1", WorkflowID: "wf", WorkflowName: "交接", Snapshot: g, Status: RunWaitingInput, TotalNodes: len(g.Nodes), SessionID: "sess_run"}
-	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingInput, "b": NodePending}
+	run := &Run{ID: "r1", WorkflowID: "wf", WorkflowName: "交接", Snapshot: g, Status: RunPaused, TotalNodes: len(g.Nodes), SessionID: "sess_run"}
+	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodePaused, "b": NodePending}
 	require.NoError(t, insertRun(run))
 	require.NoError(t, insertRunNode(&RunNode{
-		RunID: "r1", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput,
+		RunID: "r1", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodePaused,
 		SessionID: "node_a", MessageID: 1,
 	}))
 	insertNodeMessage(t, "node_a", handoffBlock("card-1", "a 的交接", "ea"))
@@ -231,11 +234,11 @@ func TestSubmitHandoff_SchedulesDownstreamInsteadOfSkipping(t *testing.T) {
 	useFakeAgents(t)
 	quietStreamsAll(t)
 	g := handoffGraph() // s → a → b（a 开着「交接前问我」）
-	run := &Run{ID: "r_go", WorkflowID: "wf", WorkflowName: "交接", Snapshot: g, Status: RunWaitingInput, TotalNodes: len(g.Nodes), SessionID: "sess_run"}
-	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingInput, "b": NodePending}
+	run := &Run{ID: "r_go", WorkflowID: "wf", WorkflowName: "交接", Snapshot: g, Status: RunPaused, TotalNodes: len(g.Nodes), SessionID: "sess_run"}
+	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodePaused, "b": NodePending}
 	require.NoError(t, insertRun(run))
 	require.NoError(t, insertRunNode(&RunNode{
-		RunID: "r_go", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput,
+		RunID: "r_go", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodePaused,
 		SessionID: "node_a", MessageID: 1,
 	}))
 	insertNodeMessage(t, "node_a", handoffBlock("card-go", "a 的交接"))
@@ -269,11 +272,11 @@ func TestSubmitHandoff_SkippedBranchStillSkips(t *testing.T) {
 		Nodes:   []Node{node("s"), node("a"), node("b")},
 		Edges:   []Edge{edge("es", "s", "a"), edge("ea", "a", "b")},
 	}.normalized(), "a") // s → a → b，a 开着「交接前问我」
-	run := &Run{ID: "r_branch", WorkflowID: "wf", WorkflowName: "分支", Snapshot: g, Status: RunWaitingInput, TotalNodes: len(g.Nodes), SessionID: "sess_branch"}
-	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingInput, "b": NodePending}
+	run := &Run{ID: "r_branch", WorkflowID: "wf", WorkflowName: "分支", Snapshot: g, Status: RunPaused, TotalNodes: len(g.Nodes), SessionID: "sess_branch"}
+	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodePaused, "b": NodePending}
 	require.NoError(t, insertRun(run))
 	require.NoError(t, insertRunNode(&RunNode{
-		RunID: "r_branch", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput,
+		RunID: "r_branch", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodePaused,
 		SessionID: "node_a", MessageID: 1,
 	}))
 	insertNodeMessage(t, "node_a", handoffBlock("card-br", "a 的交接"))
@@ -296,14 +299,14 @@ func TestSubmitHandoff_ParallelBranchRunsAndConverges(t *testing.T) {
 		Nodes:   []Node{node("s"), node("a"), node("b"), node("c")},
 		Edges:   []Edge{edge("es", "s", "a"), edge("es2", "s", "b"), edge("ea", "a", "c"), edge("eb", "b", "c")},
 	}.normalized(), "a")
-	run := &Run{ID: "r_par", WorkflowID: "wf", WorkflowName: "汇聚", Snapshot: g, Status: RunWaitingInput, TotalNodes: len(g.Nodes), SessionID: "sess_par"}
-	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingInput, "b": NodePending, "c": NodePending}
+	run := &Run{ID: "r_par", WorkflowID: "wf", WorkflowName: "汇聚", Snapshot: g, Status: RunPaused, TotalNodes: len(g.Nodes), SessionID: "sess_par"}
+	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodePaused, "b": NodePending, "c": NodePending}
 	// s 的两条出边都已走通：b 这一支就绪，等 a 提交后一起跑、最后汇聚到 c。
 	run.State.Verdicts = map[string]bool{"es": true, "es2": true}
 	run.State.Rounds = map[string]int{"s": 0, "a": 0, "b": 0, "c": 0}
 	require.NoError(t, insertRun(run))
 	require.NoError(t, insertRunNode(&RunNode{
-		RunID: "r_par", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput,
+		RunID: "r_par", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodePaused,
 		SessionID: "node_a", MessageID: 1,
 	}))
 	insertNodeMessage(t, "node_a", handoffBlock("card-par", "a 的交接"))
@@ -326,7 +329,7 @@ func TestSubmitHandoff_RejectsWhenNotWaiting(t *testing.T) {
 	run := &Run{ID: "r2", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes), SessionID: "sess_run"}
 	require.NoError(t, insertRun(run))
 	require.NoError(t, insertRunNode(&RunNode{
-		RunID: "r2", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput, SessionID: "node_a2", MessageID: 1,
+		RunID: "r2", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodePaused, SessionID: "node_a2", MessageID: 1,
 	}))
 	insertNodeMessage(t, "node_a2", handoffBlock("card-2", "a 的交接"))
 	require.NotEmpty(t, SubmitHandoff("node_a2", "card-2"), "运行不在等交接就拒绝")
@@ -337,11 +340,11 @@ func TestSubmitHandoff_OldCardStillClickable(t *testing.T) {
 	useWorkflowRunDB(t)
 	require.NoError(t, createCardSettlementsTable(t))
 	g := handoffGraph()
-	run := &Run{ID: "r3", WorkflowID: "wf", Snapshot: g, Status: RunWaitingInput, TotalNodes: len(g.Nodes), SessionID: "sess_run"}
-	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingInput, "b": NodePending}
+	run := &Run{ID: "r3", WorkflowID: "wf", Snapshot: g, Status: RunPaused, TotalNodes: len(g.Nodes), SessionID: "sess_run"}
+	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodePaused, "b": NodePending}
 	require.NoError(t, insertRun(run))
 	require.NoError(t, insertRunNode(&RunNode{
-		RunID: "r3", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput, SessionID: "node_a3", MessageID: 1,
+		RunID: "r3", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodePaused, SessionID: "node_a3", MessageID: 1,
 	}))
 	// 两张交接卡：先一张旧的，再一张新的。
 	insertNodeMessage(t, "node_a3", handoffBlock("card-old", "旧交接", "ea"))
@@ -389,7 +392,7 @@ func TestHandoffNoteInjectedIntoPrompt(t *testing.T) {
 		Version: 1,
 		Nodes:   []Node{node("s"), node("a")},
 		Edges: []Edge{
-			{ID: "e_ok", From: "s", To: "a", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "通过时走这条"}},
+			{ID: "e_ok", From: "s", To: "a", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时走这条"}},
 		},
 	}.normalized()
 	run := &Run{ID: "r5", WorkflowID: "wf", Snapshot: g, Status: RunRunning}
@@ -435,7 +438,7 @@ func TestWaitTimeout_SettlesScheduledWaitingRun(t *testing.T) {
 
 	g := handoffGraph()
 	scheduled := &Run{
-		ID: "cron1", WorkflowID: "wf", Snapshot: g, Status: RunWaitingInput,
+		ID: "cron1", WorkflowID: "wf", Snapshot: g, Status: RunPaused,
 		Trigger: TriggerCron, SessionID: "sess_cron", ProjectPath: t.TempDir(),
 	}
 	require.NoError(t, insertRun(scheduled))
@@ -451,8 +454,8 @@ func TestWaitTimeout_SettlesScheduledWaitingRun(t *testing.T) {
 	onWaitTimeout("manual1")
 
 	gotCron, _ := getRun("cron1")
-	require.Equal(t, RunFailed, gotCron.Status)
-	require.Contains(t, gotCron.Error, "等待超时")
+	require.Equal(t, RunCancelled, gotCron.Status)
+	require.Equal(t, reasonWaitTimeout, gotCron.Error)
 
 	gotManual, _ := getRun("manual1")
 	require.Equal(t, RunRunning, gotManual.Status, "非等待态不受超时影响")
@@ -493,27 +496,27 @@ func TestSubmitHandoff_NoEdgeHitFailsNode(t *testing.T) {
 		Version: 1,
 		Nodes:   []Node{node("a"), node("b"), node("c")},
 		Edges: []Edge{
-			{ID: "e1", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
-			{ID: "e2", From: "a", To: "c", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "不通过时"}},
+			{ID: "e1", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
+			{ID: "e2", From: "a", To: "c", Condition: Condition{Type: ConditionPrompt, Prompt: "不通过时"}},
 		},
 	}.normalized()
-	run := &Run{ID: "r_noedge", WorkflowID: "wf", Snapshot: g, Status: RunWaitingInput, TotalNodes: 3, SessionID: "sess_noedge"}
-	run.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput, "b": NodePending, "c": NodePending}
+	run := &Run{ID: "r_noedge", WorkflowID: "wf", Snapshot: g, Status: RunPaused, TotalNodes: 3, SessionID: "sess_noedge"}
+	run.State.NodeStatuses = map[string]NodeStatus{"a": NodePaused, "b": NodePending, "c": NodePending}
 	require.NoError(t, insertRun(run))
 	require.NoError(t, insertRunNode(&RunNode{
-		RunID: "r_noedge", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput, SessionID: "node_noedge", MessageID: 1,
+		RunID: "r_noedge", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodePaused, SessionID: "node_noedge", MessageID: 1,
 	}))
 	insertNodeMessage(t, "node_noedge", handoffBlock("card-n1", "a 的交接")) // 没有 routes
 
 	require.Empty(t, SubmitHandoff("node_noedge", "card-n1"))
 	got, err := getRun("r_noedge")
 	require.NoError(t, err)
-	require.Equal(t, NodeFailed, got.State.NodeStatuses["a"], "没命中任何出边：节点改判失败")
+	require.Equal(t, NodePaused, got.State.NodeStatuses["a"], "没命中任何出边：节点落回已暂停")
 	require.NotEqual(t, RunRunning, got.Status, "不能留在 running 没人驱动")
 	row, err := latestRunNode("r_noedge", "a", 0)
 	require.NoError(t, err)
-	require.Equal(t, NodeFailed, row.Status)
-	require.Contains(t, row.Error, "没有命中任何出边")
+	require.Equal(t, NodePaused, row.Status)
+	require.Equal(t, reasonNoEdge, row.Error)
 }
 
 // SubmitHandoff 的终点节点（没有出边）：提交后整条运行直接判完成。
@@ -521,11 +524,11 @@ func TestSubmitHandoff_EndNodeFinishesRun(t *testing.T) {
 	useWorkflowRunDB(t)
 	require.NoError(t, createCardSettlementsTable(t))
 	g := lineGraph("a").normalized()
-	run := &Run{ID: "r_end", WorkflowID: "wf", Snapshot: g, Status: RunWaitingInput, TotalNodes: 1, SessionID: "sess_end"}
-	run.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput}
+	run := &Run{ID: "r_end", WorkflowID: "wf", Snapshot: g, Status: RunPaused, TotalNodes: 1, SessionID: "sess_end"}
+	run.State.NodeStatuses = map[string]NodeStatus{"a": NodePaused}
 	require.NoError(t, insertRun(run))
 	require.NoError(t, insertRunNode(&RunNode{
-		RunID: "r_end", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput, SessionID: "node_end", MessageID: 1,
+		RunID: "r_end", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodePaused, SessionID: "node_end", MessageID: 1,
 	}))
 	insertNodeMessage(t, "node_end", handoffBlock("card-e1", "最终结论"))
 
@@ -541,11 +544,11 @@ func TestSubmitHandoff_SettlesTheClickedCard(t *testing.T) {
 	useWorkflowRunDB(t)
 	require.NoError(t, createCardSettlementsTable(t))
 	g := lineGraph("a", "b").normalized()
-	run := &Run{ID: "r_settle", WorkflowID: "wf", Snapshot: g, Status: RunWaitingInput, TotalNodes: 2, SessionID: "sess_settle"}
-	run.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput, "b": NodePending}
+	run := &Run{ID: "r_settle", WorkflowID: "wf", Snapshot: g, Status: RunPaused, TotalNodes: 2, SessionID: "sess_settle"}
+	run.State.NodeStatuses = map[string]NodeStatus{"a": NodePaused, "b": NodePending}
 	require.NoError(t, insertRun(run))
 	require.NoError(t, insertRunNode(&RunNode{
-		RunID: "r_settle", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput, SessionID: "node_settle", MessageID: 1,
+		RunID: "r_settle", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodePaused, SessionID: "node_settle", MessageID: 1,
 	}))
 	insertNodeMessage(t, "node_settle", handoffBlock("card-s1", "a 的交接"))
 
@@ -627,8 +630,8 @@ func TestHandoff_UnattendedNudgeLoopFailsAtCap(t *testing.T) {
 		RunID: run.ID, RunNodeID: row.ID, Node: Node{ID: "a", Name: "a", Type: NodeTypeAgent, AgentID: "ag-nh", Prompt: "做一步", TimeoutSec: 60},
 		ProjectPath: project, RunSessionID: "sess_nudge", WorkflowName: "催卡", Unattended: true,
 	})
-	require.Equal(t, NodeFailed, out.Status)
-	require.Contains(t, out.Error, "没有写出交接卡")
+	require.Equal(t, NodePaused, out.Status)
+	require.Equal(t, reasonNoHandoff, out.Error)
 
 	// 催卡消息落在节点会话里：第一轮提示词 + 每催一次一条，共 1 + maxHandoffNudges。
 	// 第一轮提示词走 nodePrompt 接缝，nodeUser 里只有催卡消息：每次催一条。
@@ -636,20 +639,17 @@ func TestHandoff_UnattendedNudgeLoopFailsAtCap(t *testing.T) {
 	require.Equal(t, handoffNudgeText(), nodeUserMsgs[0], "催卡消息带交接卡的写法与示例")
 }
 
-// ── 从节点重跑（交接卡提交时运行已不在等这一步）────────────────────────────
+// ── 已暂停节点提交交接卡 ────────────────────────────────────────────────
 
 // statusPtr 返回 RunStatus 指针（runUpdate.Status 用）。
 func statusPtr(s RunStatus) *RunStatus { return &s }
 
-// rerunGraph：s → a → b（无条件边）。用于重跑用例。
-func rerunGraph() Graph { return lineGraph("s", "a", "b").normalized() }
-
-// seedFinishedRun 造一条「已经跑完」的运行：三个节点都成功（第 0 轮），各有一条节点会话。
-func seedFinishedRun(t *testing.T, runID string, g Graph) *Run {
+// seedPausedRun 造一条停在节点 a 上的运行：a 已暂停，b 待开始，运行 paused。
+func seedPausedRun(t *testing.T, runID string, g Graph) *Run {
 	t.Helper()
 	run := &Run{
-		ID: runID, WorkflowID: "wf", WorkflowName: "重跑", Snapshot: g,
-		Status: RunSucceeded, TotalNodes: len(g.Nodes), SessionID: "sess_" + runID,
+		ID: runID, WorkflowID: "wf", WorkflowName: "暂停", Snapshot: g,
+		Status: RunPaused, WaitReason: WaitReasonNode, TotalNodes: len(g.Nodes), SessionID: "sess_" + runID,
 	}
 	run.State.NodeStatuses = map[string]NodeStatus{}
 	run.State.Rounds = map[string]int{}
@@ -657,227 +657,290 @@ func seedFinishedRun(t *testing.T, runID string, g Graph) *Run {
 	run.State.Counted = map[string]bool{}
 	run.State.ensure()
 	for _, n := range g.Nodes {
-		run.State.NodeStatuses[n.ID] = NodeSucceeded
 		run.State.Rounds[n.ID] = 0
-		run.State.Counted[n.ID] = true
 	}
-	for _, e := range g.Edges {
-		run.State.Verdicts[e.ID] = true
-	}
-	require.NoError(t, insertRun(run))
 	for _, n := range g.Nodes {
-		require.NoError(t, insertRunNode(&RunNode{
-			RunID: runID, NodeID: n.ID, NodeName: n.Name, NodeType: "agent",
-			Iteration: 0, Status: NodeSucceeded, Output: n.ID + " 旧产出",
-			SessionID: "node_" + n.ID, MessageID: 1,
-			StartedAt: now(), FinishedAt: now(),
-		}))
+		run.State.NodeStatuses[n.ID] = NodePending
 	}
+	run.State.NodeStatuses["a"] = NodePaused
+	require.NoError(t, insertRun(run))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: runID, NodeID: "a", NodeName: "a", NodeType: "agent", AgentID: "claude",
+		Iteration: 0, Status: NodePaused, Error: reasonNoHandoff, SessionID: "node_a", MessageID: 1,
+		StartedAt: now(), FinishedAt: now(),
+	}))
 	return run
 }
 
-// 运行已跑完，用户回中间节点让它改，出了新交接卡并提交 → 从这一步重跑：
-// 这一步记成新的一轮，下游回成待执行并轮次 +1，运行被拉起来跑完。
-func TestRerun_FromNodeRevivesFinishedRun(t *testing.T) {
+// 暂停的节点提交交接卡 → 这一步成功、按走向往下走，运行继续跑到完成。
+func TestSubmitHandoff_PausedNodeContinuesRun(t *testing.T) {
 	useWorkflowRunDB(t)
 	require.NoError(t, createCardSettlementsTable(t))
 	useFakeAgents(t)
 	quietStreamsAll(t)
 
-	g := rerunGraph()
-	seedFinishedRun(t, "r_rerun", g)
-	insertNodeMessage(t, "node_a", handoffBlock("card-r1", "a 的新交接"))
+	g := lineGraph("a", "b").normalized()
+	seedPausedRun(t, "r_submit_paused", g)
+	insertNodeMessage(t, "node_a", handoffBlock("card-r1", "a 的交接"))
 
 	require.Empty(t, SubmitHandoff("node_a", "card-r1"))
-	done := waitRunSettled(t, "r_rerun")
+	done := waitRunSettled(t, "r_submit_paused")
 	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
-
-	// 这一步新的一轮（旧行保留）。
-	rowA, err := latestRunNode("r_rerun", "a", 1)
-	require.NoError(t, err, "这一步应有一条第 1 轮的新记录")
-	require.Equal(t, "a 的新交接", rowA.Output)
-	require.Equal(t, NodeSucceeded, rowA.Status)
-	require.Equal(t, nodeOriginRerun, rowA.Origin, "重跑起点带 origin 标记（时间线靠它认）")
-	oldA, err := latestRunNode("r_rerun", "a", 0)
-	require.NoError(t, err)
-	require.Equal(t, "a 旧产出", oldA.Output, "旧记录原样保留")
-
-	// 下游 b 重跑了一轮（第 1 轮）。
-	rows, err := listRunNodes("r_rerun")
-	require.NoError(t, err)
-	rounds := map[string][]int{}
-	for _, r := range rows {
-		rounds[r.NodeID] = append(rounds[r.NodeID], r.Iteration)
-	}
-	require.Contains(t, rounds["b"], 1, "下游 b 应重跑一轮")
-	require.NotContains(t, rounds["s"], 1, "上游 s 不重跑")
-	require.Equal(t, []int{0, 1}, rounds["a"], "a 旧行 + 新行两行")
+	require.Equal(t, NodeSucceeded, done.State.NodeStatuses["a"])
 	require.Equal(t, NodeSucceeded, done.State.NodeStatuses["b"])
-	require.Equal(t, 1, done.State.Rounds["b"])
-}
-
-// 重跑沿用下游原来的会话：下游那一步的记录带着原来的 session_id，且标记了
-// 「接着原会话」（resume=rerun）。首轮已经消费掉 resume 标记，这里验的是重跑那一轮。
-func TestRerun_DownstreamKeepsItsSession(t *testing.T) {
-	useWorkflowRunDB(t)
-	require.NoError(t, createCardSettlementsTable(t))
-	useFakeAgents(t)
-	quietStreamsAll(t)
-
-	g := rerunGraph()
-	seedFinishedRun(t, "r_sess", g)
-	// 下游的节点会话真实存在（有后端会话可续）：只有它还在，重跑才会沿用原会话。
-	for _, sid := range []string{"node_s", "node_a", "node_b"} {
-		_, err := writeExec(
-			`INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, session_type, external_session_id) VALUES (?, 1, ?, 't', 'claude', 'workflow_node', ?)`,
-			sid, fakeAIBackendName, "ext-"+sid,
-		)
-		require.NoError(t, err)
-	}
-	insertNodeMessage(t, "node_a", handoffBlock("card-s1", "a 的新交接"))
-
-	require.Empty(t, SubmitHandoff("node_a", "card-s1"))
-	done := waitRunSettled(t, "r_sess")
-	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
-
-	// 下游 b 的第 1 轮记录：会话仍是原来那条 node_b。
-	rowB, err := latestRunNode("r_sess", "b", 1)
+	rowA, err := latestRunNode("r_submit_paused", "a", 0)
 	require.NoError(t, err)
-	require.Equal(t, "node_b", rowB.SessionID, "下游沿用原来的会话")
+	require.Equal(t, "a 的交接", rowA.Output)
+	require.Equal(t, NodeSucceeded, rowA.Status)
 }
 
-// 运行正在跑（或停在别的节点等用户）：提交被拒绝，且不落结算行。
-func TestRerun_RejectedWhileRunIsBusyOrWaitingElsewhere(t *testing.T) {
+// 运行已跑完（succeeded）时提交交接卡被拒绝：没有「重跑」，要重来就新建运行。
+func TestSubmitHandoff_RejectedWhenRunFinished(t *testing.T) {
 	useWorkflowRunDB(t)
 	require.NoError(t, createCardSettlementsTable(t))
+	g := lineGraph("a", "b").normalized()
+	run := &Run{ID: "r_finished", WorkflowID: "wf", Snapshot: g, Status: RunSucceeded, TotalNodes: 2, SessionID: "sess_fin"}
+	run.State.NodeStatuses = map[string]NodeStatus{"a": NodeSucceeded, "b": NodeSucceeded}
+	run.State.Rounds = map[string]int{"a": 0, "b": 0}
+	run.State.ensure()
+	require.NoError(t, insertRun(run))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent",
+		Status: NodeSucceeded, SessionID: "node_a", MessageID: 1, StartedAt: now(), FinishedAt: now(),
+	}))
+	insertNodeMessage(t, "node_a", handoffBlock("card-f1", "a 的交接"))
+	require.NotEmpty(t, SubmitHandoff("node_a", "card-f1"), "已结束的运行不能再提交交接卡")
+	_, has := cardsettle.GetCardSettlement("node_a", "card-f1")
+	require.False(t, has, "被拒绝的提交不落结算行")
+}
 
-	g := rerunGraph()
-	seedFinishedRun(t, "r_busy", g)
-	insertNodeMessage(t, "node_a", handoffBlock("card-b1", "a 的新交接"))
-	// 运行改成正在跑。
+// 运行在跑时提交被拒绝，且不落结算行。
+func TestSubmitHandoff_RejectedWhileRunning(t *testing.T) {
+	useWorkflowRunDB(t)
+	require.NoError(t, createCardSettlementsTable(t))
+	g := lineGraph("a", "b").normalized()
+	seedPausedRun(t, "r_busy", g)
+	insertNodeMessage(t, "node_a", handoffBlock("card-b1", "a 的交接"))
 	require.NoError(t, updateRun("r_busy", runUpdate{Status: statusPtr(RunRunning)}))
 	require.NotEmpty(t, SubmitHandoff("node_a", "card-b1"), "运行还在跑时拒绝")
 	_, has := cardsettle.GetCardSettlement("node_a", "card-b1")
 	require.False(t, has, "被拒绝的提交不落结算行")
-
-	// 运行正停在别的节点（b）等用户。
-	run2 := seedFinishedRun(t, "r_wait", g)
-	run2.State.NodeStatuses["b"] = NodeWaitingInput
-	run2.Status = RunWaitingInput
-	require.NoError(t, updateRun("r_wait", runUpdate{Status: statusPtr(RunWaitingInput), State: &run2.State}))
-	insertNodeMessage(t, "node_a", handoffBlock("card-w1", "a 的新交接"))
-	require.NotEmpty(t, SubmitHandoff("node_a", "card-w1"), "运行停在别的节点时拒绝")
 }
 
-// 走向判不出来（条件边都没命中又没有默认边）：拒绝，且不落结算行。
-func TestRerun_RejectedWhenNoEdgeMatches(t *testing.T) {
+// 这一步不在暂停状态（别的节点在暂停）时拒绝。
+func TestSubmitHandoff_RejectedWhenNodeNotPaused(t *testing.T) {
 	useWorkflowRunDB(t)
 	require.NoError(t, createCardSettlementsTable(t))
+	g := lineGraph("a", "b").normalized()
+	run := seedPausedRun(t, "r_other_paused", g)
+	run.State.NodeStatuses["a"] = NodeRunning // 这一步不在暂停状态（别的节点在暂停）
+	run.State.NodeStatuses["b"] = NodePaused
+	require.NoError(t, updateRun("r_other_paused", runUpdate{State: &run.State}))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: run.ID, NodeID: "b", NodeName: "b", NodeType: "agent",
+		Status: NodePaused, Error: reasonNoHandoff, SessionID: "node_b", MessageID: 1, StartedAt: now(), FinishedAt: now(),
+	}))
+	insertNodeMessage(t, "node_a", handoffBlock("card-np", "a 的交接"))
+	require.NotEmpty(t, SubmitHandoff("node_a", "card-np"), "这一步不在暂停状态，不能提交")
+}
+
+// 走向判不出来（条件边都没命中又没有默认边）：节点落回「已暂停 · 交出的走向
+// 没有命中任何连线」，运行保持 paused，下游不启动。
+func TestSubmitHandoff_NoEdgeMatchPausesWithReason(t *testing.T) {
+	useWorkflowRunDB(t)
+	require.NoError(t, createCardSettlementsTable(t))
+	g := Graph{
+		Version: 1,
+		Nodes:   []Node{node("a"), node("b"), node("c")},
+		Edges: []Edge{
+			{ID: "e1", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
+			{ID: "e2", From: "a", To: "c", Condition: Condition{Type: ConditionPrompt, Prompt: "不通过时"}},
+		},
+	}.normalized()
+	seedPausedRun(t, "r_nomatch", g)
+	insertNodeMessage(t, "node_a", handoffBlock("card-n1", "a 的交接")) // 没写 routes
+
+	require.Empty(t, SubmitHandoff("node_a", "card-n1"))
+	run, err := getRun("r_nomatch")
+	require.NoError(t, err)
+	require.Equal(t, RunPaused, run.Status)
+	require.Equal(t, NodePaused, run.State.NodeStatuses["a"])
+	row, err := latestRunNode("r_nomatch", "a", 0)
+	require.NoError(t, err)
+	require.Equal(t, NodePaused, row.Status)
+	require.Equal(t, reasonNoEdge, row.Error)
+	require.NotEqual(t, NodeSucceeded, run.State.NodeStatuses["b"], "下游不启动")
+}
+
+// 没有默认边的节点：出边对照表不能说「都不满足就不写」——那会让模型空着写，
+// 这一步必落「走向未命中」的暂停。必须明说 routes 不能空着。
+func TestRouteTable_TellsModelToPickOneWhenNoFallback(t *testing.T) {
+	withDefault := routeSpec{prompts: []routePrompt{{edgeID: "e1", condition: "通过时"}}, fallback: true}
+	require.Contains(t, routeTable(withDefault), "都不满足就不写")
+
+	noFallback := routeSpec{prompts: []routePrompt{{edgeID: "e1", condition: "通过时"}}}
+	require.NotContains(t, routeTable(noFallback), "都不满足就不写")
+	require.Contains(t, routeTable(noFallback), "没有默认边")
+	require.Contains(t, routeTable(noFallback), "不能空着")
+
+	// 交接卡说明里的 routes 那句也跟着变。
+	require.Contains(t, handoffInstruction(noFallback), "至少要写一条最接近的")
+	require.Contains(t, handoffInstruction(withDefault), "都不满足时可以不写")
+	require.NotContains(t, handoffInstruction(routeSpec{}), "至少要写一条")
+}
+
+// routeLabelsFor 要认得「有兜底边」：默认边或无条件边都算。
+func TestRouteLabels_MarksFallbackEdge(t *testing.T) {
+	noFallback := Graph{Version: 1, Nodes: []Node{node("a"), node("b")}}
+	noFallback.Edges = []Edge{{ID: "e1", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}}}
+	require.False(t, routeLabelsFor(newNodeIndex(noFallback.normalized()), "a").fallback)
+
+	withDefault := noFallback
+	withDefault.Edges = []Edge{
+		{ID: "e1", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
+		{ID: "ed", From: "a", To: "b", Default: true},
+	}
+	require.True(t, routeLabelsFor(newNodeIndex(withDefault.normalized()), "a").fallback)
+
+	withPlain := noFallback
+	withPlain.Edges = []Edge{
+		{ID: "e1", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
+		{ID: "e2", From: "a", To: "b"},
+	}
+	require.True(t, routeLabelsFor(newNodeIndex(withPlain.normalized()), "a").fallback)
+}
+
+// routeMissNudgeBackend：第一次交出一张没写 routes 的交接卡（走向一条都没命中），
+// 第二次才写对；用来验证无人值守下的「走向未命中 → 自动催它重选」。
+// 计数放在包级：注册表每次取后端都是新实例，实例字段记不住轮次。
+var routeMissNudgeCalls int32
+
+type routeMissNudgeBackend struct{}
+
+func (b *routeMissNudgeBackend) Name() string { return routeMissNudgeBackendName }
+
+func (b *routeMissNudgeBackend) ExecuteStream(_ context.Context, _ ai.ChatRequest) (<-chan ai.StreamEvent, error) {
+	n := atomic.AddInt32(&routeMissNudgeCalls, 1)
+	reply := "做完了\n\n```cb-card\n{\"card\":\"handoff\",\"data\":{\"handoff\":\"做完了\"}}\n```"
+	if n > 1 {
+		reply = "做完了\n\n```cb-card\n{\"card\":\"handoff\",\"data\":{\"handoff\":\"做完了\",\"routes\":[\"e_pass\"]}}\n```"
+	}
+	ch := make(chan ai.StreamEvent, 2)
+	ch <- ai.StreamEvent{Type: "content", Content: reply}
+	ch <- ai.StreamEvent{Type: "done"}
+	close(ch)
+	return ch, nil
+}
+
+const routeMissNudgeBackendName = "wf-route-miss-nudge-backend"
+
+var registerRouteMissNudgeBackend = sync.OnceFunc(func() {
+	ai.RegisterBackend(routeMissNudgeBackendName, func() ai.AIBackend { return &routeMissNudgeBackend{} })
+})
+
+// 无人值守下交出了交接卡、但 routes 一条都没命中（又没有默认边）：不直接落
+// 「走向未命中」的暂停，而是在同一节点会话里催它重选一条，选出后正常往下走。
+func TestHandoff_UnattendedRouteMissNudgesAndRetries(t *testing.T) {
+	useWorkflowRunDB(t)
+	quietStreamsAll(t)
+	registerRouteMissNudgeBackend()
+	withTestAgents(t, &model.Agent{ID: "ag-rm", Name: "走向没命中", Backend: routeMissNudgeBackendName})
+	project := newProjectDir(t)
+
+	oldNodeUser := streamHooks.nodeUser
+	var nodeUserMsgs []string
+	streamHooks.nodeUser = func(_, _, _, text string) int64 {
+		nodeUserMsgs = append(nodeUserMsgs, text)
+		return 0
+	}
+	t.Cleanup(func() { streamHooks.nodeUser = oldNodeUser })
 
 	g := Graph{
 		Version: 1,
 		Nodes:   []Node{node("a"), node("b"), node("c")},
 		Edges: []Edge{
-			{ID: "e1", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
-			{ID: "e2", From: "a", To: "c", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "不通过时"}},
+			{ID: "e_pass", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
+			{ID: "e_fix", From: "a", To: "c", Condition: Condition{Type: ConditionPrompt, Prompt: "需要修改时"}},
 		},
 	}.normalized()
-	seedFinishedRun(t, "r_nomatch", g)
-	insertNodeMessage(t, "node_a", handoffBlock("card-n1", "a 的新交接")) // 没写 routes
-
-	require.NotEmpty(t, SubmitHandoff("node_a", "card-n1"))
-	_, has := cardsettle.GetCardSettlement("node_a", "card-n1")
-	require.False(t, has)
-}
-
-// 汇聚节点（b、c → d）：从 a 重跑时 d 必须等重跑的那条支（b）跑完才就绪，
-// 不能凭另一条没重跑的上游（c）上一轮的旧判定提前跑完。
-func TestRerun_ConvergeWaitsForRerunUpstream(t *testing.T) {
-	useWorkflowRunDB(t)
-	require.NoError(t, createCardSettlementsTable(t))
-	useFakeAgents(t)
-	quietStreamsAll(t)
-
-	g := Graph{
-		Version: 1,
-		Nodes:   []Node{node("a"), node("b"), node("c"), node("d")},
-		Edges: []Edge{
-			edge("e_ab", "a", "b"), edge("e_ac", "a", "c"),
-			edge("e_bd", "b", "d"), edge("e_cd", "c", "d"),
-		},
-	}.normalized()
-	seedFinishedRun(t, "r_conv", g)
-	insertNodeMessage(t, "node_a", handoffBlock("card-c1", "a 的新交接"))
-
-	require.Empty(t, SubmitHandoff("node_a", "card-c1"))
-	done := waitRunSettled(t, "r_conv")
-	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
-
-	// b、c、d 都重跑了一轮（第 1 轮）。
-	rows, err := listRunNodes("r_conv")
-	require.NoError(t, err)
-	got := map[string]int{}
-	for _, r := range rows {
-		if r.Iteration == 1 {
-			got[r.NodeID]++
-		}
-	}
-	require.Equal(t, 1, got["b"], "b 重跑一轮")
-	require.Equal(t, 1, got["c"], "c 重跑一轮")
-	require.Equal(t, 1, got["d"], "d 重跑一轮")
-	// d 必须晚于 b、c（重跑的那一轮）开始。
-	var dStart, bStart string
-	for _, r := range rows {
-		if r.Iteration != 1 {
-			continue
-		}
-		if r.NodeID == "d" {
-			dStart = r.StartedAt
-		}
-		if r.NodeID == "b" {
-			bStart = r.StartedAt
-		}
-	}
-	require.NotEmpty(t, dStart)
-	require.True(t, bStart <= dStart, "汇聚节点要等重跑的上游：b 开始 %s，d 开始 %s", bStart, dStart)
-}
-
-// 重跑重置过、但这一轮被跳过（分支落选）的下游：跳过时要把重跑/续跑标记清掉，
-// 之后被回边重新激活时还按常规口径就绪（不然永远不就绪、循环断掉）。
-func TestRerun_SkippedDownstreamClearsRerunMarks(t *testing.T) {
-	useFixtureDB(t)
-	// s → a → b（成功边）；a → c（条件边，这轮没走 → c 被跳过）。
-	g := Graph{
-		Version: 1,
-		Nodes:   []Node{node("s"), node("a"), node("b"), node("c")},
-		Edges: []Edge{
-			edge("es", "s", "a"),
-			edge("eab", "a", "b"),
-			{ID: "eac", From: "a", To: "c", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "要走 c 时"}},
-		},
-	}.normalized()
-	run := &Run{ID: "r_skip", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: 4}
-	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeSucceeded, "b": NodePending, "c": NodePending}
-	run.State.Rounds = map[string]int{"s": 0, "a": 0, "b": 1, "c": 1}
-	run.State.Rerun = map[string]bool{"b": true, "c": true}
-	run.State.RerunWave = map[string]bool{"a": true, "b": true, "c": true}
-	run.State.Resume = map[string]string{"c": "rerun"}
-	run.State.Manual = map[string]string{"c": "上游变了"}
-	run.State.Verdicts = map[string]bool{"es": true, "eab": true}
-	run.State.ensure()
+	g.Nodes[0].AgentID = "ag-rm"
+	g.Nodes[0].Prompt = "做一步"
+	run := &Run{ID: "r_rm_nudge", WorkflowID: "wf", WorkflowName: "走向催选", Snapshot: g, Status: RunRunning, SessionID: "sess_rm_nudge"}
 	require.NoError(t, insertRun(run))
+	row := &RunNode{RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", ExecSeq: 0, Status: NodeRunning}
+	require.NoError(t, insertRunNode(row))
+	e := newEngine(run, project, "sess_rm_nudge")
 
-	exec := &fakeExec{results: map[string]nodeOutcome{}}
-	e := newFakeEngine(t, run, exec)
-	res := e.drive(context.Background(), run)
-	require.Equal(t, RunSucceeded, res.status)
-
-	// c 被跳过（条件边没走），且它的重跑/续跑标记被清掉。
-	require.Equal(t, NodeSkipped, run.State.NodeStatuses["c"])
-	require.False(t, run.State.Rerun["c"], "跳过时清掉 Rerun 标记")
-	require.Empty(t, run.State.Resume["c"], "跳过时清掉 Resume 标记")
-	require.Empty(t, run.State.Manual["c"], "跳过时清掉人工补充")
-	// b 被正常重跑（第 1 轮），它的标记在启动时消费掉。
-	require.Equal(t, NodeSucceeded, run.State.NodeStatuses["b"])
-	require.False(t, run.State.Rerun["b"], "启动时消费掉 Rerun 标记")
+	out := e.runAgentNode(context.Background(), nodeStart{
+		RunID: run.ID, RunNodeID: row.ID, Node: g.Nodes[0], TimeoutSec: 60,
+		ProjectPath: project, RunSessionID: "sess_rm_nudge", WorkflowName: "走向催选", Unattended: true,
+	})
+	require.Equal(t, NodeSucceeded, out.Status)
+	require.NotNil(t, out.Handoff)
+	require.Equal(t, []string{"e_pass"}, out.Handoff.Routes)
+	require.Len(t, nodeUserMsgs, 1, "催它重选一次")
+	require.Contains(t, nodeUserMsgs[0], "routes 没有命中本节点的任何出边")
+	require.Contains(t, nodeUserMsgs[0], "e_pass：通过时")
+	require.Contains(t, nodeUserMsgs[0], "e_fix：需要修改时")
 }
+
+// 走向一直没命中、催到上限：交回最后那张卡（引擎按「走向未命中」落暂停），
+// 会话里留一条系统说明，不无限催下去。
+func TestHandoff_UnattendedRouteMissGivesUpAtCap(t *testing.T) {
+	useWorkflowRunDB(t)
+	quietStreamsAll(t)
+	registerNoRouteHandoffBackend()
+	withTestAgents(t, &model.Agent{ID: "ag-nr", Name: "走向总没命中", Backend: noRouteHandoffBackendName})
+	project := newProjectDir(t)
+
+	oldNodeUser := streamHooks.nodeUser
+	var nudgeCount int
+	streamHooks.nodeUser = func(_, _, _, _ string) int64 {
+		nudgeCount++
+		return 0
+	}
+	t.Cleanup(func() { streamHooks.nodeUser = oldNodeUser })
+
+	g := Graph{
+		Version: 1,
+		Nodes:   []Node{node("a"), node("b"), node("c")},
+		Edges: []Edge{
+			{ID: "e_pass", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
+			{ID: "e_fix", From: "a", To: "c", Condition: Condition{Type: ConditionPrompt, Prompt: "需要修改时"}},
+		},
+	}.normalized()
+	g.Nodes[0].AgentID = "ag-nr"
+	g.Nodes[0].Prompt = "做一步"
+	run := &Run{ID: "r_nr_cap", WorkflowID: "wf", WorkflowName: "走向催到上限", Snapshot: g, Status: RunRunning, SessionID: "sess_nr_cap"}
+	require.NoError(t, insertRun(run))
+	row := &RunNode{RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", ExecSeq: 0, Status: NodeRunning}
+	require.NoError(t, insertRunNode(row))
+	e := newEngine(run, project, "sess_nr_cap")
+
+	out := e.runAgentNode(context.Background(), nodeStart{
+		RunID: run.ID, RunNodeID: row.ID, Node: g.Nodes[0], TimeoutSec: 60,
+		ProjectPath: project, RunSessionID: "sess_nr_cap", WorkflowName: "走向催到上限", Unattended: true,
+	})
+	require.Equal(t, NodeSucceeded, out.Status, "交回最后那张卡，由引擎按走向未命中落暂停")
+	require.NotNil(t, out.Handoff)
+	require.Equal(t, maxHandoffNudges, nudgeCount)
+}
+
+// noRouteHandoffBackend 是「永远交出一张不写 routes 的交接卡」的假后端。
+type noRouteHandoffBackend struct{}
+
+func (b *noRouteHandoffBackend) Name() string { return noRouteHandoffBackendName }
+
+func (b *noRouteHandoffBackend) ExecuteStream(_ context.Context, _ ai.ChatRequest) (<-chan ai.StreamEvent, error) {
+	ch := make(chan ai.StreamEvent, 2)
+	ch <- ai.StreamEvent{Type: "content", Content: "做完了\n\n```cb-card\n{\"card\":\"handoff\",\"data\":{\"handoff\":\"做完了\"}}\n```"}
+	ch <- ai.StreamEvent{Type: "done"}
+	close(ch)
+	return ch, nil
+}
+
+const noRouteHandoffBackendName = "wf-no-route-handoff-backend"
+
+var registerNoRouteHandoffBackend = sync.OnceFunc(func() {
+	ai.RegisterBackend(noRouteHandoffBackendName, func() ai.AIBackend { return &noRouteHandoffBackend{} })
+})

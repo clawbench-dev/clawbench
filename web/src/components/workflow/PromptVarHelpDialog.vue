@@ -24,7 +24,7 @@
       </template>
     </div>
     <template #footer>
-      <button type="button" class="fbtn fbtn-primary" @click="$emit('close')">{{ t('common.close') }}</button>
+      <button type="button" class="fbtn fbtn--lg fbtn-primary" @click="$emit('close')">{{ t('common.close') }}</button>
     </template>
   </ModalDialog>
 </template>

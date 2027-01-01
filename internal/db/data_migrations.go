@@ -73,6 +73,21 @@ var dataMigrations = []namedDataMigration{
 	// 'workflow_cron'：每次定时跑完不该在会话列表里多一行（它是从任务详情点进来
 	// 的那条执行会话）。新运行建出来就是 workflow_cron，这条只修历史数据。
 	{migWorkflowCronSessions, MigrateWorkflowCronSessions},
+	// 工作流状态模型重做（节点只有 待开始 / 执行中 / 已暂停 / 已完成 / 已跳过，
+	// 没有失败、没有重跑）：graph_json / snapshot_json 删退休节点键与边的 when，
+	// 旧状态值（waiting_input / failed / interrupted）归一成 paused，state_json
+	// 删 rerun / rerunWave / rerunNote / askCounts。**必须排在 dropRetiredColumns
+	// 之前**：workflow_run_nodes 的 failure_kind / attempt / origin 三列由它后面的
+	// dropRetiredColumns 删掉，这里只改状态值、不再读那三列。洗完之后严格解码才能
+	// 打开老图（严格解码：图里残留任何已删除的旧键都会报错）。
+	{migWorkflowGraphCleanup, MigrateWorkflowGraphCleanup},
+	// 工作流暂停原因从中文句子改成原因代码（界面按当前语言翻译）。
+	// 只归一几条固定文案，其余老句子原样留着（界面认不出就照旧显示原文）。
+	{migWorkflowPauseReason, MigrateWorkflowPauseReasonCodes},
+	// 清掉旧状态模型（有失败、有失败分支）残留的运行 / 节点错误文案：那些句子
+	// 新模型里不会再产生，但一直挂在 error 列上，界面把它当「当前暂停原因」画成
+	// 红色横幅。排在 migWorkflowPauseReason 之后（先归一再清残留）。
+	{migWorkflowStaleRunError, MigrateWorkflowStaleRunErrors},
 }
 
 // dataMigrationNames 是上表的名字集合，供测试遍历。

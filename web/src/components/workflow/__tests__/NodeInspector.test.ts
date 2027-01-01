@@ -144,8 +144,9 @@ describe('NodeInspector', () => {
     expect(wrapper.props('node').allowQuestion).toBe(false)
     await input.setValue(true)
     expect(wrapper.props('node').allowQuestion).toBe(true)
-    // 说明文字在开关下方的提示块里，不塞进 label。
-    expect(wrapper.findAll('.wf-info-banner')[0].text()).toContain('workflow.node.allowQuestionHint')
+    // 说明文字收进问号气泡里（不塞进 label，也不再占一整行横幅）。
+    expect(wrapper.find('.wf-info-banner').exists()).toBe(false)
+    expect(rows[0].find('.field-help').attributes('data-tip')).toBe('workflow.node.allowQuestionHint')
     expect(wrapper.findAll('.wf-switch-label')[0].text()).toBe('workflow.node.allowQuestion')
   })
 
@@ -158,7 +159,8 @@ describe('NodeInspector', () => {
     expect(wrapper.props('node').confirmBeforeHandoff).toBe(true)
     await input.setValue(false)
     expect(wrapper.props('node').confirmBeforeHandoff).toBe(false)
-    expect(wrapper.findAll('.wf-info-banner')[1].text()).toContain('workflow.node.confirmBeforeHandoffHint')
+    expect(wrapper.find('.wf-info-banner').exists()).toBe(false)
+    expect(wrapper.findAll('.wf-switch-row')[1].find('.field-help').attributes('data-tip')).toBe('workflow.node.confirmBeforeHandoffHint')
     expect(wrapper.findAll('.wf-switch-label')[1].text()).toBe('workflow.node.confirmBeforeHandoff')
   })
 

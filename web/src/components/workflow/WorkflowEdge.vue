@@ -156,8 +156,8 @@ const edgeStroke = computed(() =>
 const edgeStyle = computed(() => ({
   stroke: edgeStroke.value,
   strokeWidth: selected.value ? 2.6 : traversed.value ? 2.2 : 1.4,
-  // 失败分支与回边都用虚线：回边靠绕行形状 + 虚线辨认，不再另配色。
-  strokeDasharray: props.data?.when === 'failure' || isBackEdge.value ? '5 4' : undefined,
+  // 回边用虚线：回边靠绕行形状 + 虚线辨认，不再另配色。
+  strokeDasharray: isBackEdge.value ? '5 4' : undefined,
 }))
 
 /** 箭头方向 = 连线进入节点时走的方向，由目标句柄的位置决定。 */

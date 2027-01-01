@@ -40,8 +40,8 @@ describe('workflow inspector pane is resizable', () => {
 
   it('hides the inspector until something is selected, but keeps an edge handle to open it', () => {
     expect(canvasSfc).toMatch(/const hasSelection = computed\(/)
-    expect(canvasSfc).toMatch(/const showInspector = computed\(\(\) => hasSelection\.value \|\| inspectorPinned\.value\)/)
-    expect(canvasSfc).toMatch(/v-if="wide\.isWideScreen\.value \? showInspector : hasSelection"/)
+    expect(canvasSfc).toMatch(/const showInspector = computed\(\(\) => hasSelection\.value \|\| inspectorPinned\.value \|\| showFlowSettings\.value\)/)
+    expect(canvasSfc).toMatch(/v-if="wide\.isWideScreen\.value \? showInspector : \(hasSelection \|\| showFlowSettings\)"/)
     expect(canvasSfc).toMatch(/v-if="wide\.isWideScreen\.value && !showInspector"[\s\S]*?data-action="workflow-inspector-open"/)
   })
 

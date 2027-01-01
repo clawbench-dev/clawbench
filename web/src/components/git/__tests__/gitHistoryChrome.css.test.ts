@@ -171,18 +171,13 @@ describe('git history header matches the forge panel header', () => {
     // Comments are stripped first: the anchor needs `}` (or start of file)
     // immediately before the selector, and a comment sitting between the
     // previous rule and this one would otherwise break the match.
+    // The forge header buttons no longer carry a per-page class at all: the
+    // button reset lives once in the shared ActionBar block (see
+    // `actionBarVisualContract.test.ts`), so there is no local rule left that
+    // could paint its own resting colour. Assert that absence instead.
     const forgePanel = stripComments(readWebFile('src/components/forge/ForgePanelContent.vue'))
-    const forgeBase = forgePanel.match(
-      /(?:^|[},])\s*\.forge-header-btn\s*\{([^}]*)\}/,
-    )
-    expect(forgeBase, '.forge-header-btn must exist in ForgePanelContent').not.toBeNull()
-
-    // The contract is now "both defer to the shared row rules", so neither may
-    // paint its own resting colour — that is what made the refresh button read
-    // as a different control from the buttons beside it. The hover pair lives
-    // once, in the ActionBar block, and is checked here rather than per class.
-    expect(forgeBase![1], 'forge must not declare its own resting colour').not.toMatch(
-      /(^|;)\s*color:/,
+    expect(forgePanel, 'the forge header buttons use the shared bar button reset').not.toMatch(
+      /(?:^|[},])\s*\.forge-header-btn\s*\{/,
     )
     // The git bar's own rule keeps the standalone fallback (a drill-down header
     // with no ActionBar still needs a colour); inside a bar the shared rule wins

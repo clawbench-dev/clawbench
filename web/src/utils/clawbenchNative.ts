@@ -511,7 +511,7 @@ export interface ClawBenchNative {
   readClipboardText?(): Promise<string> | string
   /**
    * Read the image on the system clipboard as base64 PNG, or "" when there is
-   * none. Android only: a WebView `paste` event can only hand the page an empty
+   * none. Android and HarmonyOS: a WebView `paste` event may hand the page an empty
    * File for a content:// clipboard image, so the bytes come through here.
    */
   readClipboardImage?(): Promise<string> | string
@@ -524,7 +524,8 @@ export interface ClawBenchNative {
    * content:// URI backed by the app's FileProvider (the only portable way to
    * put an image on Android's clipboard) and returns true/false. A `false`
    * return means the write failed — the caller must not claim success and
-   * falls back to saving the file. HarmonyOS does not implement it yet.
+   * falls back to saving the file. HarmonyOS puts the decoded pixels on the
+   * pasteboard and rejects on failure.
    * Optional — an older shell without it degrades to saving.
    */
   writeClipboardImage?(base64Png: string): Promise<boolean | void> | boolean | void

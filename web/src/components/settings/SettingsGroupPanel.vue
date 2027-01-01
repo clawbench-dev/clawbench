@@ -236,24 +236,28 @@
           {{ ragRebuildProgressText }}
         </span>
       </div>
-      <div class="group-panel__save-row">
-        <button
-          v-if="showTestButton"
-          class="fbtn group-panel__test-btn"
-          :disabled="connectivityTesting"
-          @click="handleConnectivityTest"
-        >
-          {{ connectivityTesting ? t('settings.panel.testing') : t('settings.panel.testConnectivity') }}
-        </button>
-        <button
-          class="fbtn group-panel__save-btn"
-          :class="{ 'fbtn-primary group-panel__save-btn--accent': panelDirty }"
-          :disabled="!panelDirty || !canSave || saving"
-          @click="onSave"
-        >
-          {{ saving ? t('settings.panel.saving') : t('settings.panel.save') }}
-        </button>
-      </div>
+      <!-- 保存/测试落在设置页的常驻页脚里（Teleport）；抽屉里没有页脚槽，
+           就留在卡片内（`inlineFooter`）。 -->
+      <Teleport :to="panelFooterTarget || 'body'" :disabled="!panelFooterTarget">
+        <div class="group-panel__save-row">
+          <button
+            v-if="showTestButton"
+            class="fbtn fbtn--lg group-panel__test-btn"
+            :disabled="connectivityTesting"
+            @click="handleConnectivityTest"
+          >
+            {{ connectivityTesting ? t('settings.panel.testing') : t('settings.panel.testConnectivity') }}
+          </button>
+          <button
+            class="fbtn fbtn--lg group-panel__save-btn"
+            :class="{ 'fbtn-primary group-panel__save-btn--accent': panelDirty }"
+            :disabled="!panelDirty || !canSave || saving"
+            @click="onSave"
+          >
+            {{ saving ? t('settings.panel.saving') : t('settings.panel.save') }}
+          </button>
+        </div>
+      </Teleport>
     </div>
     </div>
 
@@ -299,6 +303,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
+import { useSettingsPanelFooter } from '@/composables/useSettingsPanelFooter'
 import { useI18n } from 'vue-i18n'
 import { ChevronRight, ListChecks, RotateCcw } from 'lucide-vue-next'
 import SettingsItem from './SettingsItem.vue'
@@ -349,6 +354,11 @@ const props = defineProps<{
    * Undefined is the normal, unfiltered panel.
    */
   searchKeys?: string[]
+  /**
+   * Keep the save row inside the card instead of the settings page's footer.
+   * True when the panel is mounted in a drawer (no shell footer there).
+   */
+  inlineFooter?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -356,6 +366,10 @@ const emit = defineEmits<{
 }>()
 
 const showSTTEnhancement = ref(false)
+
+// The save / test row goes to the settings page's persistent footer. In a
+// drawer (or a unit test) there is no such footer and the row stays inline.
+const { target: panelFooterTarget } = useSettingsPanelFooter(props.inlineFooter === true)
 
 const { t, locale } = useI18n()
 const toast = useToast()

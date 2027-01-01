@@ -8,19 +8,34 @@ import WorkflowRunPanel from '@/components/workflow/WorkflowRunPanel.vue'
  * （群聊 e2e 的「发一条消息没有气泡」就是这么红的）。
  */
 // 只替换 useI18n；createI18n 等仍用真实实现——@/i18n 模块初始化要用它。
+// 带参数的 t 按 zh 原文插值：缺了某个参数时字面量 `{paused}` 会原样留在渲染文本里，
+// 这样断言能抓到「占位符与传参对不上」（只返回 key 的假 t 抓不到）。
 vi.mock('vue-i18n', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-i18n')>()
-  return { ...actual, useI18n: () => ({ t: (key: string) => key }) }
+  const { default: zh } = await import('@/i18n/locales/zh')
+  const lookup = (key: string): string | undefined => {
+    let cur: unknown = zh
+    for (const part of key.split('.')) {
+      if (cur && typeof cur === 'object' && part in (cur as Record<string, unknown>)) {
+        cur = (cur as Record<string, unknown>)[part]
+      } else return undefined
+    }
+    return typeof cur === 'string' ? cur : undefined
+  }
+  const t = (key: string, params?: Record<string, unknown>) => {
+    if (!params) return key
+    const raw = lookup(key)
+    if (!raw) return key
+    return raw.replace(/\{(\w+)\}/g, (m, k) => (k in params ? String(params[k]) : m))
+  }
+  return { ...actual, useI18n: () => ({ t }) }
 })
 
-const { mockGetRunBySession, mockGetRun, mockSetRunUnattended, mockRetryHandoff, mockToastShow } = vi.hoisted(() => ({
+const { mockGetRunBySession, mockGetRun, mockSetRunUnattended } = vi.hoisted(() => ({
   mockGetRunBySession: vi.fn(),
   mockGetRun: vi.fn(),
   mockSetRunUnattended: vi.fn(),
-  mockRetryHandoff: vi.fn(),
-  mockToastShow: vi.fn(),
 }))
-vi.mock('@/composables/useToast', () => ({ useToast: () => ({ show: mockToastShow }) }))
 vi.mock('@/components/workflow/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/components/workflow/api')>()
   return {
@@ -28,7 +43,6 @@ vi.mock('@/components/workflow/api', async (importOriginal) => {
     getRunBySession: mockGetRunBySession,
     getRun: mockGetRun,
     setRunUnattended: mockSetRunUnattended,
-    retryHandoff: mockRetryHandoff,
   }
 })
 
@@ -45,7 +59,6 @@ describe('WorkflowRunPanel', () => {
     mockGetRunBySession.mockResolvedValue(null)
     mockGetRun.mockResolvedValue(null)
     mockSetRunUnattended.mockResolvedValue(undefined)
-    mockRetryHandoff.mockResolvedValue(undefined)
   })
 
   it('renders the message slot without any run chrome when disabled', () => {
@@ -58,13 +71,29 @@ describe('WorkflowRunPanel', () => {
     expect(mockGetRunBySession).not.toHaveBeenCalled()
   })
 
-  it('shows the status bar for a run session (the command bar is its own component)', () => {
+  it('shows the unified header (stage strip + status + commands) once the run is loaded', async () => {
+    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
+    mockGetRun.mockResolvedValue({
+      id: 'run-1', sessionId: 's1', status: 'running', unattended: false,
+      totalNodes: 1, doneNodes: 0, skippedNodes: 0, round: 0, nodes: [],
+    })
     const wrapper = mountPanel({ enabled: true })
+    await flushPromises()
+    await flushPromises()
+    // 概览视图与节点视图共用同一个头部（WorkflowStageHeader）。
+    expect(wrapper.find('[data-role="workflow-run-header"]').exists()).toBe(true)
     expect(wrapper.find('[data-role="workflow-statusbar"]').exists()).toBe(true)
-    // 底部命令栏拆到 WorkflowRunFooter（挂在 ChatPanelContent 的最底部），
+    // 概览视图没有返回按钮。
+    expect(wrapper.find('[data-action="workflow-node-back"]').exists()).toBe(false)
+    // 命令（暂停 / 取消运行）在头部命令组里，不在面板里另起一条。
+    const commands = wrapper.find('[data-role="workflow-run-commands"]')
+    expect(commands.find('[data-action="workflow-run-pause"]').exists()).toBe(true)
+    expect(commands.find('[data-action="workflow-run-cancel"]').exists()).toBe(true)
+    // 底部条拆到 WorkflowRunFooter（挂在 ChatPanelContent 的最底部），
     // 面板自己不再渲染它。
     expect(wrapper.find('[data-role="workflow-run-footer"]').exists()).toBe(false)
     expect(mockGetRunBySession).toHaveBeenCalledWith('s1')
+    wrapper.unmount()
   })
 
   // 概览页的会话列表入口已经搬到底部命令栏（WorkflowRunFooter），跟聊天输入栏
@@ -76,8 +105,8 @@ describe('WorkflowRunPanel', () => {
     wrapper.unmount()
   })
 
-  // 状态位：交互式 / 无人值守的 chip 在状态条最右端（不是动作按钮）。
-  it('shows the interactive / unattended mode chip on the status bar and toggles it', async () => {
+  // 模式 chip 已搬到面板底部的命令栏（WorkflowRunFooter），面板自己不再挂它。
+  it('no longer renders the mode chip (it lives in the bottom command bar)', async () => {
     mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
     mockGetRun.mockResolvedValue({
       id: 'run-1',
@@ -93,35 +122,7 @@ describe('WorkflowRunPanel', () => {
     const wrapper = mountPanel({ enabled: true })
     await flushPromises()
     await flushPromises()
-    const chip = wrapper.find('[data-action="workflow-unattended"]')
-    expect(chip.exists()).toBe(true)
-    expect(chip.text()).toBe('workflow.run.interactive')
-    expect(chip.attributes('aria-pressed')).toBe('false')
-    await chip.trigger('click')
-    await flushPromises()
-    expect(mockSetRunUnattended).toHaveBeenCalledWith('run-1', true)
-    wrapper.unmount()
-  })
-
-  it('disables the mode chip once the run is finished', async () => {
-    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
-    mockGetRun.mockResolvedValue({
-      id: 'run-1',
-      sessionId: 's1',
-      status: 'succeeded',
-      unattended: false,
-      totalNodes: 1,
-      doneNodes: 1,
-      skippedNodes: 0,
-      round: 0,
-      nodes: [],
-    })
-    const wrapper = mountPanel({ enabled: true })
-    await flushPromises()
-    await flushPromises()
-    const chip = wrapper.find('[data-action="workflow-unattended"]')
-    expect(chip.exists()).toBe(true)
-    expect(chip.attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-action="workflow-unattended"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -172,7 +173,7 @@ describe('WorkflowRunPanel', () => {
       nodes: [
         { id: 'n1', runId: 'run-1', nodeId: 'n1', nodeName: '步骤一', iteration: 0, execSeq: 0, status: 'succeeded', sessionId: 'ns1', inputPrompt: '做一件事' },
       ],
-      counts: { succeeded: 1, skipped: 0, failed: 0, pending: 0 },
+      counts: { succeeded: 1, skipped: 0, paused: 0, pending: 0 },
     })
     const wrapper = mountPanel({
       enabled: true,
@@ -187,7 +188,7 @@ describe('WorkflowRunPanel', () => {
     wrapper.unmount()
   })
 
-  // 状态、进度、轮次、成功/失败明细只在顶部吸顶条说一次，只读；整条运行级的
+  // 状态、进度、轮次、成功/跳过/已暂停/待执行明细只在顶部吸顶条说一次，只读；整条运行级的
   // 操作都在概览页底部 Footer 上（WorkflowRunPanel）。
   it('keeps the progress breakdown in the sticky status bar only', async () => {
     mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
@@ -195,12 +196,12 @@ describe('WorkflowRunPanel', () => {
       id: 'run-1',
       sessionId: 's1',
       status: 'succeeded',
-      totalNodes: 4,
+      totalNodes: 5,
       doneNodes: 4,
       skippedNodes: 1,
       round: 2,
       nodes: [],
-      counts: { succeeded: 3, skipped: 1, failed: 0, pending: 0 },
+      counts: { succeeded: 3, skipped: 1, paused: 1, pending: 0 },
     })
     const wrapper = mountPanel({ enabled: true })
     await flushPromises()
@@ -208,6 +209,14 @@ describe('WorkflowRunPanel', () => {
     const bar = wrapper.find('[data-role="workflow-statusbar"]')
     expect(bar.find('.wf-run-breakdown').exists()).toBe(true)
     expect(wrapper.findAll('.wf-run-breakdown').length).toBe(1)
+    // 进度明细的占位符必须都被填上（缺 paused 参数会原样渲染 `{paused}`）。
+    const breakdown = bar.find('.wf-run-breakdown').text()
+    expect(breakdown).toContain('成功 3')
+    expect(breakdown).toContain('跳过 1')
+    expect(breakdown).toContain('已暂停 1')
+    expect(breakdown).toContain('待执行 0')
+    expect(breakdown).not.toContain('{paused}')
+    expect(breakdown).not.toContain('{ok}')
     // 有环路的图里「n/m 步」的分母（固定节点数）会和实际执行步数对不上，
     // 所以状态条不再显示这个计数，只看按节点分类的明细。
     expect(bar.text()).not.toContain('workflow.run.steps')
@@ -232,14 +241,16 @@ describe('WorkflowRunPanel', () => {
     await flushPromises()
     await flushPromises()
 
-    expect(wrapper.find('[data-role="workflow-run-hint"]').text()).toBe('workflow.run.pendingHint')
+    expect(wrapper.find('[data-role="workflow-stage-hint"]').text()).toBe('workflow.run.pendingHint')
     const card = wrapper.find('[data-role="workflow-start-card"]')
     expect(card.exists()).toBe(true)
     expect(card.find('[data-action="workflow-run-start"]').exists()).toBe(true)
-    // 状态条上不再有动作按钮。
+    // 状态行只读：开始 / 暂停不在状态行上（开始归输入卡片，暂停不适用于待开始）；
+    // 待开始只有头部命令组里的「取消运行」。
     const bar = wrapper.find('[data-role="workflow-statusbar"]')
     expect(bar.find('[data-action="workflow-run-start"]').exists()).toBe(false)
     expect(bar.find('[data-action="workflow-run-pause"]').exists()).toBe(false)
+    expect(wrapper.find('[data-role="workflow-run-commands"] [data-action="workflow-run-cancel"]').exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -262,23 +273,22 @@ describe('WorkflowRunPanel', () => {
     wrapper.unmount()
   })
 
-  // 并行分支同时停在提问上时有多条 waiting_input：答案要喂回**最新**的那条
-  // （iteration / execSeq 最大），与 ChatPanelContent 的 workflowWaitingRow 同一
-  // 口径——服务端按 started_at 排的第一条可能不是用户正在看的那一步。
-  it('answers the newest waiting node when several branches are waiting at once', async () => {
+  // 并行分支同时停在已暂停时有多条 paused：答案要喂回**最新**的那条
+  // （iteration / execSeq 最大），与 ChatPanelContent 的 workflowWaitingRow 同一口径。
+  it('answers the newest paused node when several branches are paused at once', async () => {
     mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
     mockGetRun.mockResolvedValue({
       id: 'run-1',
       sessionId: 's1',
-      status: 'waiting_input',
+      status: 'paused',
+      pausedCount: 2,
       totalNodes: 2,
       doneNodes: 0,
       skippedNodes: 0,
       round: 0,
       nodes: [
-        // 服务端按 started_at 排：较早的那条在前。
-        { id: 'e1', nodeId: 'n1', nodeName: '甲', iteration: 0, execSeq: 0, status: 'waiting_input' },
-        { id: 'e2', nodeId: 'n2', nodeName: '乙', iteration: 0, execSeq: 1, status: 'waiting_input' },
+        { id: 'e1', nodeId: 'n1', nodeName: '甲', iteration: 0, execSeq: 0, status: 'paused', error: 'no_handoff' },
+        { id: 'e2', nodeId: 'n2', nodeName: '乙', iteration: 0, execSeq: 1, status: 'paused', error: '超时' },
         { id: 'e3', nodeId: 'n3', nodeName: '丙', iteration: 1, execSeq: 0, status: 'succeeded' },
       ],
     })
@@ -289,45 +299,46 @@ describe('WorkflowRunPanel', () => {
     wrapper.unmount()
   })
 
-  // 交接卡解析失败后点「重新生成交接卡」：调 retryHandoff(runId, nodeId, execId)，
-  // 成功后刷新详情并提示；失败时提示错误（不静默）。
-  it('retries a failed handoff through the api and reloads the run', async () => {
+  // 状态条说明要写清「等你处理谁、为什么」。
+  it('shows the paused node name and reason on the status bar', async () => {
     mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
     mockGetRun.mockResolvedValue({
-      id: 'run-1', sessionId: 's1', status: 'failed', unattended: false,
+      id: 'run-1', sessionId: 's1', status: 'paused', pausedCount: 1,
       totalNodes: 1, doneNodes: 0, skippedNodes: 0, round: 0,
       nodes: [
-        { id: 'exec-1', nodeId: 'n1', nodeName: '甲', iteration: 0, execSeq: 0, status: 'failed', failureKind: 'handoff_parse', sessionId: 'ns1' },
+        { id: 'exec-1', nodeId: 'n1', nodeName: '起草', iteration: 0, execSeq: 0, status: 'paused', error: 'no_handoff' },
       ],
     })
     const wrapper = mountPanel({ enabled: true })
     await flushPromises()
     await flushPromises()
-    const btn = wrapper.find('[data-action="workflow-retry-handoff"]')
-    expect(btn.exists()).toBe(true)
-    await btn.trigger('click')
-    await flushPromises()
-    expect(mockRetryHandoff).toHaveBeenCalledWith('run-1', 'n1', 'exec-1')
-    expect(mockToastShow).toHaveBeenCalledWith('workflow.run.retryHandoffStarted')
+    const hint = wrapper.find('[data-role="workflow-stage-hint"]')
+    expect(hint.exists()).toBe(true)
+    expect(hint.text()).toContain('需要处理：起草：未写出交接卡')
+    // 「N 个已暂停」跟明细里的「已暂停 N」重复，状态行不再单列。
+    expect(wrapper.find('[data-role="workflow-run-paused-count"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
-  it('toasts an error when the handoff retry fails', async () => {
+  // 同一步的历史 paused 行不能当成「现在在等你」：账本说这一步已经 succeeded，
+  // 就不该在状态条写「等你处理：X：…」（那句原因可能还是上次被拒留下的）。
+  it('ignores a paused execution row that the ledger already moved past', async () => {
     mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
     mockGetRun.mockResolvedValue({
-      id: 'run-1', sessionId: 's1', status: 'failed', unattended: false,
-      totalNodes: 1, doneNodes: 0, skippedNodes: 0, round: 0,
+      id: 'run-1', sessionId: 's1', status: 'paused', pausedCount: 0,
+      totalNodes: 2, doneNodes: 1, skippedNodes: 0, round: 0,
+      nodeStatuses: { n1: 'succeeded', n2: 'pending' },
       nodes: [
-        { id: 'exec-1', nodeId: 'n1', nodeName: '甲', iteration: 0, execSeq: 0, status: 'failed', failureKind: 'handoff_parse', sessionId: 'ns1' },
+        { id: 'exec-0', nodeId: 'n1', nodeName: '实施', iteration: 0, execSeq: 0, status: 'paused', error: '这一步不在暂停状态，不能提交交接卡' },
+        { id: 'exec-1', nodeId: 'n1', nodeName: '实施', iteration: 1, execSeq: 0, status: 'succeeded', error: '' },
       ],
     })
-    mockRetryHandoff.mockRejectedValueOnce(new Error('boom'))
     const wrapper = mountPanel({ enabled: true })
     await flushPromises()
     await flushPromises()
-    await wrapper.find('[data-action="workflow-retry-handoff"]').trigger('click')
-    await flushPromises()
-    expect(mockToastShow).toHaveBeenCalledWith('workflow.run.retryHandoffFailed', expect.anything())
+    const hint = wrapper.find('[data-role="workflow-stage-hint"]')
+    expect(hint.text()).not.toContain('需要处理')
+    expect(wrapper.vm.waitingAnswerTarget()).toBeNull()
     wrapper.unmount()
   })
 })

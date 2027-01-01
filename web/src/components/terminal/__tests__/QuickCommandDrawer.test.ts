@@ -165,13 +165,12 @@ describe('QuickCommandDrawer', () => {
     })
 
     it('puts the single auto margin on the wrapper, not on each button', () => {
-      // `[^}]*` keeps each match inside its own rule block — a `[\s\S]*?`
-      // would span past the closing brace and match a later rule.
       // The header/button CSS lives in the shared ItemListShell now.
       const shell = readFileSync(resolve(__dirname, '../../common/ItemListShell.vue'), 'utf8')
       expect(shell).toMatch(/\.bs-header-actions\s*\{[^}]*margin-left:\s*auto;/)
-      // A second auto margin on `.create-btn` would re-split the space.
-      expect(shell).not.toMatch(/\.create-btn\s*\{[^}]*margin-left:\s*auto;/)
+      // The header buttons are the shared `.icon-btn` now, and no per-drawer
+      // `.create-btn` class is left to add a second auto margin.
+      expect(shell).not.toMatch(/\.create-btn\s*\{/)
     })
   })
 
@@ -233,12 +232,12 @@ describe('QuickCommandDrawer', () => {
       await flushPromises()
 
       // First tap only arms the button.
-      await wrapper.find('.bs-header-actions .create-btn:last-child').trigger('click')
+      await wrapper.find('.bs-header-actions .icon-btn:last-child').trigger('click')
       await wrapper.vm.$nextTick()
       expect(mockApiDelete).not.toHaveBeenCalled()
-      expect(wrapper.find('.create-btn.danger').exists()).toBe(true)
+      expect(wrapper.find('.icon-btn--danger').exists()).toBe(true)
 
-      await wrapper.find('.bs-header-actions .create-btn:last-child').trigger('click')
+      await wrapper.find('.bs-header-actions .icon-btn:last-child').trigger('click')
       await flushPromises()
       expect(mockApiDelete).toHaveBeenCalledWith('/api/terminal/history')
     })

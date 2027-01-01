@@ -32,15 +32,6 @@ const (
 	NodeTypeAgent NodeType = "agent"
 )
 
-// EdgeWhen 是边对源节点结果的要求。
-type EdgeWhen string
-
-const (
-	WhenSuccess EdgeWhen = "success"
-	WhenFailure EdgeWhen = "failure"
-	WhenAlways  EdgeWhen = "always"
-)
-
 // ConditionType 是边的附加条件类型。
 type ConditionType string
 
@@ -57,6 +48,16 @@ type Graph struct {
 	// AutoApprove 是工作流级「自动同意审批」开关：开着的流程里，所有节点
 	// 智能体的权限申请都自动通过，避免无人值守时卡在审批上。
 	AutoApprove bool `json:"autoApprove,omitempty"`
+
+	// 流程级配置（画布头部齿轮 → 右侧面板）。0 / 缺省 = 用全局设置（设置 → 工作流）。
+	// RunTimeoutMin 是这条流程单次运行的总时长上限（分钟，只算非等待时间）。
+	RunTimeoutMin int `json:"runTimeoutMin,omitempty"`
+	// Concurrency 是这条流程同时执行的节点数上限。
+	Concurrency int `json:"concurrency,omitempty"`
+	// DefaultTimeoutSec 是节点没填单步超时时的默认值（秒）。
+	DefaultTimeoutSec int `json:"defaultTimeoutSec,omitempty"`
+	// DefaultMaxLoops 是回边没填循环上限时的默认值（次）。
+	DefaultMaxLoops int `json:"defaultMaxLoops,omitempty"`
 }
 
 // Node 是一个步骤。
@@ -83,10 +84,33 @@ type Node struct {
 	// 「提交到下一步」；关着：卡片自动算已提交、直接往下走。无人值守时不问（最高约束）。
 	ConfirmBeforeHandoff *bool `json:"confirmBeforeHandoff,omitempty"`
 
-	// 通用执行参数。0 表示「用默认值」，见 normalize。
-	MaxRetries    int `json:"maxRetries,omitempty"`
-	RetryDelaySec int `json:"retryDelaySec,omitempty"`
-	TimeoutSec    int `json:"timeoutSec,omitempty"`
+	// 通用执行参数。0 表示「跟随流程默认」（Graph.DefaultTimeoutSec → 1800），
+	// 见 effectiveTimeoutSec。
+	TimeoutSec int `json:"timeoutSec,omitempty"`
+}
+
+// effectiveTimeoutSec 返回这个节点的单步超时（秒）：节点填了用节点的，没填用
+// 流程默认（Graph.DefaultTimeoutSec），再没填用全局默认 1800。
+func (g Graph) effectiveTimeoutSec(n Node) int {
+	if n.TimeoutSec > 0 {
+		return n.TimeoutSec
+	}
+	if g.DefaultTimeoutSec > 0 {
+		return g.DefaultTimeoutSec
+	}
+	return DefaultTimeoutSec
+}
+
+// effectiveMaxLoops 返回这条边的循环上限：边填了用边的，没填用流程默认
+// （Graph.DefaultMaxLoops），再没填用全局默认 3。
+func (g Graph) effectiveMaxLoops(e Edge) int {
+	if e.MaxLoops > 0 {
+		return e.MaxLoops
+	}
+	if g.DefaultMaxLoops > 0 {
+		return g.DefaultMaxLoops
+	}
+	return DefaultMaxLoops
 }
 
 // nodeAllowsQuestion 报告节点级「允许提问」是否打开（缺省 = 开）。
@@ -104,7 +128,6 @@ type Edge struct {
 	ID        string    `json:"id"`
 	From      string    `json:"from"`
 	To        string    `json:"to"`
-	When      EdgeWhen  `json:"when,omitempty"`
 	Condition Condition `json:"condition"`
 	Default   bool      `json:"default,omitempty"`
 	Label     string    `json:"label,omitempty"`
@@ -122,13 +145,9 @@ type Condition struct {
 
 // 默认值与上限（规格 7.3 / 9.7）。
 const (
-	DefaultMaxRetries    = 0
-	DefaultRetryDelaySec = 2
-	DefaultTimeoutSec    = 1800
-	DefaultMaxLoops      = 3
+	DefaultTimeoutSec = 1800
+	DefaultMaxLoops   = 3
 
-	MaxRetriesLimit    = 5
-	MaxRetryDelaySec   = 60
 	MinTimeoutSec      = 60
 	MaxTimeoutSec      = 7200
 	MinMaxLoops        = 1
@@ -136,34 +155,27 @@ const (
 	MaxNodesPerGraph   = 50
 	MaxEdgesPerGraph   = 100
 	DefaultConcurrency = 3
+
+	// 流程级配置的取值范围（与 web/src/plugins/workflow/settings.ts 的全局设置一致）。
+	MinRunTimeoutMin = 5
+	MaxRunTimeoutMin = 1440
+	MinConcurrency   = 1
+	MaxConcurrency   = 10
 )
 
 // normalize 把缺省值补齐，返回补齐后的节点副本（不修改原节点）。
+//
+// TimeoutSec 不补：0 = 跟随流程默认（Graph.DefaultTimeoutSec → 1800），运行时
+// 才按当时的流程默认算（见 effectiveTimeoutSec），保存时不把默认值烤进节点。
 func (n Node) normalize() Node {
-	if n.MaxRetries < 0 {
-		n.MaxRetries = DefaultMaxRetries
-	}
-	if n.RetryDelaySec == 0 {
-		n.RetryDelaySec = DefaultRetryDelaySec
-	}
-	if n.TimeoutSec == 0 {
-		n.TimeoutSec = DefaultTimeoutSec
-	}
 	return n
 }
 
 // normalize 把缺省值补齐，返回补齐后的边副本。
-// MaxLoops 的「0 → 3」只在**回边**上由调用方决定；普通边不参与循环计数，
-// 这里统一补齐也无害（没有回边时计数永远不会到上限）。
+// MaxLoops 同样不补：0 = 跟随流程默认（Graph.DefaultMaxLoops → 3）。
 func (e Edge) normalize() Edge {
-	if e.When == "" {
-		e.When = WhenSuccess
-	}
 	if e.Condition.Type == "" {
 		e.Condition.Type = ConditionNone
-	}
-	if e.MaxLoops == 0 {
-		e.MaxLoops = DefaultMaxLoops
 	}
 	return e
 }
@@ -180,13 +192,29 @@ func parseGraph(raw []byte) (Graph, error) {
 	if err := json.Unmarshal(raw, &top); err != nil {
 		return Graph{}, fmt.Errorf("invalid graph json: %w", err)
 	}
-	if err := rejectUnknownKeys(top, "graph", "version", "nodes", "edges", "autoApprove"); err != nil {
+	if err := rejectUnknownKeys(top, "graph", "version", "nodes", "edges", "autoApprove",
+		"runTimeoutMin", "concurrency", "defaultTimeoutSec", "defaultMaxLoops"); err != nil {
 		return Graph{}, err
 	}
 	var g Graph
 	if v, ok := top["version"]; ok {
 		if err := json.Unmarshal(v, &g.Version); err != nil {
 			return Graph{}, fmt.Errorf("invalid graph json: version: %w", err)
+		}
+	}
+	for _, f := range []struct {
+		key string
+		dst *int
+	}{
+		{"runTimeoutMin", &g.RunTimeoutMin},
+		{"concurrency", &g.Concurrency},
+		{"defaultTimeoutSec", &g.DefaultTimeoutSec},
+		{"defaultMaxLoops", &g.DefaultMaxLoops},
+	} {
+		if v, ok := top[f.key]; ok {
+			if err := json.Unmarshal(v, f.dst); err != nil {
+				return Graph{}, fmt.Errorf("invalid graph json: %s: %w", f.key, err)
+			}
 		}
 	}
 	if v, ok := top["autoApprove"]; ok {
@@ -214,17 +242,14 @@ func parseGraph(raw []byte) (Graph, error) {
 var nodeKeys = []string{
 	"id", "type", "name", "x", "y", "agentId", "model", "thinkingEffort", "modeId", "prompt",
 	"allowQuestion", "confirmBeforeHandoff",
-	"maxRetries", "retryDelaySec", "timeoutSec",
+	"timeoutSec",
 }
 
-// retiredNodeKeys 是已经从节点上删掉、但老流程的 graph_json 里还存着的键。
-// 解码时忽略它们（不要因为多一个键就打不开），保存时自然就不写了。
-//   - scriptLanguage / script：脚本节点整个删掉了（节点只有专家一种）
-//   - clarify / confirm：更早删掉的「先聊清楚」「跑完要确认」
-//   - confirmBeforeNext：上一版的名字，现在是 confirmBeforeHandoff
-var retiredNodeKeys = []string{"scriptLanguage", "script", "clarify", "confirm", "confirmBeforeNext"}
-
-var edgeKeys = []string{"id", "from", "to", "when", "condition", "default", "label", "maxLoops"}
+// 老图里删掉过的节点键（脚本节点字段、更早的 clarify / confirm 系列）与已删的
+// 重试配置、边的走向字段都不在这里放行：升级时由启动迁移
+// MigrateWorkflowGraphCleanup 一次洗净，严格解码遇到残留的旧键直接报错
+// （= 迁移没跑）。
+var edgeKeys = []string{"id", "from", "to", "condition", "default", "label", "maxLoops"}
 
 var conditionKeys = []string{"type", "prompt"}
 
@@ -277,11 +302,6 @@ func rejectUnknownKeys(obj map[string]json.RawMessage, kind string, keys ...stri
 	for _, k := range keys {
 		allowed[k] = true
 	}
-	if kind == "node" {
-		for _, k := range retiredNodeKeys {
-			allowed[k] = true
-		}
-	}
 	for k := range obj {
 		if !allowed[k] {
 			return fmt.Errorf("invalid graph json: unknown field %q in %s", k, kind)
@@ -292,7 +312,12 @@ func rejectUnknownKeys(obj map[string]json.RawMessage, kind string, keys ...stri
 
 // normalized 返回补齐缺省值后的图副本。
 func (g Graph) normalized() Graph {
-	out := Graph{Version: g.Version, AutoApprove: g.AutoApprove, Nodes: make([]Node, len(g.Nodes)), Edges: make([]Edge, len(g.Edges))}
+	out := Graph{
+		Version: g.Version, AutoApprove: g.AutoApprove,
+		RunTimeoutMin: g.RunTimeoutMin, Concurrency: g.Concurrency,
+		DefaultTimeoutSec: g.DefaultTimeoutSec, DefaultMaxLoops: g.DefaultMaxLoops,
+		Nodes: make([]Node, len(g.Nodes)), Edges: make([]Edge, len(g.Edges)),
+	}
 	for i, n := range g.Nodes {
 		out.Nodes[i] = n.normalize()
 	}
@@ -310,66 +335,72 @@ func (g Graph) normalized() Graph {
 type RunStatus string
 
 const (
-	RunPending      RunStatus = "pending"
-	RunRunning      RunStatus = "running"
-	RunWaitingInput RunStatus = "waiting_input"
-	RunSucceeded    RunStatus = "succeeded"
-	RunFailed       RunStatus = "failed"
-	RunCancelled    RunStatus = "cancelled"
-	RunInterrupted  RunStatus = "interrupted"
-	RunPaused       RunStatus = "paused"
+	RunPending   RunStatus = "pending"
+	RunRunning   RunStatus = "running"
+	RunPaused    RunStatus = "paused"
+	RunSucceeded RunStatus = "succeeded"
+	RunCancelled RunStatus = "cancelled"
 )
 
-// IsTerminal 报告运行是否已结束。
-func (s RunStatus) IsTerminal() bool {
-	switch s {
-	case RunSucceeded, RunFailed, RunCancelled:
-		return true
-	}
-	return false
-}
+// 运行级 wait_reason 的取值：paused 的来源。
+const (
+	// WaitReasonManual 用户点了「暂停」（整条运行）。
+	WaitReasonManual = "manual"
+	// WaitReasonRestart 服务重启打断。
+	WaitReasonRestart = "restart"
+	// WaitReasonNode 某个节点停住等你处理（没写卡 / 卡写坏 / 走向没命中 / 在问你…）。
+	WaitReasonNode = "node"
+)
 
-// IsWaiting 报告运行是否在等人。
-func (s RunStatus) IsWaiting() bool {
-	return s == RunWaitingInput
-}
+// IsTerminal 报告运行是否已经结束（不能再继续）。只有 succeeded 是终态；
+// cancelled 只是「用户叫停、停着能继续」，与 paused 同一条续跑路径。
+func (s RunStatus) IsTerminal() bool { return s == RunSucceeded }
 
-// IsPaused 报告运行是否被用户暂停（可继续）。
+// IsClosed 报告运行是否已经不在推进（成功或取消）。已取消的运行能继续，
+// 所以它不算终态，但它已经收尾了：写 finished_at、不再往节点会话投递定时消息。
+func (s RunStatus) IsClosed() bool { return s == RunSucceeded || s == RunCancelled }
+
+// IsPaused 报告运行是否已暂停（可继续）。
 func (s RunStatus) IsPaused() bool { return s == RunPaused }
 
-// NodeFailureKind 是 workflow_run_nodes.failure_kind 的取值：失败节点按原因分类，
-// 让运行记录能区分业务执行失败、模型/适配器协议输出失败和交接卡解析失败。
-// 空串表示没有失败（成功 / 等待 / 跳过）。
-type NodeFailureKind string
+// IsResumable 报告运行是否停着、任何「接着跑」的动作都能走（暂停 / 取消
+// 同一条路，只差界面是否催你）。
+func (s RunStatus) IsResumable() bool { return s == RunPaused || s == RunCancelled }
 
-const (
-	FailureKindBusiness     NodeFailureKind = "business"
-	FailureKindProtocol     NodeFailureKind = "protocol"
-	FailureKindHandoffParse NodeFailureKind = "handoff_parse"
-)
+// Phase 是运行状态的**展示口径**（下发给前后端共用一份，不在前端各判一次）：
+//   - waiting：还在跑（status=running）但有节点停住等你处理 —— 「部分暂停 · 等你处理」；
+//     在跑的分支照跑，停住的那一步也能处理；
+//   - 其余原样返回 status 的值（pending / running / paused / succeeded / cancelled）。
+//
+// 不新增数据库枚举：部分暂停时运行确实在跑，status 仍是 running。
+func (s RunStatus) Phase(pausedCount int) string {
+	if s == RunRunning && pausedCount > 0 {
+		return "waiting"
+	}
+	return string(s)
+}
 
 // NodeStatus 是 workflow_run_nodes.status 的取值。
 type NodeStatus string
 
 const (
-	NodePending      NodeStatus = "pending"
-	NodeRunning      NodeStatus = "running"
-	NodeWaitingInput NodeStatus = "waiting_input"
-	NodeSucceeded    NodeStatus = "succeeded"
-	NodeFailed       NodeStatus = "failed"
-	NodeSkipped      NodeStatus = "skipped"
-	NodeInterrupted  NodeStatus = "interrupted"
+	NodePending   NodeStatus = "pending"
+	NodeRunning   NodeStatus = "running"
+	NodePaused    NodeStatus = "paused"
+	NodeSucceeded NodeStatus = "succeeded"
+	NodeSkipped   NodeStatus = "skipped"
 )
 
-// IsFinished 报告节点是否算「已结束」（进度分子只数这三种，规格 10.1）。
+// IsFinished 报告节点是否算「已结束」（进度分子只数这两种，规格 10.1）。
+// paused 不是终态：暂停的上游不算结束，下游不能被判跳过。
 func (s NodeStatus) IsFinished() bool {
-	return s == NodeSucceeded || s == NodeSkipped || s == NodeFailed
+	return s == NodeSucceeded || s == NodeSkipped
 }
 
-// IsSettled 报告节点本轮是否已有结论（成功 / 失败 / 跳过）。
+// IsSettled 报告节点本轮是否已有结论（成功 / 跳过）。
 //
-// IsFinished 只含进度分子那三种（它本身就是 success/skip/fail），两者等价；
-// 保留这个名字是为了让「就绪 / 跳过传播」的调用点读起来是结论而不是进度。
+// IsFinished 只含进度分子那两种，两者等价；保留这个名字是为了让「就绪 / 跳过
+// 传播」的调用点读起来是结论而不是进度。
 func (s NodeStatus) IsSettled() bool { return s.IsFinished() }
 
 // Exists 报告状态是否属于已定义的枚举（空串不算）。
@@ -377,7 +408,7 @@ func (s NodeStatus) Exists() bool { return s != "" }
 
 // CanWriteBack 报告该状态是否允许被一次执行写回（规格 9.3 的条件 UPDATE）。
 func (s NodeStatus) CanWriteBack() bool {
-	return s == NodeRunning || s == NodeWaitingInput
+	return s == NodeRunning || s == NodePaused
 }
 
 // TriggerKind 是工作流的创建来源。
@@ -390,11 +421,17 @@ const (
 // 错误（规格 13：{error, code, details:[{nodeId, edgeId, message}]}）
 // ---------------------------------------------------------------------------
 
+// IssueKindHint 是「只是提醒、不拦人」的检查项类别：只由 GET /api/workflows/{id}/check
+// 返回，不进 validateGraph（保存不拦）、不进 checkGraphConfig（运行不拦）。
+const IssueKindHint = "hint"
+
 // Issue 是校验/运行错误里一条可定位的问题。
 type Issue struct {
 	NodeID  string `json:"nodeId,omitempty"`
 	EdgeID  string `json:"edgeId,omitempty"`
 	Message string `json:"message"`
+	// Kind 只有提醒类问题才填（IssueKindHint）；结构 / 配置问题留空（由调用方分类）。
+	Kind string `json:"kind,omitempty"`
 }
 
 // GraphError 是带定位信息的错误（校验失败、没有命中出边、循环超限等）。
@@ -403,6 +440,8 @@ type GraphError struct {
 	Status int
 	Msg    string
 	Issues []Issue
+	// Reason 是写进运行 / 节点 error 列的原因代码（空则用 Msg）。
+	Reason string
 }
 
 func (e *GraphError) Error() string {
@@ -427,3 +466,9 @@ func errRunError(msg, nodeID string) *GraphError {
 
 // errRunAlreadyFinished 是提交交接卡时运行已经跑完的拒绝原因。
 const errRunAlreadyFinished = "run already finished"
+
+// 运行态并发冲突的两种 409 文案：状态已变（重试即刷新）与状态正在变化（稍后重试）。
+const (
+	errRunStateChanged  = "运行状态已变化，请刷新重试"
+	errRunStateChanging = "运行状态正在变化，请稍后重试"
+)

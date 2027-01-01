@@ -5,7 +5,7 @@ import { sortMessages, type ChatMessage } from '@/utils/chatStreamUtils'
  * 工作流运行里「一次节点执行」的一条记录（`workflow_run_nodes` 一行）。
  *
  * **一次执行就是一条会话**：只有「回答提问后续跑」「服务重启后继续」沿用同一条
- * 会话，首次、循环回边、自动失败重试都新开一条。所以点进节点的某一
+ * 会话，首次、循环回边都新开一条。所以点进节点的某一
  * 次执行，看到的就是它自己的对话，不会和别的轮次混在一起。
  */
 export interface NodeExecution {
@@ -14,7 +14,6 @@ export interface NodeExecution {
   sessionId: string
   status: NodeStatus
   iteration: number
-  attempt: number
   execSeq: number
   output: string
   error: string
@@ -35,7 +34,6 @@ export function nodeExecutions(run: WorkflowRun | null | undefined, nodeId: stri
       sessionId: n.sessionId,
       status: n.status,
       iteration: n.iteration,
-      attempt: n.attempt,
       execSeq: n.execSeq,
       output: n.output,
       error: n.error,
@@ -171,8 +169,8 @@ export function advanceNodeFollow(
   // 只有「刚才还在跑 / 等你回答」→ 成功才算刚交接走。
   // 起点为空（详情晚到，点进来时还没拿到状态）时看运行本身是否还在跑：
   // 运行已结束 = 在回看历史节点，不跟随。
-  const armed = prev === 'running' || prev === 'waiting_input'
-  const lateArrival = prev === '' && (run.status === 'running' || run.status === 'waiting_input')
+  const armed = prev === 'running' || prev === 'paused'
+  const lateArrival = prev === '' && (run.status === 'running' || run.status === 'paused')
   if (!armed && !lateArrival) {
     return { next: null, state: { armedExecId: '', lastStatus: exec.status } }
   }

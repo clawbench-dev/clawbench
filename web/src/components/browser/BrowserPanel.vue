@@ -70,7 +70,7 @@
       <!-- 工具条：后退 / 前进 / 刷新 / 地址栏 / 收藏 / 更多 -->
       <div class="browser-toolbar">
         <button
-          class="browser-tool-btn"
+          class="icon-btn icon-btn--lg"
           :disabled="!canGoBack"
           :title="t('browser.back')"
           data-action="back"
@@ -79,7 +79,7 @@
           <ArrowLeft :size="14" />
         </button>
         <button
-          class="browser-tool-btn"
+          class="icon-btn icon-btn--lg"
           :disabled="!canGoForward"
           :title="t('browser.forward')"
           data-action="forward"
@@ -90,14 +90,14 @@
         <!-- 正在加载时刷新变「停止」，跟普通浏览器一样：点一下就不等了。 -->
         <button
           v-if="loading"
-          class="browser-tool-btn"
+          class="icon-btn icon-btn--lg"
           :title="t('browser.stop')"
           data-action="stop"
           @click="stopLoading"
         >
           <X :size="14" />
         </button>
-        <button v-else class="browser-tool-btn" :title="t('browser.reload')" data-action="reload" @click="reload">
+        <button v-else class="icon-btn icon-btn--lg" :title="t('browser.reload')" data-action="reload" @click="reload">
           <RotateCw :size="14" />
         </button>
         <div class="browser-address-wrap">
@@ -173,7 +173,7 @@
         </span>
         <!-- 更多：新建标签页 / 历史记录 / 书签 / 最近打开的标签页 / 页内查找 / 清除浏览数据 -->
         <button
-          class="browser-tool-btn"
+          class="icon-btn icon-btn--lg"
           :class="{ 'is-on': menuOpen }"
           :title="t('browser.menu')"
           :aria-label="t('browser.menu')"
@@ -198,7 +198,7 @@
         />
         <button
           v-if="tabFilter"
-          class="browser-tool-btn"
+          class="icon-btn icon-btn--lg"
           type="button"
           :title="t('browser.clearInput')"
           data-action="tab-search-clear"
@@ -208,7 +208,7 @@
           {{ t('browser.tabSearchEmpty') }}
         </span>
         <button
-          class="browser-tool-btn"
+          class="icon-btn icon-btn--lg"
           :title="t('browser.done')"
           data-action="tab-search-close"
           @click="closeTabSearch"
@@ -232,20 +232,20 @@
         />
         <button
           v-if="findQuery"
-          class="browser-tool-btn"
+          class="icon-btn icon-btn--lg"
           type="button"
           :title="t('browser.clearInput')"
           data-action="find-clear"
           @click="clearFindQuery"
         ><CircleX :size="14" /></button>
         <span v-if="findCount" class="browser-find-count">{{ findCount }}</span>
-        <button class="browser-tool-btn" :title="t('browser.findPrev')" data-action="find-prev" @click="findNext(true)">
+        <button class="icon-btn icon-btn--lg" :title="t('browser.findPrev')" data-action="find-prev" @click="findNext(true)">
           <ArrowLeft :size="14" />
         </button>
-        <button class="browser-tool-btn" :title="t('browser.findNext')" data-action="find-next" @click="findNext(false)">
+        <button class="icon-btn icon-btn--lg" :title="t('browser.findNext')" data-action="find-next" @click="findNext(false)">
           <ArrowRight :size="14" />
         </button>
-        <button class="browser-tool-btn" :title="t('browser.findClose')" data-action="find-close" @click="closeFind">
+        <button class="icon-btn icon-btn--lg" :title="t('browser.findClose')" data-action="find-close" @click="closeFind">
           <X :size="14" />
         </button>
       </div>
@@ -443,7 +443,7 @@
       <div class="browser-find browser-switcher-searchbox">
         <Search :size="14" class="browser-find-icon" aria-hidden="true" />
         <input v-model="tabFilter" class="browser-find-input" :placeholder="t('browser.tabSearchPlaceholder')" data-role="browser-switcher-search" />
-        <button v-if="tabFilter" class="browser-tool-btn" type="button" :title="t('browser.clearInput')" data-action="switcher-clear" @click="tabFilter = ''">
+        <button v-if="tabFilter" class="icon-btn icon-btn--lg" type="button" :title="t('browser.clearInput')" data-action="switcher-clear" @click="tabFilter = ''">
           <CircleX :size="14" />
         </button>
       </div>
@@ -2077,43 +2077,6 @@ watch(tabs, () => saveTabs(), { deep: true })
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3) var(--space-3);
   border-bottom: 1px solid var(--border-color);
-}
-
-.browser-tool-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(28 * var(--dp));
-  height: calc(28 * var(--dp));
-  flex-shrink: 0;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
-}
-
-@media (hover: hover) {
-  .browser-tool-btn:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--text-primary) 12%, transparent);
-    color: var(--text-primary);
-  }
-}
-
-.browser-tool-btn:active:not(:disabled) {
-  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
-}
-
-.browser-tool-btn:disabled {
-  opacity: var(--opacity-disabled);
-  cursor: not-allowed;
-}
-
-.browser-tool-btn.is-on {
-  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
-  color: var(--accent-color);
 }
 
 /* 地址栏与它的联想下拉共用一个定位容器：下拉要贴在输入框正下方。 */

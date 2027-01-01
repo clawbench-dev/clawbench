@@ -34,10 +34,10 @@
     <!-- Footer with save button -->
     <template #footer>
       <div class="kcd-footer">
-        <button class="fbtn" @click="handleClose">
+        <button class="fbtn fbtn--lg" @click="handleClose">
           {{ t('common.cancel') }}
         </button>
-        <button class="fbtn fbtn-primary" :disabled="saving" @click="handleSave">
+        <button class="fbtn fbtn--lg fbtn-primary" :disabled="saving" @click="handleSave">
           <LoadingIndicator v-if="saving" size="sm" inline />
           <span v-else>{{ t('common.save') }}</span>
         </button>

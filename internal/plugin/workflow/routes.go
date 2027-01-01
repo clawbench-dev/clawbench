@@ -32,7 +32,7 @@ import (
 //	PUT    /api/workflows/{id}
 //	PATCH  /api/workflows/{id}        只改名字
 //	DELETE /api/workflows/{id}
-//	GET    /api/workflows/{id}/check  结构 + 配置缺失清单
+//	GET    /api/workflows/{id}/check  结构 + 配置缺失清单（+ 只是提醒的 hint）
 //	GET    /api/workflows/{id}/snapshots  运行快照列表（按内容去重）
 //	POST   /api/workflows/{id}/run    建运行并异步启动
 //	GET    /api/workflow-runs         workflowId / sessionId 过滤
@@ -154,6 +154,12 @@ type runSummary struct {
 	// Unattended 是这次运行的模式：true = 无人值守（审批自动通过、提问跳过、
 	// 流转不确认），false = 交互式（每个节点流转前弹确认框）。定时触发默认 true。
 	Unattended bool `json:"unattended"`
+	// Phase 是展示口径（见 RunStatus.Phase）：running 且有节点停住等你处理时是
+	// "waiting"（界面写「部分暂停 · 等你处理」），其余等于 Status。
+	Phase string `json:"phase"`
+	// WaitReason 是 paused 的来源（manual / restart / node）：界面据此说「你点的
+	// 暂停」还是「服务重启被打断」。
+	WaitReason string `json:"waitReason"`
 }
 
 // runDetail 是运行详情；nodes 用 RunNode 自己的 camelCase JSON 标签。
@@ -163,6 +169,19 @@ type runDetail struct {
 	Nodes        []*RunNode            `json:"nodes"`
 	Graph        Graph                 `json:"graph"`
 	NodeStatuses map[string]NodeStatus `json:"nodeStatuses"`
+	// PausedCount 是停在「已暂停、等你处理」的节点数（运行在并行时仍是 running）。
+	PausedCount int `json:"pausedCount"`
+}
+
+// countPausedNodes 数账本里 paused 的节点。
+func countPausedNodes(statuses map[string]NodeStatus) int {
+	n := 0
+	for _, st := range statuses {
+		if st == NodePaused {
+			n++
+		}
+	}
+	return n
 }
 
 // MountWorkflowRoutes 把工作流接口挂到插件路由表。
@@ -337,7 +356,11 @@ func handleWorkflowSub(w http.ResponseWriter, r *http.Request, project string, w
 			return
 		}
 		issues := append(validateGraph(wf.Graph), checkGraphConfig(wf.Graph)...)
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"issues": issues, "runnable": len(issues) == 0})
+		runnable := len(issues) == 0
+		// 只是提醒、不拦人（kind = hint）：不进 validateGraph / checkGraphConfig，
+		// 只在「检查」里给提示（前端算 canRun 时排除它）。
+		issues = append(issues, graphHints(wf.Graph)...)
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"issues": issues, "runnable": runnable})
 	case "snapshots":
 		if r.Method != http.MethodGet {
 			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
@@ -654,12 +677,20 @@ func handleRunByID(w http.ResponseWriter, r *http.Request) {
 		if statuses == nil {
 			statuses = map[string]NodeStatus{}
 		}
+		// 已取消的运行不显示「等你处理」：它停着但不再催你（能点「继续」接着跑）。
+		pausedCount := countPausedNodes(statuses)
+		if run.Status == RunCancelled {
+			pausedCount = 0
+		}
+		summary := toRunSummary(run)
+		summary.Phase = run.Status.Phase(pausedCount)
 		httpx.WriteJSON(w, http.StatusOK, runDetail{
-			runSummary:   toRunSummary(run),
+			runSummary:   summary,
 			Input:        run.Input,
 			Nodes:        nodes,
 			Graph:        run.Snapshot,
 			NodeStatuses: statuses,
+			PausedCount:  pausedCount,
 		})
 		return
 	}
@@ -710,7 +741,7 @@ func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub, proj
 			writeWorkflowError(w, r, err)
 			return
 		}
-	case "answer":
+	case resumeReasonAnswer:
 		var in struct {
 			NodeID string `json:"nodeId"`
 			Answer string `json:"answer"`
@@ -723,8 +754,10 @@ func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub, proj
 			return
 		}
 	default:
-		// nodes/{nodeId}/handoff-retry：交接卡解析失败后重新生成交接卡
-		if nodeID, ok := nodeSubID(sub, "handoff-retry"); ok {
+		// nodes/{nodeId}/stop：单节点暂停（终止按钮）——中断这条节点会话当前轮。
+		// nodes/{nodeId}/resume：单节点继续——按暂停原因发续跑 / 催卡那一句。
+		// nodes/{nodeId}/handoff：「启动交接」——固定发催卡提示跑一轮。
+		if nodeID, tail, ok := nodeActionSub(sub); ok && (tail == "stop" || tail == "resume" || tail == "handoff") {
 			var in struct {
 				ExecID string `json:"execId"`
 			}
@@ -732,7 +765,16 @@ func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub, proj
 				httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
 				return
 			}
-			if _, err := RetryHandoff(run.ID, nodeID, in.ExecID); err != nil {
+			var err error
+			switch tail {
+			case "stop":
+				err = StopNode(run.ID, nodeID, in.ExecID)
+			case "resume":
+				err = ResumeNode(run.ID, nodeID, in.ExecID)
+			case "handoff":
+				err = StartHandoff(run.ID, nodeID, in.ExecID)
+			}
+			if err != nil {
 				writeWorkflowError(w, r, err)
 				return
 			}
@@ -769,6 +811,19 @@ func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub, proj
 // nodeChatID 从 "nodes/{nodeId}/chat" 里取节点 id。
 func nodeChatID(sub string) (string, bool) {
 	return nodeSubID(sub, "chat")
+}
+
+// nodeActionSub 从 "nodes/{nodeId}/{tail}" 里取节点 id 与动作名。
+func nodeActionSub(sub string) (nodeID, tail string, ok bool) {
+	rest, ok := strings.CutPrefix(sub, "nodes/")
+	if !ok {
+		return "", "", false
+	}
+	nodeID, tail, _ = strings.Cut(rest, "/")
+	if nodeID == "" || tail == "" {
+		return "", "", false
+	}
+	return nodeID, tail, true
 }
 
 // nodeSubID 从 "nodes/{nodeId}/{tail}" 里取节点 id。
@@ -1032,6 +1087,10 @@ func loadOwnedRun(w http.ResponseWriter, r *http.Request, project, id string) (*
 }
 
 func toRunSummary(run *Run) runSummary {
+	pausedCount := 0
+	if run.Status == RunRunning {
+		pausedCount = countPausedNodes(run.State.NodeStatuses)
+	}
 	return runSummary{
 		ID: run.ID, WorkflowID: run.WorkflowID, WorkflowName: run.WorkflowName,
 		SessionID: run.SessionID, Status: string(run.Status), Trigger: run.Trigger,
@@ -1039,6 +1098,8 @@ func toRunSummary(run *Run) runSummary {
 		CurrentNode: run.CurrentNode, Round: run.Round, Error: run.Error,
 		StartedAt: run.StartedAt, FinishedAt: run.FinishedAt,
 		Unattended: run.Unattended,
+		Phase:      run.Status.Phase(pausedCount),
+		WaitReason: run.WaitReason,
 	}
 }
 

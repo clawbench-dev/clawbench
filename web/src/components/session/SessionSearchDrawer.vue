@@ -13,7 +13,7 @@
       <template v-if="!selectedSession">
         <Search :size="16" class="bs-header-icon" />
         <span class="bs-header-title">{{ t('sessionSearch.title') }}</span>
-        <button class="acp-resume-header-btn" @click.stop="emit('open-acp-sessions')" :title="t('sessionSearch.loadExternalSession')">
+        <button class="text-btn text-btn--secondary acp-resume-header-btn" @click.stop="emit('open-acp-sessions')" :title="t('sessionSearch.loadExternalSession')">
           <Import :size="13" />
           <span>{{ t('sessionSearch.loadExternalSession') }}</span>
         </button>
@@ -338,19 +338,19 @@
       <div class="detail-footer-row">
         <!-- 归档会话：主按钮是「查看」（进只读壳，不恢复），「恢复会话」是次按钮。
              以前只有「恢复会话」——要看得先恢复，恢复又会占一个会话名额。 -->
-        <button v-if="selectedSession.archived" class="fbtn fbtn-primary detail-view-btn" data-action="session-search-view-archived" @click="emit('open', selectedSession)">
+        <button v-if="selectedSession.archived" class="fbtn fbtn--lg fbtn-primary detail-view-btn" data-action="session-search-view-archived" @click="emit('open', selectedSession)">
           <MessageSquare :size="14" />
           {{ t('sessionSearch.viewArchived') }}
         </button>
-        <button v-else class="fbtn fbtn-primary detail-resume-btn" @click="emit('open', selectedSession)">
+        <button v-else class="fbtn fbtn--lg fbtn-primary detail-resume-btn" @click="emit('open', selectedSession)">
           <MessageSquare :size="14" />
           {{ t('sessionSearch.openSession') }}
         </button>
-        <button v-if="selectedSession.archived" class="fbtn detail-resume-btn" data-action="session-search-resume" @click="emit('resume', selectedSession)">
+        <button v-if="selectedSession.archived" class="fbtn fbtn--lg detail-resume-btn" data-action="session-search-resume" @click="emit('resume', selectedSession)">
           <RotateCcw :size="14" />
           {{ t('sessionSearch.resume') }}
         </button>
-        <button v-if="selectedSession.archived" class="fbtn fbtn-danger detail-destroy-btn" @click="emit('destroy', selectedSession)">
+        <button v-if="selectedSession.archived" class="fbtn fbtn--lg fbtn-danger detail-destroy-btn" @click="emit('destroy', selectedSession)">
           <Trash2 :size="14" />
           {{ t('sessionSearch.destroy') }}
         </button>
@@ -1251,30 +1251,13 @@ defineExpose({ focusSearchInput })
   .detail-back-btn:hover {
     background: rgba(0, 102, 204, 0.1);
   }
-
-  .acp-resume-header-btn:hover {
-    background: rgba(0, 102, 204, 0.1);
-    color: var(--accent-color, #4a90d9);
-  }
 }
 
-/* ACP "load external session" button — right side of the search header */
+/* ACP "load external session" button — right side of the search header. Shape
+   and colours come from the shared `.text-btn` / `--secondary`; only the
+   trailing-edge pin is local. */
 .acp-resume-header-btn {
-  height: calc(26 * var(--dp));
-  padding: 0 var(--space-4);
-  border: none;
-  background: none;
-  color: var(--text-secondary, #495057);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-sm);
-  transition: background var(--duration-base), color var(--duration-base);
   margin-left: auto;
-  flex-shrink: 0;
-  white-space: nowrap;
 }
 
 /* Higher specificity than .bs-header-title so flex:1 reliably wins, keeping the

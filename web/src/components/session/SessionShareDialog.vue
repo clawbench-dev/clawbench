@@ -134,7 +134,7 @@
         <span />
       </template>
       <template v-else-if="!linkUrl">
-        <button class="fbtn fbtn-primary" :disabled="creating || selectedIds.size === 0" @click="createLink">
+        <button class="fbtn fbtn--lg fbtn-primary" :disabled="creating || selectedIds.size === 0" @click="createLink">
           <Link2 :size="14" />
           {{ creating ? t('common.loading') : t('sessionShare.generate') }}
         </button>
@@ -151,7 +151,7 @@
           <ExternalLink :size="14" />
           {{ t('sessionShare.openPage') }}
         </a>
-        <button class="fbtn fbtn-danger" @click="revokeLink">
+        <button class="fbtn fbtn--lg fbtn-danger" @click="revokeLink">
           <Trash2 :size="14" />
           {{ t('sessionShare.revoke') }}
         </button>

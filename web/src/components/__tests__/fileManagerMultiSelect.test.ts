@@ -427,7 +427,7 @@ describe('FileManagerContent — multi-select toolbar button', () => {
 
   it('renders the multi-select toolbar button', () => {
     const wrapper = mountComponent()
-    const msButton = wrapper.findAll('.toolbar-btn').find(b => b.attributes('title') === '多选')
+    const msButton = wrapper.findAll('.dir-toolbar-btns button').find(b => b.attributes('title') === '多选')
     expect(msButton).toBeTruthy()
   })
 
@@ -508,7 +508,7 @@ describe('FileManagerContent — multi-select toolbar button', () => {
     await nextTick()
 
     // The dialog.confirm is mocked to return true, so click delete
-    const deleteBtn = wrapper.find('.toolbar-btn.ms-toolbar-danger')
+    const deleteBtn = wrapper.find('.icon-btn.ms-toolbar-danger')
     expect(deleteBtn.exists()).toBe(true)
     await deleteBtn.trigger('click')
     await nextTick()
@@ -549,7 +549,7 @@ describe('FileManagerContent — more menu and upload', () => {
   // now pin the wiring instead of the retired internal state.
   it('renders every toolbar action inline (ActionBar decides what folds)', () => {
     const wrapper = mountComponent()
-    const titles = wrapper.findAll('.toolbar-btn').map(b => b.attributes('title'))
+    const titles = wrapper.findAll('.dir-toolbar-btns button').map(b => b.attributes('title'))
     expect(titles).toContain('新建文件')
     expect(titles).toContain('新建文件夹')
   })

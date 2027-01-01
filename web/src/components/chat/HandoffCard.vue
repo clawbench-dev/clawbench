@@ -2,13 +2,14 @@
   <div
     ref="cardRef"
     class="handoff-card"
-    :class="{ 'is-settled': settled || closedState }"
+    :class="{ 'is-settled': settled || closedState, 'is-final': isFinal }"
     data-role="workflow-handoff-card"
     tabindex="-1"
   >
     <div class="handoff-head">
-      <ArrowRight :size="14" class="handoff-head-icon" />
-      <span class="handoff-head-title">{{ t('workflow.handoff.title') }}</span>
+      <Flag v-if="isFinal" :size="14" class="handoff-head-icon" />
+      <ArrowRight v-else :size="14" class="handoff-head-icon" />
+      <span class="handoff-head-title">{{ isFinal ? t('workflow.handoff.finalTitle') : t('workflow.handoff.title') }}</span>
       <CheckCircle2 v-if="settled" :size="14" class="handoff-head-done" />
     </div>
 
@@ -42,7 +43,15 @@
           <span v-else class="handoff-next-link is-static">{{ s.name }}</span>
         </template>
       </div>
-      <span v-if="settled || closedState" class="handoff-state">{{ stateText }}</span>
+      <span
+        v-if="isFinal && (settled || closedState)"
+        class="handoff-final-state"
+        data-role="workflow-handoff-final"
+      >
+        <CheckCircle2 :size="13" class="handoff-final-state-icon" />
+        {{ t('workflow.handoff.finalEnd') }}
+      </span>
+      <span v-else-if="settled || closedState" class="handoff-state">{{ stateText }}</span>
       <button
         v-else
         type="button"
@@ -69,9 +78,9 @@
  */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowRight, ArrowUpRight, CheckCircle2 } from 'lucide-vue-next'
+import { ArrowRight, ArrowUpRight, CheckCircle2, Flag } from 'lucide-vue-next'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
-import { handoffNextFor } from '@/components/workflow/handoffTargets'
+import { handoffIsFinal, handoffNextFor } from '@/components/workflow/handoffTargets'
 import '@/assets/modal-footer-btn.css'
 
 const props = defineProps<{
@@ -94,6 +103,9 @@ const { t } = useI18n()
  * 不能靠 inject：卡片由 CardHost 用 render() 单独挂载，宿主的 provide 拿不到。
  */
 const nextSteps = computed(() => handoffNextFor(props.sessionId, props.routes))
+
+/** 这是流程的最后一步（图里确认没有出边）：整卡换成功色、标题写「最后一步」。 */
+const isFinal = computed(() => handoffIsFinal(props.sessionId))
 
 /** 下一步标签能不能点：没接回调（分享页等）就只显示名字。 */
 const canOpen = computed(() => typeof props.onOpenSession === 'function')
@@ -166,11 +178,17 @@ async function submit(): Promise<void> {
   --handoff-accent: var(--text-muted, #999);
 }
 
+/* 最后一步：整卡换成功色，与中间步骤的橙色待交接卡一眼分开。 */
+.handoff-card.is-final,
+.handoff-card.is-settled.is-final {
+  --handoff-accent: var(--color-green, #16a34a);
+}
+
 .handoff-head {
   display: flex;
   align-items: center;
   gap: calc(5 * var(--dp));
-  padding: var(--space-2) var(--space-5);
+  padding: var(--space-2) var(--space-4);
   background: color-mix(in srgb, var(--handoff-accent) 12%, transparent);
   border-bottom: 1px solid color-mix(in srgb, var(--handoff-accent) 15%, var(--border-color, #dee2e6));
   color: var(--handoff-accent-text);
@@ -193,8 +211,8 @@ async function submit(): Promise<void> {
 .handoff-body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
-  padding: var(--space-5) var(--space-6);
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-4);
   min-width: 0;
 }
 
@@ -212,7 +230,7 @@ async function submit(): Promise<void> {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  padding: var(--space-3) var(--space-6);
+  padding: var(--space-3) var(--space-4);
   background: color-mix(in srgb, var(--handoff-accent) 10%, var(--bg-primary, #fff));
   border-top: 1px solid color-mix(in srgb, var(--handoff-accent) 22%, var(--border-color, #dee2e6));
 }
@@ -282,6 +300,19 @@ async function submit(): Promise<void> {
 .handoff-state {
   font-size: var(--font-size-sm);
   color: var(--text-secondary, inherit);
+}
+
+.handoff-final-state {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(4 * var(--dp));
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: color-mix(in srgb, var(--color-green, #16a34a) 85%, var(--text-primary, #1a1a1a));
+}
+
+.handoff-final-state-icon {
+  flex: none;
 }
 
 .handoff-error {

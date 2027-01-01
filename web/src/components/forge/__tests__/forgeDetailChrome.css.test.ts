@@ -27,7 +27,6 @@ const SHARED_CHROME = [
   'forge-detail-header',
   'forge-back',
   'forge-detail-actions',
-  'forge-icon-btn',
   // Body / title block
   'forge-detail-body',
   'forge-detail-title-row',
@@ -251,7 +250,6 @@ describe('forge drill-down chrome is declared globally', () => {
     const mustBeGlobal: Array<{ cls: string; props: string[] }> = [
       { cls: 'forge-detail-header', props: ['justify-content: space-between', 'height: var(--header-height)'] },
       { cls: 'forge-back', props: ['color: var(--accent-color)'] },
-      { cls: 'forge-icon-btn', props: ['width: 28px', 'border-radius: var(--radius-lg)'] },
       { cls: 'forge-detail-body', props: ['overflow-y: auto'] },
       { cls: 'forge-state-dot', props: ['border-radius: 50%'] },
       { cls: 'forge-state-badge', props: ['border-radius: var(--radius-full)'] },

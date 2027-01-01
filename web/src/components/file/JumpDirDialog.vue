@@ -19,8 +19,8 @@
       />
     </div>
     <template #footer>
-      <button class="fbtn" @click="$emit('close')">{{ t('jump.cancel') }}</button>
-      <button class="fbtn fbtn-primary" @click="doConfirm">{{ t('jump.confirm') }}</button>
+      <button class="fbtn fbtn--lg" @click="$emit('close')">{{ t('jump.cancel') }}</button>
+      <button class="fbtn fbtn--lg fbtn-primary" @click="doConfirm">{{ t('jump.confirm') }}</button>
     </template>
   </ModalDialog>
 </template>

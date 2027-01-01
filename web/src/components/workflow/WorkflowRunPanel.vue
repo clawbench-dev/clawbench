@@ -1,67 +1,23 @@
 <template>
   <div class="wf-run-panel">
-    <!-- 节点会话：当前阶段标识（横向阶段条 + 大标题区）。替换原来一行小字的
-         「正在与「X」对话」——一列 = 一个阶段，并排即并行，没走的分支划掉。
-         只有 run 到了才画；没到时退回到下面那条简单的状态条。 -->
+    <!-- 统一头部（概览与节点视图共用同一个 WorkflowStageHeader）：
+         返回（仅节点视图）+ 阶段条 + 整条运行的命令组 + 第二行的运行状态 + 提示横幅。
+         运行详情还没到时（节点视图）给一条只有返回按钮的回退条，别把用户困在节点会话里。 -->
     <WorkflowStageHeader
-      v-if="enabled && nodeChat && run"
+      v-if="enabled && run"
       :run="run"
       :viewed="nodeChat"
       @close-node="$emit('close-node')"
       @open-node="onOpenNode"
-    >
-      <template #mode-chip>
-        <WorkflowModeChip
-          v-if="!readOnly"
-          :unattended="unattended"
-          :disabled="modeBusy || !canToggleMode"
-          :title="modeTitle"
-          @toggle="toggleUnattended"
-        />
-      </template>
-    </WorkflowStageHeader>
-
-    <!-- 吸顶状态条（非运行会话不显示，见 enabled）。
-         概览页：只读的运行信息（状态、轮次、当前节点、进度明细、等待/暂停说明）+
-         最右端的模式 chip（交互式 / 无人值守，状态位）。查看快照在时间轴顶部，
-         命令和会话列表入口（概览页没有输入栏）在底部 WorkflowRunFooter，待开始
-         的输入在时间轴顶部的卡片里。节点会话由上面的 WorkflowStageHeader 接管。 -->
-    <div
-      v-if="enabled && !(nodeChat && run)"
-      class="wf-run-statusbar"
-      data-role="workflow-statusbar"
-      :data-tone="runStatusTone(status)"
-    >
-      <!-- 节点视图但运行详情还没到：先给返回按钮，别把用户困在节点会话里。 -->
-      <template v-if="nodeChat">
-        <button class="wf-run-node-back" data-action="workflow-node-back" @click="$emit('close-node')">
-          <ArrowLeft :size="13" />
-          <span>{{ t('workflow.run.backToOverview') }}</span>
-        </button>
-        <span class="wf-run-status-text">{{ nodeChat.name }}</span>
-        <span v-if="loading" class="wf-run-meta">· {{ t('common.loading') }}</span>
-      </template>
-      <template v-else>
-        <span class="wf-run-dot" :class="{ pulse: isWaiting }"></span>
-        <span class="wf-run-status-text">{{ statusLabel }}</span>
-        <template v-if="run">
-          <span v-if="run.round > 0" class="wf-run-meta">· {{ t('workflow.run.round', { n: run.round + 1 }) }}</span>
-          <span v-if="run.currentNode" class="wf-run-meta">· {{ run.currentNode }}</span>
-          <span class="wf-run-meta wf-run-breakdown">· {{ breakdownText }}</span>
-        </template>
-        <span v-else-if="loading" class="wf-run-meta">· {{ t('common.loading') }}</span>
-        <!-- 等待 / 暂停 / 中断的说明：卡在哪一步、要怎么办。 -->
-        <span v-if="waitingHint" class="wf-run-meta wf-run-hint" data-role="workflow-run-hint">{{ waitingHint }}</span>
-        <!-- 交互式 / 无人值守：这是这次运行的模式（状态位），不是动作，跟「运行中」
-             同层信息，所以放在状态条最右端。点它才切换，只管这一次运行。 -->
-        <WorkflowModeChip
-          v-if="run && !readOnly"
-          :unattended="unattended"
-          :disabled="modeBusy || !canToggleMode"
-          :title="modeTitle"
-          @toggle="toggleUnattended"
-        />
-      </template>
+      @refresh="$emit('refresh-run')"
+    />
+    <div v-else-if="enabled && nodeChat" class="wf-run-statusbar" data-role="workflow-statusbar">
+      <button class="wf-run-node-back" data-action="workflow-node-back" @click="$emit('close-node')">
+        <ArrowLeft :size="13" />
+        <span>{{ t('workflow.run.backToOverview') }}</span>
+      </button>
+      <span class="wf-run-status-text">{{ nodeChat.name }}</span>
+      <span v-if="loading" class="wf-run-meta">· {{ t('common.loading') }}</span>
     </div>
 
     <!-- 默认视图：节点图全景；点节点后才进入该节点的会话（下面 v-else 的插槽）。 -->
@@ -77,8 +33,6 @@
         class="wf-run-structure"
         :run="run"
         @open-node="onOpenNode"
-        @open-snapshot="(p) => emit('open-snapshot', p)"
-        @retry-handoff="onRetryHandoff"
       />
       <div v-else-if="overviewLoading" class="wf-run-loading">
         <PanelSkeleton variant="list" :leading="false" :rows="4" :meta="true" :label="t('workflow.run.loading')" />
@@ -101,34 +55,30 @@
  * id）归属，由 App.vue 注入的 `resolveWorkflowSpeaker` 解析——这里不碰消息渲染。
  *
  * 本组件负责：
- *  - 吸顶状态条：只读的运行信息 + 模式 chip（交互式 / 无人值守）
- *  - 结构视图（RunStructure，静默轮询；查看快照在它顶部）
+ *  - 统一头部 WorkflowStageHeader（概览与节点视图共用）：阶段条 + 运行状态 +
+ *    整条运行的命令组（继续 / 暂停 / 取消运行）+ 提示横幅
+ *  - 结构视图（RunStructure，静默轮询）
  *  - 待开始时的初始输入卡片（WorkflowRunStartCard）
  *
- * 底部命令栏是独立的 WorkflowRunFooter，由宿主挂在 ChatInputBar 之后
+ * 底部条是独立的 WorkflowRunFooter，由宿主挂在 ChatInputBar 之后
  * （整块面板的最底部），运行详情经 `run-change` 交过去；概览页的会话列表
- * 入口也在那里（跟输入栏同一个 SessionListPill 组件）。
+ * 入口也在那里（跟输入栏同一个 SessionListPill 组件）。头部命令组下成功了
+ * 经 `refresh-run` 让宿主重拉运行详情与消息。
  */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowLeft } from 'lucide-vue-next'
 import { appLog } from '@/utils/appLog'
-import { useToast } from '@/composables/useToast'
 import { store } from '@/stores/app'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import RunStructure from './RunStructure.vue'
 import WorkflowRunStartCard from './WorkflowRunStartCard.vue'
 import WorkflowStageHeader from './WorkflowStageHeader.vue'
-import WorkflowModeChip from './WorkflowModeChip.vue'
 import { setWorkflowSpeakerRuns } from './speakers'
 import { useRunPolling } from './useRunPolling'
+import { waitingNodes } from './runStages'
 import {
-  computeProgress,
   getRunBySession,
-  retryHandoff,
-  runStatusKey,
-  runStatusTone,
-  setRunUnattended,
   type WorkflowRun,
 } from './api'
 
@@ -155,10 +105,9 @@ const props = defineProps<{
     sessionId?: string
   } | null
   /**
-   * 只读壳（归档的工作流运行会话）：不画任何可写控件——模式 chip（会 POST
-   * unattended）、待开始的输入卡片（会 POST start）、底部命令栏（由宿主
-   * WorkflowRunFooter 自己按这个 prop 隐藏）。只读信息（状态条、结构视图、
-   * 消息）照常渲染。
+   * 只读壳（归档的工作流运行会话）：不画任何可写控件——待开始的输入卡片
+   * （会 POST start）、底部命令栏（由宿主 WorkflowRunFooter 自己按这个 prop
+   * 隐藏）。只读信息（状态条、结构视图、消息）照常渲染。
    */
   readOnly?: boolean
 }>()
@@ -173,16 +122,14 @@ const props = defineProps<{
  */
 const emit = defineEmits<{
   'refresh-history': []
-  'waiting-change': [boolean]
   'open-node': [payload: { nodeId: string; name: string; execId?: string }]
-  /** 查看这次运行冻结的工作流快照（只读画布页）。 */
-  'open-snapshot': [payload: { runId: string; workflowId: string }]
   'close-node': []
   'run-change': [run: WorkflowRun | null]
+  /** 头部命令组点了暂停 / 继续 / 取消：让宿主立刻重拉运行详情与消息。 */
+  'refresh-run': []
 }>()
 
 const { t } = useI18n()
-const toast = useToast()
 const TAG = 'WorkflowRunPanel'
 
 const runId = ref<string | null>(null)
@@ -222,36 +169,6 @@ const { run, loading, reload } = useRunPolling(runId, pollEnabled)
 /** 概览页首屏：运行详情还没到（查 id 或拉详情）时显示骨架屏，不显示一行文字。 */
 const overviewLoading = computed(() => !run.value && (resolving.value || loading.value))
 
-/** 正在等用户回答（入口澄清 / 提问）。宿主据此决定是否放出输入框。 */
-const waitingInput = computed(() => run.value?.status === 'waiting_input')
-watch(waitingInput, (v) => emit('waiting-change', v), { immediate: true })
-
-// ── 状态位：交互式 / 无人值守（只管这一次运行，在状态条右端） ──
-const unattended = computed(() => run.value?.unattended === true)
-/** 已结束的运行不能再切模式。 */
-const canToggleMode = computed(() => !!run.value && !isTerminalStatus(run.value.status))
-const modeBusy = ref(false)
-const modeTitle = computed(() => {
-  if (!canToggleMode.value) return t('workflow.run.modeLockedHint')
-  return unattended.value ? t('workflow.run.switchToInteractiveHint') : t('workflow.run.switchToUnattendedHint')
-})
-function isTerminalStatus(s: string | undefined): boolean {
-  return s === 'succeeded' || s === 'failed' || s === 'cancelled'
-}
-async function toggleUnattended() {
-  const r = run.value
-  if (!r || modeBusy.value || !canToggleMode.value) return
-  modeBusy.value = true
-  try {
-    await setRunUnattended(r.id, !unattended.value)
-    await reload(true)
-  } catch (err) {
-    appLog.w(TAG, 'toggle unattended failed', err)
-  } finally {
-    modeBusy.value = false
-  }
-}
-
 // 把 run 详情里的节点记录交给发言人缓存：运行会话里所有消息的 speaker 都是
 // 节点会话 id，只有这张表能把它们翻成节点名 + 智能体（见 speakers.ts）。
 watch(
@@ -267,9 +184,11 @@ watch(
 // 变化时重拉（WS 生命周期事件走的就是这条路），工作流的进度变化没有对应的
 // WS 事件，这里补一个同式的信号，不另起一套事件通道。
 watch(
-  () => run.value?.status,
-  (status, prev) => {
-    if (status === prev) return
+  () => [run.value?.status, run.value?.pausedCount ?? 0] as const,
+  ([status], prev) => {
+    // 运行一直是 running、只有节点状态在变时 pausedCount 会变：也要 bump，
+    // 否则会话列表行看不到「1 个已暂停」。
+    if (prev && status === prev[0] && (run.value?.pausedCount ?? 0) === prev[1]) return
     store.state.sessionListVersion++
     // running / pending 不重放：那一小段还在实时流里，重拉会把正在输出的气泡
     // 换成快照。等待态与终态才需要（第一次拿到就已经是等待态也要，这正是
@@ -279,79 +198,25 @@ watch(
   },
 )
 
-/** 运行状态的说明条：卡在哪一步、要怎么办（跟状态、进度一起在吸顶状态条上）。 */
-const waitingHint = computed(() => {
-  const r = run.value
-  if (!r) return ''
-  if (r.status === 'waiting_input') {
-    if (props.nodeChat) {
-      return r.currentNode ? t('workflow.run.waitingInputAt', { node: r.currentNode }) : t('workflow.run.waitingInput')
-    }
-    return r.currentNode
-      ? t('workflow.run.waitingInputOverview', { node: r.currentNode })
-      : t('workflow.run.waitingInputOverviewNoNode')
-  }
-  if (r.status === 'pending') return t('workflow.run.pendingHint')
-  if (r.status === 'paused') return t('workflow.run.pausedHint')
-  if (r.status === 'interrupted') return t('workflow.run.interruptedHint')
-  return ''
-})
-
-const status = computed(() => run.value?.status ?? 'pending')
-const progress = computed(() => (run.value ? computeProgress(run.value) : { total: 0, done: 0, skipped: 0, failed: 0, pending: 0 }))
-const isWaiting = computed(() => run.value?.status === 'waiting_input')
-
-/** 状态栏里的进度明细：成功/跳过/失败/待执行，只在这一处显示。 */
-const breakdownText = computed(() =>
-  t('workflow.run.breakdown', {
-    ok: okCount.value,
-    skipped: progress.value.skipped,
-    failed: progress.value.failed,
-    pending: progress.value.pending,
-  }),
-)
-const okCount = computed(() => Math.max(0, progress.value.done - progress.value.skipped - progress.value.failed))
-
-const statusLabel = computed(() => {
-  if (!run.value) return resolveError.value ? t('workflow.run.loadFailed') : t('workflow.run.loading')
-  return t(`workflow.status.${runStatusKey(run.value.status)}`)
-})
-
 function onOpenNode(payload: { nodeId: string; name: string; execId?: string }) {
   emit('open-node', payload)
-}
-
-/** 交接卡解析失败后重新生成交接卡：调接口让引擎复用节点会话补交，再刷新详情。 */
-const retryingHandoff = ref(false)
-async function onRetryHandoff(payload: { nodeId: string; execId: string }) {
-  const r = run.value
-  if (!r || retryingHandoff.value) return
-  retryingHandoff.value = true
-  try {
-    await retryHandoff(r.id, payload.nodeId, payload.execId)
-    await reload(true)
-    toast.show(t('workflow.run.retryHandoffStarted'))
-  } catch (err) {
-    appLog.w(TAG, 'retry handoff failed', err)
-    toast.show(t('workflow.run.retryHandoffFailed'), { type: 'error', icon: 'error', duration: 3000 })
-  } finally {
-    retryingHandoff.value = false
-  }
 }
 
 /**
  * 提问卡片的答案要喂回"正在等回答的那个节点"：组件只知道自己的 run，
  * 对外给出 { runId, nodeId } 即可。不在等待时返回 null（宿主就会走普通发送）。
  *
- * 并行分支同时停在提问上时有多条 waiting_input 记录：取**最新的一条**
+ * 并行分支同时停在已暂停时有多条 paused 记录：取**最新的一条**
  * （iteration / execSeq 最大），与 ChatPanelContent 的 `workflowWaitingRow`
  * 同一口径——服务端按 started_at 排的第一条可能不是用户正在看的那一步。
+ * 哪些节点算「停在等你处理」以账本 nodeStatuses 为准（见 waitingNodes）。
  */
 function waitingAnswerTarget(): { runId: string; nodeId: string } | null {
   const r = run.value
-  if (!r || r.status !== 'waiting_input') return null
-  const waiting = (r.nodes ?? [])
-    .filter((n) => n.status === 'waiting_input')
+  // 停着（paused）或还在跑但有节点停住等你处理（部分暂停 waiting）都能答。
+  // cancelled 不算（已取消不再催你，isWaitingNode 一律 false）。
+  if (!r || !(r.status === 'paused' || r.status === 'running')) return null
+  const waiting = waitingNodes(r)
     .sort((a, b) => b.iteration - a.iteration || b.execSeq - a.execSeq)[0]
   if (!waiting) return null
   return { runId: r.id, nodeId: waiting.nodeId }
@@ -368,6 +233,7 @@ defineExpose({ run, reload, waitingAnswerTarget })
   flex: 1;
 }
 
+/* 节点视图但运行详情还没到时的回退条：只有「返回 + 节点名」。 */
 .wf-run-statusbar {
   position: sticky;
   top: 0;
@@ -385,59 +251,9 @@ defineExpose({ run, reload, waitingAnswerTarget })
   min-width: 0;
 }
 
-.wf-run-dot {
-  width: calc(7 * var(--dp));
-  height: calc(7 * var(--dp));
-  border-radius: 50%;
-  background: var(--text-muted);
-  flex: none;
-}
-
-.wf-run-statusbar[data-tone='running'] .wf-run-dot,
-.wf-run-statusbar[data-tone='waiting'] .wf-run-dot {
-  background: var(--color-warning, #e08a00);
-}
-
-.wf-run-statusbar[data-tone='waiting'] .wf-run-dot.pulse {
-  animation: wf-pulse 1.2s ease-in-out infinite;
-}
-
-.wf-run-statusbar[data-tone='ok'] .wf-run-dot {
-  background: var(--color-success, #2f9e44);
-}
-
-.wf-run-statusbar[data-tone='bad'] .wf-run-dot {
-  background: var(--color-danger, #d33);
-}
-
-@keyframes wf-pulse {
-  50% {
-    opacity: 0.35;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .wf-run-statusbar[data-tone='waiting'] .wf-run-dot.pulse {
-    animation: none;
-  }
-}
-
 .wf-run-status-text {
   font-weight: var(--font-weight-medium);
   color: var(--text-primary);
-}
-
-.wf-run-statusbar[data-tone='running'] .wf-run-status-text,
-.wf-run-statusbar[data-tone='waiting'] .wf-run-status-text {
-  color: var(--color-warning, #e08a00);
-}
-
-.wf-run-statusbar[data-tone='ok'] .wf-run-status-text {
-  color: var(--color-success, #2f9e44);
-}
-
-.wf-run-statusbar[data-tone='bad'] .wf-run-status-text {
-  color: var(--color-danger, #d33);
 }
 
 .wf-run-meta {
@@ -487,12 +303,6 @@ defineExpose({ run, reload, waitingAnswerTarget })
   padding: 1px var(--space-2);
   cursor: pointer;
   flex: none;
-}
-
-/* 等待 / 暂停 / 中断的说明条：跟在状态与进度后面，窄屏可折行。 */
-.wf-run-hint {
-  flex: 1 1 100%;
-  color: var(--text-muted);
 }
 
 </style>

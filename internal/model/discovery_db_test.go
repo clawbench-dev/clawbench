@@ -83,6 +83,7 @@ func setupTestDBForDiscovery(t *testing.T) *sql.DB {
 			skill_allow TEXT NOT NULL DEFAULT '[]',
 			skill_unpicked TEXT NOT NULL DEFAULT '[]',
 			kb_collections TEXT NOT NULL DEFAULT '{"picked":[],"unpicked":[]}',
+			delegation_models TEXT NOT NULL DEFAULT '[]',
 			source_app TEXT NOT NULL DEFAULT '',
 			source_key TEXT NOT NULL DEFAULT '',
 			tool_policy_custom INTEGER NOT NULL DEFAULT 0,

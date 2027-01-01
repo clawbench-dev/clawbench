@@ -3,6 +3,7 @@ package apphost
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -19,19 +20,21 @@ import (
 
 // docPaths 列出需要与能力表对照的文档（都在仓库根下）。
 var docPaths = struct {
-	manifest   string // 面向应用作者的字段与能力表
-	faq        string
-	route      string
-	specHosted string // 规格：托管应用
-	specIndex  string
-	agents     string // 给写应用的人和 AI 的规约
+	manifest     string // 面向应用作者的字段与能力表
+	faq          string
+	route        string
+	specHosted   string // 规格：托管应用
+	specIndex    string
+	agents       string // 给写应用的人和 AI 的规约
+	shippedSkill string // 出厂技能：给模型的托管应用开发精简版
 }{
-	manifest:   filepath.Join("..", "..", "hosted-apps-dev", "docs", "manifest.md"),
-	faq:        filepath.Join("..", "..", "hosted-apps-dev", "docs", "faq.md"),
-	route:      filepath.Join("..", "..", "hosted-apps-dev", "docs", "README.md"),
-	specHosted: filepath.Join("..", "..", "docs", "spec", "features", "hosted-apps.md"),
-	specIndex:  filepath.Join("..", "..", "docs", "spec", "README.md"),
-	agents:     filepath.Join("..", "..", "hosted-apps-dev", "AGENTS.md"),
+	manifest:     filepath.Join("..", "..", "hosted-apps-dev", "docs", "manifest.md"),
+	faq:          filepath.Join("..", "..", "hosted-apps-dev", "docs", "faq.md"),
+	route:        filepath.Join("..", "..", "hosted-apps-dev", "docs", "README.md"),
+	specHosted:   filepath.Join("..", "..", "docs", "spec", "features", "hosted-apps.md"),
+	specIndex:    filepath.Join("..", "..", "docs", "spec", "README.md"),
+	agents:       filepath.Join("..", "..", "hosted-apps-dev", "AGENTS.md"),
+	shippedSkill: filepath.Join("..", "..", "internal", "skill", "shipped", "hosted-app-authoring", "SKILL.md"),
 }
 
 // TestAgentsDocCapabilityTableMatchesTheTable 对照规约（hosted-apps-dev/AGENTS.md）
@@ -62,6 +65,47 @@ func TestAgentsDocCapabilityTableMatchesTheTable(t *testing.T) {
 	}
 	if !sameSet(got, want) {
 		t.Fatalf("AGENTS.md lists %v, the capability table has %v", sorted(got), sorted(want))
+	}
+}
+
+// TestShippedSkillCapabilityListMatchesTheTable 对照出厂技能 hosted-app-authoring
+// 的「能力」一节。
+//
+// 这是模型写应用时直接读的那份文档：能力表新增或改名而它没跟上，模型会照着
+// 旧名单写清单，装应用时才报「未知能力」——没有任何东西会变红，除非这里钉住。
+// 它的写法是顿号串起来的反引号名单，不是表格，所以只核名单集合。
+func TestShippedSkillCapabilityListMatchesTheTable(t *testing.T) {
+	doc := readDoc(t, docPaths.shippedSkill)
+	section := sectionAfter(doc, "## 能力（白名单：没写的一律 403）")
+	if strings.TrimSpace(section) == "" {
+		t.Fatal("hosted-app-authoring/SKILL.md: cannot find the 能力 section")
+	}
+	got := backtickedCapabilities(t, section)
+	want := map[string]bool{}
+	for _, spec := range CapabilitySpecs() {
+		want[spec.Name] = true
+	}
+	if !sameSet(got, want) {
+		t.Fatalf("hosted-app-authoring lists %v, the capability table has %v", sorted(got), sorted(want))
+	}
+}
+
+// TestShippedSkillMentionsEveryManifestField 确认出厂技能把清单的每个字段都提到。
+//
+// 清单结构体新增一个字段而技能文档没写，模型写应用时就不会用它，也查不到它
+// 的名字——不报错、只是少一个能力。字段名取自 Manifest 的 json tag，和平台
+// 解析用的是同一份。
+func TestShippedSkillMentionsEveryManifestField(t *testing.T) {
+	doc := readDoc(t, docPaths.shippedSkill)
+	typ := reflect.TypeOf(Manifest{})
+	for i := range typ.NumField() {
+		name := strings.Split(typ.Field(i).Tag.Get("json"), ",")[0]
+		if name == "" || name == "-" {
+			continue
+		}
+		if !strings.Contains(doc, "`"+name+"`") {
+			t.Errorf("hosted-app-authoring/SKILL.md does not mention manifest field %q", name)
+		}
 	}
 }
 
@@ -191,7 +235,7 @@ func TestSpecIndexSummaryListsEveryCapability(t *testing.T) {
 // 文档对照就是本文件。这里只钉住"被承诺的那几份文档真的被读过"，防止有人把上面
 // 的测试删掉后承诺还在。
 func TestSDKCoverageIsClaimedOnlyWhereTested(t *testing.T) {
-	for _, path := range []string{docPaths.manifest, docPaths.faq, docPaths.route, docPaths.specHosted, docPaths.specIndex, docPaths.agents} {
+	for _, path := range []string{docPaths.manifest, docPaths.faq, docPaths.route, docPaths.specHosted, docPaths.specIndex, docPaths.agents, docPaths.shippedSkill} {
 		if strings.TrimSpace(readDoc(t, path)) == "" {
 			t.Fatalf("%s is empty: the doc conformance tests would pass vacuously", path)
 		}

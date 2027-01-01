@@ -66,12 +66,12 @@
 
     <template #footer>
       <!-- A sent quote has nothing to save, so only Close is offered. -->
-      <button v-if="!editable" class="fbtn fbtn-primary" @click="$emit('close')">
+      <button v-if="!editable" class="fbtn fbtn--lg fbtn-primary" @click="$emit('close')">
         {{ t('common.close') }}
       </button>
       <template v-else>
-        <button class="fbtn" @click="$emit('close')">{{ t('common.cancel') }}</button>
-        <button class="fbtn fbtn-primary" :disabled="!dirty || saving" @click="handleSave">
+        <button class="fbtn fbtn--lg" @click="$emit('close')">{{ t('common.cancel') }}</button>
+        <button class="fbtn fbtn--lg fbtn-primary" :disabled="!dirty || saving" @click="handleSave">
           <LoadingIndicator v-if="saving" size="sm" inline />
           <span v-else>{{ t('common.save') }}</span>
         </button>

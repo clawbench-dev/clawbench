@@ -2927,7 +2927,7 @@ func SetWorkflowTaskRunner(fn func(ctx context.Context, req WorkflowTaskRequest)
 // WorkflowRunCancelHook 取消某条运行会话对应的未结束运行。
 //
 // 归档/删除一条运行会话后，那条运行再也收不到回答或取消操作，却仍是非终态
-// （例如 waiting_input）——工作流的「有未结束运行就只读」判断会一直成立，
+// （例如 paused，等你处理）——工作流的「有未结束运行就只读」判断会一直成立，
 // 流程就再也编不了。会话离开可见列表时必须把运行结束掉，这件事在工作流
 // 插件里（引擎与运行表只在那边），service 只暴露这个窄钩子，与
 // SetWorkflowTaskRunner 同一套做法。
@@ -2983,7 +2983,7 @@ func HasActiveWorkflowRun(taskID int64) bool {
 	var n int
 	err := store.ReadDB().QueryRow(
 		`SELECT COUNT(*) FROM workflow_runs
-		 WHERE trigger_ref = ? AND status IN ('pending','running','waiting_input')`,
+		 WHERE trigger_ref = ? AND status IN ('pending','running','paused')`,
 		fmt.Sprintf("%d", taskID),
 	).Scan(&n)
 	if err != nil {
@@ -3009,8 +3009,21 @@ func SettleWorkflowTaskRun(runID, status, errMsg string) {
 		slog.Warn("workflow task: execution row not found", slog.String("run_id", runID), slog.String("err", err.Error()))
 		return
 	}
-	if _, err := store.WriteExec(`UPDATE task_executions SET status = ? WHERE id = ?`, status, execID); err != nil {
+	// Only the execution row that is still 'running' gets settled: a run that
+	// was cancelled (e.g. a timed wait_timeout) settles its row to failed and
+	// can later be resumed to completion — that second settle must not rewrite
+	// an already-finished verdict. The same guard keeps a resumed run from
+	// re-notifying a verdict that was already reported.
+	res, err := store.WriteExec(`UPDATE task_executions SET status = ? WHERE id = ? AND status = 'running'`, status, execID)
+	if err != nil {
 		slog.Warn("workflow task: failed to settle execution", slog.Int64("execution_id", execID), slog.String("err", err.Error()))
+	}
+	if n, rerr := res.RowsAffected(); rerr == nil && n == 0 {
+		// Already settled: leave the verdict and do not re-notify.
+		if GlobalScheduler != nil {
+			GlobalScheduler.runningExecutions.Delete(fmt.Sprintf("%d", execID))
+		}
+		return
 	}
 	// Pin the execution to the run's LAST assistant reply so the execution
 	// detail page has something to show. A workflow run writes many replies

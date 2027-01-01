@@ -4077,6 +4077,13 @@ paths:
             删除专家会把它的会话交给默认专家（不再让会话悬空），本字段记录被删除者的
             名字，供客户端渲染「由 X 接管」徽标；服务端也据它判断下一轮能否 resume 原生的
             外部会话。
+
+            工作流运行会话（`sessionType` 为 `workflow` / `workflow_cron`）还带
+            `workflowRun`：`{id, workflowId, status, round, nodes?}`，其中 `nodes` 只列
+            正在执行 / 已暂停（`running` / `paused`）的节点
+            `{id, nodeId, nodeName, status, agentId, sessionId?}`，供会话列表行渲染运行态与
+            节点子行。本项目列表与全局列表（`GET /api/ai/sessions/global`）都带该字段，
+            两个列表读同一份数据；非工作流会话省略该键。
     post:
       tags: [Sessions]
       summary: 新建会话
@@ -9995,7 +10002,8 @@ paths:
         两处都没写的服务按默认表勾上）/
         `tool_policy`/`skip_project_context`/`skill_allow`（显式勾上的技能名）/
         `skill_unpicked`（显式取消的技能名）/
-        `kb_collections`（知识库勾选清单 `{"picked":[1,2],"unpicked":[3]}`，整数编号）。
+        `kb_collections`（知识库勾选清单 `{"picked":[1,2],"unpicked":[3]}`，整数编号）/
+        `delegation_models`（委派模型清单 `[{"model":"p12:gpt-4o-mini","prompt":"什么时候用","thinkingEffort":"low"}]`，条数不限）。
         名称全局唯一，冲突 409；默认专家不能禁用或限定项目。`tool_policy` 只对内置专家有效。
       description: |
         部分更新单个 agent（body 含 `id`）。可更新字段：
@@ -10003,7 +10011,7 @@ paths:
         `preferred_config_options_model`/`acp_command`/`name`/`specialty`/`custom_system_prompt`/
         `avatar`/`avatar_style`/`avatar_seed`/`sort_order`/`auto_approve`/`disabled`/`project_scope`/
         `mcp_servers`/`provider_id`/`tool_policy`/`skip_project_context`/`skill_allow`/`skill_unpicked`/
-        `kb_collections`。
+        `kb_collections`/`delegation_models`。
         `avatar` 为原始 SVG 字符串或上传图片的 `data:image/...` URI；空串恢复内置图标，
         非空时校验大小、格式与安全性。`avatar_style`/`avatar_seed` 记录生成头像所用的
         DiceBear 风格与种子（上传图片与旧头像为空）；更换 `avatar` 时未同时提供的来源字段
@@ -10045,6 +10053,15 @@ paths:
         平铺的 `configId → value` 映射；默认写到该 agent 的默认模型上（设置页用的就是
         这条路），带上 `preferred_config_options_model` 则写到指定模型上（会话抽屉里
         点星标「设为默认」时传当前会话的模型）。服务端按目标模型实际声明的选项校验。
+
+        `delegation_models` 是委派模型清单（内置专家有效）：
+        `[{"model":"p12:gpt-4o-mini","prompt":"什么时候用这个模型"}]`，条数不限。
+        `model` 是带提供商范围的模型 id（和 `preferred_model` 同一种写法，可与主模型不在
+        同一提供商）；`prompt` 是用户写的使用条件；`thinkingEffort` 是这个委派模型的
+        思考深度（`auto` / `low` / `medium` / `high`，空串或 `auto` = 自动，不继承主模型）。**模型和条件都填的条目才生效**：主模型
+        的系统提示词里会多一节 `<delegation>` 列出这些条目，`task` 工具多一个可选的
+        `model` 参数（枚举就是这些 id），模型按条件自己挑；半填的条目留在库里但不生效。
+        同一个模型不能配两条（400）。子任务用委派模型跑的 token 用量不记入统计。
 
         `skip_project_context` 为布尔值：`true` 表示**不再**把项目的
         `AGENTS.md` / `CLAUDE.md` 注入该专家的系统提示词，`false` 恢复注入
@@ -10232,7 +10249,7 @@ paths:
       summary: 列出模型提供商
       description: |
         返回 `{providers:[...]}`。每项含 `id/name/protocol/kind/baseUrl/authMode/
-        wireApi/presetId/models/defaultModel/contextWindows/hasKey/agentCount/agents`（`agents` 为引用
+        wireApi/presetId/models/defaultModel/contextWindows/visionOverrides/hasKey/agentCount/agents`（`agents` 为引用
         该提供商的专家名称）。**列表不返回 API Key**，只给出 `hasKey`；
         明文密钥只在 `GET /api/providers/{id}?reveal=1` 返回。
       operationId: providersList
@@ -10243,9 +10260,11 @@ paths:
       tags: [Providers]
       summary: 新建模型提供商
       description: |
-        body：`{name, protocol, kind, baseUrl, apiKey, authMode, wireApi, presetId, models, defaultModel, contextWindows}`。
+        body：`{name, protocol, kind, baseUrl, apiKey, authMode, wireApi, presetId, models, defaultModel, contextWindows, visionOverrides}`。
         `contextWindows` 是「用户为每个模型填的上下文窗口」`{模型id: token数}`（可选）：它优先于端点上报值
         与 models.dev 目录；三者都没有就是**未知**——不做自动压缩，也不猜默认值（对齐 pi：unknown stays unknown）。
+        `visionOverrides` 是「用户为每个模型指定的看图能力」`{模型id: true|false}`（可选）：优先于 models.dev
+        目录的判定；目录认不出的模型、或内网下载不到目录时，只能靠它告诉内置智能体哪些模型能读图。
         `protocol` 为 `anthropic` / `openai` / `gemini`；`kind` 为 `custom`（默认，
         用户自己配的服务）或 `official`（后端厂商自己的 Token，名字形如
         `<后端名> 官方 Token`，地址固定）；`authMode` 为
@@ -10314,7 +10333,7 @@ paths:
       summary: 单个模型提供商
       description: |
         返回 `{id,name,protocol,kind,baseUrl,authMode,wireApi,presetId,models,
-        defaultModel,contextWindows,hasKey,agentCount,agents}`。
+        defaultModel,contextWindows,visionOverrides,hasKey,agentCount,agents}`。
         加 `reveal=1` 时额外返回 `apiKey`（明文）。这是编辑弹窗「查看密钥」的
         唯一来源：鉴权后仍需显式索取，列表与任何写操作的回显都不带密钥。
       operationId: providersGet
@@ -10337,7 +10356,7 @@ paths:
       summary: 更新模型提供商
       description: |
         部分更新：`name` / `protocol` / `kind` / `baseUrl` / `apiKey` / `authMode` / `wireApi` /
-        `presetId` / `models` / `defaultModel`。
+        `presetId` / `models` / `defaultModel` / `contextWindows` / `visionOverrides`。
         `apiKey` 省略或为空表示保持不变，`clearApiKey=true` 显式清除。
         改 `protocol` 时若已绑定的专家不支持新协议，返回 `409`
         `ProviderProtocolConflict`（`detail.Agents` 列出这些专家）。
@@ -10392,7 +10411,9 @@ paths:
       description: |
         返回该提供商可用的模型。始终以端点实测为准（必要时补 `/v1`），失败再用权威目录兜底
         （`source: "live" | "catalog"`）；同时返回用户已保存的清单 `curated`。
-        返回 `{models:[...], curated:[...], prices:{id:{input,output,approx?}}, source, status?, error?, modelWindows?, catalogWindows?}`。
+        返回 `{models:[...], curated:[...], prices:{id:{input,output,approx?}}, source, status?, error?, modelWindows?, catalogWindows?, catalogVision?}`。
+        `catalogVision: {id: true|false}` 是模型目录对每个 id 的看图能力判定（目录不认识该 id 时不出现在 map 里），
+        作为设置页模型行「支持看图」开关的默认值；用户手填的 `visionOverrides` 始终优先。
         `catalogWindows: {id: tokens}` 是模型目录（models.dev）给该模型 id 的默认上下文窗口：先取该提供商自己的
         目录条目，没有则取全目录各提供商对同一模型 id 最常见的值（并列取较小），作为用户没手填、端点也没上报时的
         默认值（前端拿它当输入框的 placeholder 提示，与压缩实际用的值同一条链）；用户手填的 `contextWindows` 始终优先。
@@ -16376,6 +16397,10 @@ paths:
     get:
       tags: [Workflows]
       summary: 运行详情（含节点记录与进度分解）
+      description: >-
+        运行摘要带 `phase`（展示口径：status=running 且有节点停住等你处理时是 `waiting`
+        → 界面写「部分暂停 · 等你处理」，其余等于 status）与 `waitReason`
+        （paused 的来源：manual / restart / node）。
       operationId: workflowRunsGet
       responses:
         "200":
@@ -16399,7 +16424,7 @@ paths:
   /api/workflow-runs/{id}/resume:
     post:
       tags: [Workflows]
-      summary: 中断后继续
+      summary: 暂停后继续
       operationId: workflowRunsResume
       responses:
         "200":
@@ -16457,15 +16482,14 @@ paths:
       responses:
         "200":
           description: 已回答
-  /api/workflow-runs/{id}/nodes/{nodeId}/handoff-retry:
+  /api/workflow-runs/{id}/nodes/{nodeId}/stop:
     post:
       tags: [Workflows]
-      summary: 交接卡解析失败后重新生成交接卡
+      summary: 单节点暂停（节点视图的终止按钮）
       description: >-
-        仅交互式运行因交接卡解析失败而失败时可用。复用当前节点会话发一条短提示，
-        只要求模型基于已有结果补交合法交接卡，不重跑任务；成功则继续往下走，
-        仍失败则保持失败并更新原因。
-      operationId: workflowRunsRetryHandoff
+        中断这条节点会话当前那一轮，引擎把这次收尾记成「已暂停 · 已暂停（你点的）」；
+        别的节点 / 分支不受影响。运行状态与节点状态都是 paused，可再「继续」。
+      operationId: workflowRunsStopNode
       requestBody:
         required: false
         content:
@@ -16475,12 +16499,58 @@ paths:
               properties:
                 execId:
                   type: string
-                  description: 可选：那一次执行的记录 id（workflow_run_nodes.id）。给了就定位到那次失败执行；不给回落该节点最新一次执行
+                  description: 可选：那一次执行的记录 id（workflow_run_nodes.id）。给了就定位到那次执行；不给回落该节点最新一次执行
       responses:
         "200":
-          description: 已重新开始生成交接卡
+          description: 已暂停
         "409":
-          description: 运行状态或节点状态不允许重试
+          description: 这一步不在执行中
+  /api/workflow-runs/{id}/nodes/{nodeId}/resume:
+    post:
+      tags: [Workflows]
+      summary: 单节点继续（暂停后接着跑）
+      description: >-
+        按该节点暂停的原因选续跑短提示词（被打断：用户叫停 / 超时 / 进程退出 / 服务重启）
+        或催卡提示（没写卡 / 卡写坏 / 走向没命中 / 等你回答 / 等你确认），跑在原会话上。
+      operationId: workflowRunsResumeNode
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                execId:
+                  type: string
+                  description: 可选：那一次执行的记录 id（workflow_run_nodes.id）
+      responses:
+        "200":
+          description: 已继续
+        "409":
+          description: 运行还在跑 / 这一步不在暂停状态
+  /api/workflow-runs/{id}/nodes/{nodeId}/handoff:
+    post:
+      tags: [Workflows]
+      summary: 启动交接（催模型写交接卡跑一轮）
+      description: >-
+        在暂停的节点会话里发一句催卡提示跑一轮：出卡就走提交路径（节点成功、按走向往下走）；
+        没出卡留在已暂停并写原因（还没写出交接卡 / 交接卡格式不对：…），可以再点。
+      operationId: workflowRunsStartHandoff
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                execId:
+                  type: string
+                  description: 可选：那一次执行的记录 id（workflow_run_nodes.id）
+      responses:
+        "200":
+          description: 已跑完一轮
+        "409":
+          description: 运行已结束 / 这一步不在暂停状态
   /api/workflow-runs/{id}/nodes/{nodeId}/chat:
     post:
       tags: [Workflows]

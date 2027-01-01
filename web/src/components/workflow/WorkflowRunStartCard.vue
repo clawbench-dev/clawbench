@@ -90,6 +90,8 @@ function startEmpty() {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+  /* 与下方时间轴（.wf-structure 的 padding）同一条左右边距，不能贴边。 */
+  margin: var(--space-3) var(--space-4) 0;
   padding: var(--space-3);
   border-radius: var(--radius-sm);
   border: 1px solid color-mix(in srgb, var(--accent-color) 55%, var(--border-color));

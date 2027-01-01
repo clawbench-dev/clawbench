@@ -56,7 +56,7 @@ function rules(css: string): Array<{ selector: string; body: string }> {
  * not part of this contract.
  */
 const BAR_BTN =
-  /\.(header-btn|header-action-btn|mail-icon-btn|meeting-icon-btn|chat-action-btn|file-header-btn|toolbar-btn|forge-header-btn|create-btn|code-preview-btn)\b/
+  /\.(chat-action-btn|toolbar-btn|code-preview-btn)\b/
 
 const buttonRules = (css: string) => rules(css).filter(r => BAR_BTN.test(r.selector))
 
@@ -174,7 +174,8 @@ describe('one danger colour', () => {
       const src = stripComments(readWebFile(file))
       expect(src, `${file} must mark the destructive button as danger`).toContain(marker)
     }
-    expectDanger('src/components/mail/MailReader.vue', 'mail-icon-btn is-danger')
+    expectDanger('src/components/mail/MailReader.vue', 'is-danger')
+    expectDanger('src/components/proxy/ProxyPortItem.vue', 'icon-btn--danger')
     expectDanger('src/components/file/FileManagerContent.vue', 'ms-toolbar-danger is-danger')
   })
 })
@@ -196,15 +197,9 @@ describe('one bar background: follow the surface', () => {
 })
 
 describe('no dead overrides left behind', () => {
-  it('keeps the task header button free of geometry/colour it cannot win', () => {
+  it('leaves no per-page button class in the task header (ActionBar owns the reset)', () => {
     const src = stripComments(readWebFile('src/components/task/TaskListPage.vue'))
-    const decls = baseRule(src, 'header-btn')
-    expect(decls, '.header-btn must exist').not.toBeNull()
-    for (const prop of ['width', 'height', 'border-radius', 'color', 'background']) {
-      expect(decls, `.header-btn must not restate ${prop} (the shared rule wins)`).not.toMatch(
-        new RegExp(`(^|;)\\s*${prop}:`),
-      )
-    }
+    expect(src).not.toMatch(/\.header-btn\s*\{/)
   })
 
   // The share centre's header shipped with a refresh button that had a visible
@@ -213,27 +208,18 @@ describe('no dead overrides left behind', () => {
   // button carried its own colour/height/padding that the shared row rules
   // out-rank anyway. Both halves are asserted here because fixing only one
   // leaves the pair looking like two different kinds of control.
-  it('gives every share-centre header button the shared class and nothing else', () => {
+  it('gives every share-centre header button the shared ActionBar treatment only', () => {
     const src = stripComments(readWebFile('src/components/share/ShareCenterPanel.vue'))
 
-    // The refresh button is a component, so the class must be on its tag.
-    const refreshTag = src.match(/<RefreshButton[^>]*>/)
-    expect(refreshTag, 'the header must render a RefreshButton').not.toBeNull()
-    expect(refreshTag![0], 'the refresh button must carry header-btn').toMatch(/class="[^"]*\bheader-btn\b/)
+    // The buttons live inside an ActionBar (size="header"), which owns the
+    // reset, the size, the radius and the colours; no per-page class is left.
+    expect(src).toMatch(/<ActionBar class="share-header-actions"[^>]*size="header"/)
+    expect(src).not.toMatch(/\.header-btn\s*\{/)
 
     const clearTag = src.match(/<button[^>]*data-action="clear-all"[^>]*>/)
     expect(clearTag, 'the header must render a clear-all button').not.toBeNull()
-    expect(clearTag![0], 'the clear button must carry header-btn').toMatch(/class="[^"]*\bheader-btn\b/)
     // Destructive colour comes from the shared recipe, not a private class.
     expect(clearTag![0], 'the clear button must use is-danger').toMatch(/\bis-danger\b/)
-
-    const decls = baseRule(src, 'header-btn')
-    expect(decls, '.header-btn must exist').not.toBeNull()
-    for (const prop of ['width', 'height', 'border-radius', 'color', 'background', 'padding', 'font-size']) {
-      expect(decls, `.header-btn must not restate ${prop} (the shared rule wins)`).not.toMatch(
-        new RegExp(`(^|;)\\s*${prop}:`),
-      )
-    }
   })
 
   it('hands the code preview toggles to the shared active class', () => {
@@ -281,7 +267,9 @@ describe('one toolbar row height', () => {
 
   it('gives the multi-select buttons the same box as the ActionBar ones', () => {
     const src = stripComments(readWebFile('src/components/file/FileManagerContent.vue'))
-    expect(src).toMatch(/\.ms-toolbar-btns \.toolbar-btn \{[^}]*height:\s*var\(--toolbar-btn-size\)/)
+    // The multi-select row now uses the shared `.icon-btn` (24dp, the same box
+    // as the ActionBar bar-size button) and keeps only its select-all pill.
+    expect(src).not.toMatch(/\.ms-toolbar-btns \.toolbar-btn\s*\{/)
     expect(baseRule(src, 'ms-select-all-btn')).toMatch(/height:\s*var\(--toolbar-btn-size\)/)
   })
 
@@ -587,11 +575,11 @@ describe('one primary action per row', () => {
     // assertions can actually see. The colour itself is pinned by the rule
     // above, so a row that carries the class is a row that renders it.
     const MARKED: Array<[string, string, string]> = [
-      ['src/components/task/TaskListPage.vue', 'class="create-btn is-primary"', '新建任务'],
-      ['src/components/proxy/ProxyPanelContent.vue', 'class="fbtn fbtn-primary" data-action="maps-add"', '添加映射'],
-      ['src/components/session/SessionListHeader.vue', 'class="header-action-btn is-primary"', '新会话'],
-      ['src/components/mail/MailFolderBar.vue', 'class="mail-icon-btn is-primary"', '写邮件'],
-      ['src/components/todo/TodoPanel.vue', 'class="header-btn is-primary"', '新建待办'],
+      ['src/components/task/TaskListPage.vue', 'class="is-primary" @click="$emit(\'create\')"', '新建任务'],
+      ['src/components/proxy/ProxyPanelContent.vue', 'class="fbtn fbtn--lg fbtn-primary" data-action="maps-add"', '添加映射'],
+      ['src/components/session/SessionListHeader.vue', 'class="is-primary" data-action="create"', '新会话'],
+      ['src/components/mail/MailFolderBar.vue', 'class="is-primary"', '写邮件'],
+      ['src/components/todo/TodoPanel.vue', 'class="is-primary" :title="t(\'todo.new\')"', '新建待办'],
     ]
     for (const [file, marker, what] of MARKED) {
       expect(readWebFile(file), `${file}: the ${what} entry must be the primary action`).toContain(marker)
@@ -616,7 +604,7 @@ describe('one primary action per row', () => {
     // The session header's search / refresh / pin must stay plain: the accent
     // is what makes the "+" readable as "start here".
     const src = readWebFile('src/components/session/SessionListHeader.vue')
-    expect(src).not.toMatch(/class="header-action-btn is-primary"[^>]*data-action="search"/)
-    expect(src).not.toMatch(/class="header-action-btn is-primary"[^>]*data-action="refresh"/)
+    expect(src).not.toMatch(/class="[^"]*is-primary[^"]*"[^>]*data-action="search"/)
+    expect(src).not.toMatch(/class="[^"]*is-primary[^"]*"[^>]*data-action="refresh"/)
   })
 })

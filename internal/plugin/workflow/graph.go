@@ -161,6 +161,7 @@ func validateGraph(g Graph) []Issue {
 	}
 
 	validateGraphSize(g, add)
+	issues = append(issues, validateGraphLimits(g)...)
 	if len(g.Nodes) == 0 {
 		return issues
 	}
@@ -291,14 +292,29 @@ func validateNode(n Node) []Issue {
 	default:
 		add("未知的节点类型：%q", n.Type)
 	}
-	if n.MaxRetries < 0 || n.MaxRetries > MaxRetriesLimit {
-		add("重试次数必须在 0–%d 之间", MaxRetriesLimit)
-	}
-	if n.RetryDelaySec < 0 || n.RetryDelaySec > MaxRetryDelaySec {
-		add("重试间隔必须在 0–%d 秒之间", MaxRetryDelaySec)
-	}
 	if n.TimeoutSec != 0 && (n.TimeoutSec < MinTimeoutSec || n.TimeoutSec > MaxTimeoutSec) {
 		add("超时必须在 %d–%d 秒之间", MinTimeoutSec, MaxTimeoutSec)
+	}
+	return issues
+}
+
+// validateGraphLimits 校验流程级的四个可配上限（0 = 跟随全局设置，不校验）。
+func validateGraphLimits(g Graph) []Issue {
+	var issues []Issue
+	add := func(format string, args ...any) {
+		issues = append(issues, Issue{Message: fmt.Sprintf(format, args...)})
+	}
+	if g.RunTimeoutMin != 0 && (g.RunTimeoutMin < MinRunTimeoutMin || g.RunTimeoutMin > MaxRunTimeoutMin) {
+		add("单次运行总时长必须在 %d–%d 分钟之间", MinRunTimeoutMin, MaxRunTimeoutMin)
+	}
+	if g.Concurrency != 0 && (g.Concurrency < MinConcurrency || g.Concurrency > MaxConcurrency) {
+		add("同时执行的步骤数必须在 %d–%d 之间", MinConcurrency, MaxConcurrency)
+	}
+	if g.DefaultTimeoutSec != 0 && (g.DefaultTimeoutSec < MinTimeoutSec || g.DefaultTimeoutSec > MaxTimeoutSec) {
+		add("默认单步超时必须在 %d–%d 秒之间", MinTimeoutSec, MaxTimeoutSec)
+	}
+	if g.DefaultMaxLoops != 0 && (g.DefaultMaxLoops < MinMaxLoops || g.DefaultMaxLoops > MaxMaxLoops) {
+		add("默认循环上限必须在 %d–%d 次之间", MinMaxLoops, MaxMaxLoops)
 	}
 	return issues
 }
@@ -309,11 +325,6 @@ func validateEdgeShape(e Edge) []Issue {
 	add := func(format string, args ...any) {
 		issues = append(issues, Issue{NodeID: e.From, EdgeID: e.ID, Message: fmt.Sprintf(format, args...)})
 	}
-	switch e.When {
-	case "", WhenSuccess, WhenFailure, WhenAlways:
-	default:
-		add("未知的 WHEN 条件：%q", e.When)
-	}
 	switch e.Condition.Type {
 	case ConditionNone:
 	case ConditionPrompt:
@@ -323,7 +334,7 @@ func validateEdgeShape(e Edge) []Issue {
 	default:
 		add("未知的条件类型：%q", e.Condition.Type)
 	}
-	if e.MaxLoops < MinMaxLoops || e.MaxLoops > MaxMaxLoops {
+	if e.MaxLoops != 0 && (e.MaxLoops < MinMaxLoops || e.MaxLoops > MaxMaxLoops) {
 		add("循环上限必须在 %d–%d 之间", MinMaxLoops, MaxMaxLoops)
 	}
 	return issues
@@ -345,6 +356,36 @@ func validateEdgeConditions(idx *graphIndex) []Issue {
 				}
 				defaultEdge = e.ID
 			}
+		}
+	}
+	return issues
+}
+
+// graphHints 返回「只是提醒、不拦人」的检查项（Issue.Kind = IssueKindHint）。
+//
+// 只由 GET /api/workflows/{id}/check 返回：不进 validateGraph（保存不拦）、
+// 不进 checkGraphConfig（运行不拦）。目前只有一条：有带条件提示词的出边、却
+// 没有任何兜底边（默认边 / 无条件边）的节点——模型一个走向都没命中时，这一步
+// 会停下来等你（无人值守下会先自动催它重选，催到上限仍没命中才停）。
+func graphHints(g Graph) []Issue {
+	idx := newNodeIndex(g)
+	var issues []Issue
+	for _, src := range idx.nodeID {
+		hasPrompt, hasFallback := false, false
+		for _, e := range idx.out[src] {
+			if e.Condition.Type == ConditionPrompt {
+				hasPrompt = true
+			}
+			if e.Default || e.Condition.Type == ConditionNone || e.Condition.Type == "" {
+				hasFallback = true
+			}
+		}
+		if hasPrompt && !hasFallback {
+			issues = append(issues, Issue{
+				NodeID:  src,
+				Message: fmt.Sprintf("节点「%s」有条件边但没有默认边：模型没命中任何走向时流程会停下来等你（建议加一条默认边兜底）", nodeDisplayName(idx, src)),
+				Kind:    IssueKindHint,
+			})
 		}
 	}
 	return issues
@@ -470,7 +511,6 @@ func setsOverlapPartial(a, b map[string]bool) bool {
 
 // edgeSignal 是一次节点结束后用于判定出边的信号。
 type edgeSignal struct {
-	success bool
 	// routes 是源节点本轮提交的路由值集合（条件提示词按边 id 命中）。
 	routes []string
 }
@@ -478,11 +518,11 @@ type edgeSignal struct {
 // evaluateEdges 判定一个源节点的所有出边，返回**走了的**边（按图中顺序）。
 //
 // 规则（规格 8.2）：
-//  1. when 匹配源结果（success 看成功、failure 看失败、always 不看）
-//  2. condition：none 通过；prompt 要求源本轮提交了这条边的 id
-//  3. default 边只在所有非 default 边都没命中时走
+//  1. condition：none 通过；prompt 要求源本轮提交了这条边的 id
+//  2. default 边只在所有非 default 边都没命中时走
 //
-// 没有边命中且没有 default：返回空列表 + 一条 GraphError（源节点失败）。
+// 没有边命中且没有 default：返回空列表 + 一条 GraphError（调用方让节点落 paused
+// 并写原因：让模型再选一次就能恢复）。
 func evaluateEdges(idx *graphIndex, from string, sig edgeSignal) ([]*Edge, *GraphError) {
 	out := idx.out[from]
 	var matched []*Edge
@@ -502,8 +542,8 @@ func evaluateEdges(idx *graphIndex, from string, sig edgeSignal) ([]*Edge, *Grap
 	if len(defaults) > 0 {
 		return defaults, nil
 	}
-	// 没命中任何出边：源节点失败。有带条件提示词的出边时把它们点出来（方便
-	// 用户改图或让模型重新提交）。
+	// 没命中任何出边。有带条件提示词的出边时把它们点出来（方便用户改图或让
+	// 模型重新提交）。
 	var promptEdges []string
 	for _, e := range out {
 		if e.Condition.Type == ConditionPrompt {
@@ -515,7 +555,7 @@ func evaluateEdges(idx *graphIndex, from string, sig edgeSignal) ([]*Edge, *Grap
 		msg += "，带条件提示词的出边：" + strings.Join(promptEdges, ", ")
 	}
 	return nil, &GraphError{
-		Status: 0, // 由调用方决定（引擎按节点失败处理）
+		Status: 0, // 由调用方决定（引擎按节点暂停处理）
 		Msg:    msg,
 		Issues: []Issue{{NodeID: from, Message: msg}},
 	}
@@ -523,18 +563,6 @@ func evaluateEdges(idx *graphIndex, from string, sig edgeSignal) ([]*Edge, *Grap
 
 // edgeMatches 判定一条**非 default**边是否命中。
 func edgeMatches(e *Edge, sig edgeSignal) bool {
-	switch e.When {
-	case WhenSuccess:
-		if !sig.success {
-			return false
-		}
-	case WhenFailure:
-		if sig.success {
-			return false
-		}
-	case WhenAlways:
-		// 不看源结果
-	}
 	switch e.Condition.Type {
 	case ConditionNone, "":
 		return true

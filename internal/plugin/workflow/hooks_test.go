@@ -10,11 +10,11 @@ import (
 func TestFindWaitingNodeForSession(t *testing.T) {
 	db := useFixtureDB(t)
 
-	run := &Run{ID: "r1", WorkflowID: "wf", Status: RunWaitingInput, TotalNodes: 1}
+	run := &Run{ID: "r1", WorkflowID: "wf", Status: RunPaused, TotalNodes: 1}
 	require.NoError(t, insertRun(run))
 	row := &RunNode{
 		ID: "rn1", RunID: "r1", NodeID: "n1", NodeName: "澄清",
-		ExecSeq: 0, Status: NodeWaitingInput, SessionID: "node-sess",
+		ExecSeq: 0, Status: NodePaused, SessionID: "node-sess",
 	}
 	require.NoError(t, insertRunNode(row))
 

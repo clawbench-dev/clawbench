@@ -2,7 +2,7 @@
   <div class="meeting-panel">
     <div class="meeting-header">
       <span class="panel-header-icon" aria-hidden="true"><component :is="MEETING_ICON" :size="16" /></span>
-      <button class="meeting-icon-btn" type="button" :title="t('common.back')" @click="emit('back')">
+      <button class="icon-btn icon-btn--lg" type="button" :title="t('common.back')" @click="emit('back')">
         <ArrowLeft :size="14" />
       </button>
       <span class="meeting-header__title">{{ t('meeting.join.title') }}</span>
@@ -33,8 +33,8 @@
     </div>
 
     <div class="meeting-footer">
-      <button class="fbtn" type="button" @click="emit('back')">{{ t('common.cancel') }}</button>
-      <button class="fbtn fbtn-primary" type="button" data-action="meeting-join-submit" :disabled="!canJoin" @click="join">
+      <button class="fbtn fbtn--lg" type="button" @click="emit('back')">{{ t('common.cancel') }}</button>
+      <button class="fbtn fbtn--lg fbtn-primary" type="button" data-action="meeting-join-submit" :disabled="!canJoin" @click="join">
         {{ t('meeting.join.action') }}
       </button>
     </div>
@@ -113,7 +113,7 @@ async function join(): Promise<void> {
 <style scoped>
 .meeting-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; background: var(--panel-page-bg); }
 
-/* .meeting-header / __title / __spacer / .meeting-icon-btn / .meeting-body /
+/* .meeting-header / __title / __spacer / .meeting-body /
    .meeting-footer live in assets/meeting-panel.css (shared by all five meeting
    screens). This form page only widens the body via `.meeting-body--form`. */
 /* .meeting-section / .meeting-input / .meeting-hint live in

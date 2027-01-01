@@ -1,8 +1,9 @@
 <template>
-  <div class="wf-stage-head" :data-tone="tone">
-    <!-- 桌面：返回 + 横向阶段条（一列 = 一个阶段）+ 模式 chip -->
+  <div class="wf-stage-head" data-role="workflow-run-header">
+    <!-- 桌面：返回（仅节点视图）+ 横向阶段条（一列 = 一个阶段）+ 命令组 -->
     <div class="wf-stage-nav">
       <button
+        v-if="!isOverview"
         type="button"
         class="wf-stage-back"
         data-action="workflow-node-back"
@@ -28,7 +29,7 @@
               :key="n.nodeId"
               :type="clickable(n.nodeId) ? 'button' : undefined"
               class="wf-stage-chip"
-              :class="{ 'is-viewed': n.nodeId === viewed.nodeId }"
+              :class="{ 'is-viewed': n.nodeId === viewedNode.nodeId }"
               :data-status="n.status"
               :data-node-id="n.nodeId"
               :data-action="clickable(n.nodeId) ? 'workflow-stage-node' : undefined"
@@ -52,34 +53,102 @@
         </div>
       </div>
 
-      <slot name="mode-chip" />
+      <!-- 手机 / 窄栏：收成一行「第 N / M 阶段 · 节点名」，点开竖着看整条流程 -->
+      <div class="wf-stage-mbar">
+        <button
+          v-if="!isOverview"
+          type="button"
+          class="wf-stage-mback"
+          data-action="workflow-node-back"
+          :title="t('workflow.run.backToOverview')"
+          :aria-label="t('workflow.run.backToOverview')"
+          v-tip
+          @click="emit('close-node')"
+        >
+          <ArrowLeft :size="13" />
+        </button>
+        <button
+          type="button"
+          class="wf-stage-mprogress"
+          data-action="workflow-stage-toggle"
+          :data-status="viewedStatus"
+          :aria-expanded="sheetOpen"
+          :title="badgeText"
+          @click="sheetOpen = !sheetOpen"
+        >
+          <span
+            class="wf-stage-mdot"
+            data-role="workflow-stage-badge"
+            :data-status="viewedStatus"
+            :aria-label="badgeText"
+          ></span>
+          <span v-if="stages.columns.length" class="wf-stage-mlabel">{{ t('workflow.run.stageCompact', { n: viewedLayer + 1, total: stages.columns.length }) }}</span>
+          <span class="wf-stage-msub">{{ compactSub }}</span>
+          <ChevronDown :size="12" class="wf-stage-chev" :class="{ 'is-open': sheetOpen }" />
+        </button>
+      </div>
+
+      <!-- 命令：节点视图只有「现在交接」（本步的事）；整条运行的
+           继续 / 暂停 / 取消运行只在概览视图给（轻 → 重）。 -->
+      <div v-if="hasCommands" class="wf-stage-commands" data-role="workflow-run-commands">
+        <button
+          v-if="canStartHandoff"
+          type="button"
+          class="fbtn"
+          data-action="workflow-start-handoff"
+          :disabled="nodeActionBusy"
+          :title="t('workflow.run.startHandoffTip')"
+          v-tip
+          @click="onStartHandoff"
+        >{{ handoffBusy ? t('workflow.run.startHandoffRunning') : t('workflow.run.startHandoff') }}</button>
+        <button
+          v-if="canResumeStep"
+          type="button"
+          class="fbtn fbtn-primary"
+          data-action="workflow-resume-step"
+          :disabled="nodeActionBusy"
+          :title="t('workflow.run.resumeStepTip')"
+          v-tip
+          @click="onResumeStep"
+        >{{ resumeStepBusy ? t('workflow.run.resumeStepRunning') : t('workflow.run.resumeStep') }}</button>
+        <button
+          v-if="isOverview && showResume"
+          type="button"
+          class="fbtn fbtn-primary"
+          data-action="workflow-run-resume"
+          :disabled="ctlBusy"
+          @click="doResume"
+        >{{ t('workflow.run.resume') }}</button>
+        <button
+          v-if="isOverview && showPause"
+          type="button"
+          class="fbtn fbtn-warn"
+          data-action="workflow-run-pause"
+          :disabled="ctlBusy"
+          @click="doPause"
+        >{{ pauseLabel }}</button>
+        <button
+          v-if="isOverview && showCancel"
+          type="button"
+          class="fbtn fbtn-danger"
+          data-action="workflow-run-cancel"
+          :disabled="ctlBusy"
+          @click="doCancel"
+        >{{ t('workflow.run.cancel') }}</button>
+      </div>
     </div>
 
-    <!-- 手机 / 窄栏：收成一行「第 N / M 阶段 · 节点名」，点开竖着看整条流程 -->
-    <div class="wf-stage-mbar">
-      <button
-        type="button"
-        class="wf-stage-mback"
-        data-action="workflow-node-back"
-        :title="t('workflow.run.backToOverview')"
-        :aria-label="t('workflow.run.backToOverview')"
-        v-tip
-        @click="emit('close-node')"
-      >
-        <ArrowLeft :size="13" />
-      </button>
-      <button
-        type="button"
-        class="wf-stage-mprogress"
-        data-action="workflow-stage-toggle"
-        :aria-expanded="sheetOpen"
-        @click="sheetOpen = !sheetOpen"
-      >
-        <span class="wf-stage-mlabel">{{ t('workflow.run.stageCompact', { n: viewedLayer + 1, total: stages.columns.length }) }}</span>
-        <span class="wf-stage-msub">{{ compactSub }}</span>
-        <ChevronDown :size="12" class="wf-stage-chev" :class="{ 'is-open': sheetOpen }" />
-      </button>
-      <slot name="mode-chip" />
+    <!-- 第二行：整条运行的状态（只有概览视图有——节点视图只讲这一步）。 -->
+    <div
+      v-if="isOverview"
+      class="wf-stage-status"
+      data-role="workflow-statusbar"
+      :data-tone="runStatusTone(phase)"
+    >
+      <span class="wf-run-dot" :class="{ pulse: isWaiting }"></span>
+      <span class="wf-run-status-text">{{ statusLabel }}</span>
+      <span v-if="run.round > 0" class="wf-run-meta">· {{ t('workflow.run.round', { n: run.round + 1 }) }}</span>
+      <span class="wf-run-meta wf-run-breakdown">· {{ breakdownText }}</span>
     </div>
 
     <div v-if="sheetOpen" class="wf-stage-sheet" data-role="workflow-stage-sheet">
@@ -92,7 +161,7 @@
             :key="n.nodeId"
             :type="clickable(n.nodeId) ? 'button' : undefined"
             class="wf-stage-chip"
-            :class="{ 'is-viewed': n.nodeId === viewed.nodeId }"
+            :class="{ 'is-viewed': n.nodeId === viewedNode.nodeId }"
             :data-status="n.status"
             :data-node-id="n.nodeId"
             :data-action="clickable(n.nodeId) ? 'workflow-stage-node' : undefined"
@@ -111,92 +180,95 @@
       </div>
     </div>
 
-    <!-- 当前节点那一行：没有框、没有底色，就是一行字；状态靠圆点 + 状态字的颜色。 -->
-    <div class="wf-stage-line">
-      <span class="wf-stage-state" data-role="workflow-stage-badge">
-        <span class="wf-stage-pulse" aria-hidden="true"></span>
-        {{ badgeText }}
-      </span>
-      <span class="wf-stage-name" data-role="workflow-stage-name">{{ viewed.name }}</span>
-      <span class="wf-stage-sep" aria-hidden="true">·</span>
-      <span class="wf-stage-index">
-        {{ t('workflow.run.stageCompact', { n: viewedLayer + 1, total: stages.columns.length }) }}
-      </span>
-      <template v-if="parallelCount > 1">
-        <span class="wf-stage-sep" aria-hidden="true">·</span>
-        <span class="wf-stage-parallel">
-          {{ t('workflow.run.stageParallelShort', { n: parallelCount }) }}
-        </span>
-      </template>
-      <span v-if="metaText" class="wf-stage-meta">{{ metaText }}</span>
+    <div v-if="hint" class="wf-stage-hint" data-role="workflow-stage-hint" :data-tone="hintTone">
+      <div class="wf-stage-hint-banner" role="note">
+        <Info :size="14" class="wf-stage-hint-icon" aria-hidden="true" />
+        <span class="wf-stage-hint-text">{{ hint }}</span>
+      </div>
     </div>
-
-    <div v-if="hint" class="wf-stage-hint" data-role="workflow-stage-hint" :data-tone="hintTone">{{ hint }}</div>
   </div>
 </template>
 
 <script setup lang="ts">
 /**
- * 节点会话的「当前阶段」标识：一条紧凑的横向阶段条（一列 = 一个阶段，同列
- * 并排的就是并行跑的节点）+ 下面一行当前节点状态。替换原来只有一行小字
- * 「正在与「X」对话」的状态条，以及更早那版占一大块圆角矩形的大标题区。
+ * 工作流运行会话的统一头部：概览视图与节点会话视图共用同一个组件。
+ *
+ *  - 第一行：返回圆钮（只有节点视图有；概览视图没有「返回」可点，直接不渲染）
+ *    + 横向阶段条（一列 = 一个阶段，同列并排的就是并行跑的节点）
+ *    + 命令组：节点视图只有「现在交接」（本步的事）；整条运行的
+ *    继续 / 暂停 / 取消运行只在概览视图给。
+ *  - 第二行（只有概览视图）：整条运行的状态（状态点 + 状态 + 轮次 + 进度明细）。
+ *    节点视图只讲这一步，不显示整条运行的账。
+ *  - 最后一行：提示横幅（暂停原因 / 正在看别的节点 / 待开始提示），有才出现。
+ *
+ * 高亮哪一格：节点视图 = 正在看的那一步；概览视图 = 引擎现在停的那一步
+ * （正在跑 / 已暂停），没有就高亮第一格。
  *
  * 窄栏（手机 / 分屏窄窗格）不横铺整条流程：收成一行「第 N / M 阶段 · 节点名」，
- * 点开一张竖着的阶段列表。判定用 `@container chat-pane`，不是 @media——分屏时
- * 窗格宽度和窗口宽度解耦。
- *
- * 图很宽时阶段条横向滚动：两端用 mask 淡出提示还有内容（设计指南「横向滚动的
- * 条」），并在切换 / 自动跳到某个节点时把那一格滚进可见区域。
+ * 点开一张竖着的阶段列表；命令组另起一行。判定用 `@container chat-pane`，
+ * 不是 @media——分屏时窗格宽度和窗口宽度解耦。
  *
  * 数据全来自运行详情已有的 graph / nodeStatuses / nodes，不新增接口。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, ChevronDown } from 'lucide-vue-next'
-import { useAgents } from '@/composables/useAgents'
-import { formatDuration } from '@/utils/format'
-import { buildRunStages, latestExecOf, type StageLoop, type StageNode } from './runStages'
-import { runStatusKey, type NodeStatus, type WorkflowRun } from './api'
+import { pauseReasonText } from '@/utils/workflowPauseReason'
+import { ArrowLeft, ChevronDown, Info } from 'lucide-vue-next'
+import { buildRunStages, displayNodeStatus, latestExecOf, waitingNodes, type StageLoop, type StageNode } from './runStages'
+import {
+  cancelRun,
+  computeProgress,
+  runPhase,
+  pauseRun,
+  resumeNode,
+  resumeRun,
+  runStatusKey,
+  runStatusTone,
+  startHandoff,
+  type NodeStatus,
+  type WorkflowRun,
+} from './api'
+import { useToast } from '@/composables/useToast'
+import { appLog } from '@/utils/appLog'
+import '@/assets/modal-footer-btn.css'
 
 const props = defineProps<{
   run: WorkflowRun
-  /** 正在看的这一次执行。 */
-  viewed: { nodeId: string; name: string; execId?: string; sessionId?: string }
+  /** 正在看的那次节点执行；为空 = 概览视图（整条运行）。 */
+  viewed?: { nodeId: string; name: string; execId?: string; sessionId?: string } | null
 }>()
 
 const emit = defineEmits<{
   'close-node': []
   'open-node': [payload: { nodeId: string; name: string; execId?: string }]
+  /** 命令下成功了：让宿主立刻重拉一次运行详情（不等下一次推送）。 */
+  refresh: []
 }>()
 
 const { t } = useI18n()
-const { getAgent, getAgentName } = useAgents()
+const toast = useToast()
+const TAG = 'WorkflowStageHeader'
+const handoffBusy = ref(false)
+const resumeStepBusy = ref(false)
+/** 任一节点动作在跑：两颗按钮互锁（但各自的文案不串台）。 */
+const nodeActionBusy = computed(() => handoffBusy.value || resumeStepBusy.value)
+const ctlBusy = ref(false)
+
+const isOverview = computed(() => !props.viewed)
 
 const stages = computed(() => buildRunStages(props.run))
-const viewedLayer = computed(() => stages.value.layerOf[props.viewed.nodeId] ?? 0)
-const parallelCount = computed(() => stages.value.columns[viewedLayer.value]?.nodes.length ?? 1)
 
-/** 正在看的那次执行（节点视图按执行选，状态优先取这次执行的记录）。 */
-const viewedExec = computed(() => {
-  const nodes = props.run.nodes ?? []
-  if (props.viewed.execId) {
-    const hit = nodes.find((n) => n.id === props.viewed.execId)
-    if (hit) return hit
-  }
-  return latestExecOf(props.run, props.viewed.nodeId)
-})
-
-const viewedStatus = computed<NodeStatus>(() => {
-  return viewedExec.value?.status ?? props.run.nodeStatuses?.[props.viewed.nodeId] ?? 'pending'
-})
-
-/** 引擎现在停在哪一步（运行中 / 等你回答）。 */
+/** 引擎现在停在哪一步（运行中 / 等你回答）。并行时优先正在跑的，其次已暂停的。 */
 const currentNowId = computed(() => {
+  // 已取消的运行：没有「引擎现在停在哪一步」（它停着但不推进），不高亮任何一格。
+  if (props.run.status === 'cancelled') return ''
   const statuses = props.run.nodeStatuses ?? {}
+  let paused = ''
   for (const [id, s] of Object.entries(statuses)) {
-    if (s === 'running' || s === 'waiting_input') return id
+    if (s === 'running') return id
+    if (s === 'paused' && !paused) paused = id
   }
-  return ''
+  return paused
 })
 const currentNowName = computed(() => {
   for (const col of stages.value.columns) {
@@ -205,28 +277,50 @@ const currentNowName = computed(() => {
   return currentNowId.value
 })
 
-const tone = computed(() => {
-  switch (viewedStatus.value) {
-    case 'running':
-    case 'waiting_input':
-      return 'running'
-    case 'succeeded':
-      return 'ok'
-    case 'failed':
-      return 'bad'
-    default:
-      return 'idle'
+/** 高亮的那一格：节点视图 = 正在看的那一步；概览视图 = 引擎现在停的那一步。 */
+const viewedNode = computed(() => {
+  if (props.viewed) return props.viewed
+  if (currentNowId.value) return { nodeId: currentNowId.value, name: currentNowName.value }
+  // 已取消的运行：引擎没停在任何一步，不高亮任何一格（返回空 nodeId）。
+  if (props.run.status === 'cancelled') return { nodeId: '', name: '' }
+  const first = stages.value.columns[0]?.nodes[0]
+  return { nodeId: first?.nodeId ?? '', name: first?.name ?? '' }
+})
+
+const viewedLayer = computed(() => stages.value.layerOf[viewedNode.value.nodeId] ?? 0)
+const parallelCount = computed(() => stages.value.columns[viewedLayer.value]?.nodes.length ?? 1)
+
+/** 正在看的那次执行（节点视图按执行选，状态优先取这次执行的记录）。 */
+const viewedExec = computed(() => {
+  const nodes = props.run.nodes ?? []
+  const execId = props.viewed?.execId
+  if (execId) {
+    const hit = nodes.find((n) => n.id === execId)
+    if (hit) return hit
   }
+  return latestExecOf(props.run, viewedNode.value.nodeId)
+})
+
+const viewedStatus = computed<NodeStatus>(() => {
+  // 账本 nodeStatuses 才是「这一步现在什么状态」的权威（见 runStages.isWaitingNode）。
+  // 同一步被后续轮次跑成功后，早先那条 paused 的执行记录还在 nodes 里——只看
+  // 记录会让历史轮次显示成「已暂停」并给出「现在交接」（点了必被后端拒绝）。
+  const ledger = props.run.nodeStatuses
+  if (ledger && Object.prototype.hasOwnProperty.call(ledger, viewedNode.value.nodeId)) {
+    return displayNodeStatus(props.run, ledger[viewedNode.value.nodeId])
+  }
+  // 已取消的运行里没有「引擎现在停在哪一步」（viewedNode 为空）：别退回 'pending'
+  // 让窄栏胶囊写成「还没轮到」，直接显示整条运行的状态。
+  if (props.run.status === 'cancelled' && !viewedNode.value.nodeId) return 'cancelled'
+  return displayNodeStatus(props.run, viewedExec.value?.status ?? 'pending')
 })
 
 const badgeText = computed(() => {
   switch (viewedStatus.value) {
     case 'running':
       return t('workflow.run.stageBadgeRunning')
-    case 'waiting_input':
+    case 'paused':
       return t('workflow.run.stageBadgeWaiting')
-    case 'failed':
-      return t('workflow.run.stageBadgeFailed')
     case 'succeeded':
       return t('workflow.run.stageBadgeSucceeded')
     case 'skipped':
@@ -238,22 +332,10 @@ const badgeText = computed(() => {
   }
 })
 
-const metaText = computed(() => {
-  const parts: string[] = []
-  const exec = viewedExec.value
-  if (exec?.startedAt) {
-    const end = exec.finishedAt ? new Date(exec.finishedAt).getTime() : Date.now()
-    const ms = end - new Date(exec.startedAt).getTime()
-    if (ms > 0) parts.push(formatDuration(ms))
-  }
-  const agentId = exec?.agentId
-  if (agentId) parts.push(getAgent(agentId) ? getAgentName(agentId) : agentId)
-  if (exec && exec.iteration > 0) parts.push(t('workflow.run.round', { n: exec.iteration + 1 }))
-  return parts.join(' · ')
-})
-
 const compactSub = computed(() => {
-  const parts = [props.viewed.name]
+  // 已取消的运行：窄栏胶囊只写整条运行的状态，不写节点名（没有「现在停在哪一步」）。
+  if (!viewedNode.value.nodeId) return ''
+  const parts = [viewedNode.value.name]
   if (parallelCount.value > 1) parts.push(t('workflow.run.stageParallelShort', { n: parallelCount.value }))
   return parts.join(' · ')
 })
@@ -264,22 +346,145 @@ function loopText(l: StageLoop): string {
   return l.label ? `${l.label} → ${back}` : back
 }
 
-const hint = computed(() => {
-  if (viewedStatus.value === 'waiting_input') return t('workflow.run.stageWaitingHint')
-  if (viewedStatus.value === 'failed') {
-    const err = (viewedExec.value?.error ?? '').replace(/\s+/g, ' ').trim()
-    return err.length > 120 ? err.slice(0, 120) + '…' : err
+// ── 第二行：整条运行的状态 ──
+
+/** 展示状态（waiting = 还在跑但有节点停住等你处理 → 「部分暂停 · 等你处理」）。 */
+const phase = computed(() => runPhase(props.run))
+const statusLabel = computed(() => t(`workflow.status.${runStatusKey(phase.value)}`))
+const progress = computed(() => computeProgress(props.run))
+const breakdownText = computed(() => {
+  // 已取消的运行不把残留的 paused 节点算成「已暂停」（它不再催你），并进「待执行」。
+  const cancelled = props.run.status === 'cancelled'
+  const paused = cancelled ? 0 : progress.value.paused
+  return t('workflow.run.breakdown', {
+    ok: Math.max(0, progress.value.done - progress.value.skipped),
+    skipped: progress.value.skipped,
+    paused,
+    pending: progress.value.pending + (cancelled ? progress.value.paused : 0),
+  })
+})
+const isWaiting = computed(() => props.run.status === 'paused' || (props.run.pausedCount ?? 0) > 0)
+
+/** 「已暂停 · 等你处理：X：原因」那一串。 */
+function pausedNodeList(r: WorkflowRun): string {
+  return waitingNodes(r)
+    .map((n) => {
+      const name = n.nodeName || n.nodeId
+      const reason = pauseReasonText(n.error, t).text
+      return reason ? t('workflow.run.pausedNodeEntry', { node: name, reason }) : name
+    })
+    .join(t('workflow.run.pausedNodeReasonSep'))
+}
+
+/** 概览视图的提示：卡在哪一步、要怎么办（原概览状态条那条）。 */
+const overviewHint = computed(() => {
+  const r = props.run
+  if (r.status === 'paused') {
+    if (waitingNodes(r).length > 0) return t('workflow.run.pausedNodesOverview', { list: pausedNodeList(r) })
+    if (r.waitReason === 'restart') return t('workflow.run.restartHint')
+    return t('workflow.run.pausedHint')
   }
-  if (currentNowId.value && currentNowId.value !== props.viewed.nodeId) {
+  if (r.status === 'cancelled') return t('workflow.run.cancelledHint')
+  if (r.status === 'pending') return t('workflow.run.pendingHint')
+  if ((r.pausedCount ?? 0) > 0 && waitingNodes(r).length > 0) {
+    return t('workflow.run.pausedNodesOverview', { list: pausedNodeList(r) })
+  }
+  return ''
+})
+
+const hint = computed(() => {
+  if (isOverview.value) return overviewHint.value
+  if (props.run.status === 'cancelled') return t('workflow.run.cancelledHint')
+  if (viewedStatus.value === 'paused') {
+    const err = pauseReasonText(viewedExec.value?.error, t).text.replace(/\s+/g, ' ').trim()
+    if (phase.value === 'waiting') {
+      return err ? t('workflow.run.stageWaitingRunningHint', { reason: err }) : t('workflow.run.stageWaitingRunningHintNoReason')
+    }
+    return err ? t('workflow.run.stageStoppedHint', { reason: err }) : t('workflow.run.stageWaitingHint')
+  }
+  if (currentNowId.value && currentNowId.value !== viewedNode.value.nodeId) {
     return t('workflow.run.stageViewingOther', { node: currentNowName.value })
   }
   return ''
 })
-const hintTone = computed(() => {
-  if (viewedStatus.value === 'waiting_input') return 'waiting'
-  if (viewedStatus.value === 'failed') return 'bad'
-  return 'accent'
-})
+const hintTone = computed(() => (viewedStatus.value === 'paused' || isWaiting.value ? 'waiting' : 'accent'))
+
+// ── 命令组：整条运行的动作（两种视图都在头部） ──
+
+const showPause = computed(() => props.run.status === 'running')
+/** 部分暂停（还在跑）时这颗按钮写「全部暂停」：它会把在跑的分支也停掉。 */
+const pauseLabel = computed(() => (phase.value === 'waiting' ? t('workflow.run.pauseAll') : t('workflow.run.pause')))
+/** 停着能继续：暂停 / 取消都给「继续」（取消只是不显示等待样式）。 */
+const showResume = computed(() => props.run.status === 'paused' || props.run.status === 'cancelled')
+const showCancel = computed(() => props.run.status === 'running' || props.run.status === 'pending' || props.run.status === 'paused')
+/** 节点视图、正在看的那一步已暂停：停着或部分暂停（别的分支在跑）都给「现在交接」。 */
+const canStartHandoff = computed(
+  () =>
+    !isOverview.value &&
+    viewedStatus.value === 'paused' &&
+    (props.run.status !== 'running' || phase.value === 'waiting') &&
+    !!viewedExec.value,
+)
+/** 节点视图、这一步停住且别的分支还在跑（部分暂停）：可以「继续这一步」。 */
+const canResumeStep = computed(
+  () =>
+    !isOverview.value &&
+    viewedStatus.value === 'paused' &&
+    phase.value === 'waiting' &&
+    !!viewedExec.value,
+)
+const hasCommands = computed(
+  () => showPause.value || showResume.value || showCancel.value || canStartHandoff.value || canResumeStep.value,
+)
+
+async function onResumeStep() {
+  const r = props.run
+  const exec = viewedExec.value
+  if (!r || !exec || nodeActionBusy.value) return
+  resumeStepBusy.value = true
+  try {
+    await resumeNode(r.id, viewedNode.value.nodeId, exec.id || '')
+    emit('refresh')
+  } catch (err) {
+    appLog.w(TAG, 'resume step failed', err)
+    toast.show(t('workflow.run.resumeStepFailed'), { type: 'error', icon: 'error', duration: 3000 })
+  } finally {
+    resumeStepBusy.value = false
+  }
+}
+
+async function onStartHandoff() {
+  const r = props.run
+  const exec = viewedExec.value
+  if (!r || !exec || nodeActionBusy.value) return
+  handoffBusy.value = true
+  try {
+    await startHandoff(r.id, viewedNode.value.nodeId, exec.id || '')
+    toast.show(t('workflow.run.startHandoff'))
+  } catch (err) {
+    appLog.w(TAG, 'start handoff failed', err)
+    toast.show(t('workflow.run.startHandoffFailed'), { type: 'error', icon: 'error', duration: 3000 })
+  } finally {
+    handoffBusy.value = false
+  }
+}
+
+async function runControl(fn: (runId: string) => Promise<void>, tag: string) {
+  const r = props.run
+  if (!r || ctlBusy.value) return
+  ctlBusy.value = true
+  try {
+    await fn(r.id)
+    emit('refresh')
+  } catch (err) {
+    appLog.w(TAG, tag, err)
+  } finally {
+    ctlBusy.value = false
+  }
+}
+function doResume() { return runControl(resumeRun, 'resume run failed') }
+function doPause() { return runControl(pauseRun, 'pause run failed') }
+function doCancel() { return runControl(cancelRun, 'cancel run failed') }
 
 /** 这个节点有没有可进入的会话（有执行记录且带节点会话 id）。 */
 function clickable(nodeId: string): boolean {
@@ -288,7 +493,7 @@ function clickable(nodeId: string): boolean {
 }
 
 function onChipClick(n: StageNode) {
-  if (n.nodeId === props.viewed.nodeId) return
+  if (n.nodeId === viewedNode.value.nodeId) return
   const exec = latestExecOf(props.run, n.nodeId)
   if (!exec?.sessionId) return
   emit('open-node', { nodeId: n.nodeId, name: n.name, execId: exec.id })
@@ -319,7 +524,7 @@ function prefersReducedMotion(): boolean {
 function scrollViewedIntoView() {
   const stepper = stepperRef.value
   if (!stepper) return
-  const chip = stepper.querySelector(`[data-node-id="${props.viewed.nodeId}"]`) as HTMLElement | null
+  const chip = stepper.querySelector(`[data-node-id="${viewedNode.value.nodeId}"]`) as HTMLElement | null
   if (!chip || typeof chip.scrollIntoView !== 'function') return
   chip.scrollIntoView({
     block: 'nearest',
@@ -329,7 +534,7 @@ function scrollViewedIntoView() {
 }
 
 watch(
-  () => [stages.value, props.viewed.nodeId],
+  () => [stages.value, viewedNode.value.nodeId],
   () => {
     void nextTick(() => {
       scrollViewedIntoView()
@@ -373,7 +578,7 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-/* ── 桌面：返回 + 阶段条 + 模式 chip ── */
+/* ── 桌面：返回 + 阶段条 + 命令组 ── */
 .wf-stage-nav {
   display: flex;
   align-items: center;
@@ -496,11 +701,17 @@ button.wf-stage-chip:hover {
 .wf-stage-chip[data-status='succeeded'] .wf-stage-dot {
   background: var(--color-success, #2f9e44);
 }
-.wf-stage-chip[data-status='failed'] {
-  color: var(--color-danger, #d33);
+.wf-stage-chip[data-status='paused'] {
+  color: var(--color-warning, #e08a00);
 }
-.wf-stage-chip[data-status='failed'] .wf-stage-dot {
-  background: var(--color-danger, #d33);
+.wf-stage-chip[data-status='paused'] .wf-stage-dot {
+  background: var(--color-warning, #e08a00);
+}
+.wf-stage-chip[data-status='cancelled'] {
+  color: var(--text-muted);
+}
+.wf-stage-chip[data-status='cancelled'] .wf-stage-dot {
+  background: var(--text-muted);
 }
 .wf-stage-chip[data-status='pending'] {
   opacity: 0.55;
@@ -522,17 +733,33 @@ button.wf-stage-chip:hover {
   box-sizing: border-box;
 }
 .wf-stage-chip[data-status='running'],
-.wf-stage-chip[data-status='waiting_input'] {
+.wf-stage-chip[data-status='paused'] {
   color: var(--color-warning, #e08a00);
   font-weight: var(--font-weight-medium);
   background: color-mix(in srgb, var(--color-warning, #e08a00) 12%, var(--bg-primary));
 }
 .wf-stage-chip[data-status='running'] .wf-stage-dot,
-.wf-stage-chip[data-status='waiting_input'] .wf-stage-dot {
+.wf-stage-chip[data-status='paused'] .wf-stage-dot {
   background: var(--color-warning, #e08a00);
 }
 .wf-stage-chip[data-status='running'] .wf-stage-dot {
   animation: wf-stage-pulse 1.2s ease-in-out infinite;
+}
+/* 「正在执行」的那一格整格呼吸（底色 + 边框一起明暗）：只闪 6px 小圆点，
+   一眼扫过去和「已完成」分不出来。与画布节点/结构视图同口径，不 opt-out
+   prefers-reduced-motion——这是「在跑」唯一的动感通道。 */
+.wf-stage-chip[data-status='running'] {
+  animation: wf-stage-breathe 1.6s ease-in-out infinite;
+}
+@keyframes wf-stage-breathe {
+  0%, 100% {
+    background-color: color-mix(in srgb, var(--color-warning, #e08a00) 12%, var(--bg-primary));
+    border-color: transparent;
+  }
+  50% {
+    background-color: color-mix(in srgb, var(--color-warning, #e08a00) 32%, var(--bg-primary));
+    border-color: color-mix(in srgb, var(--color-warning, #e08a00) 60%, transparent);
+  }
 }
 
 /* 「你正在看的这一格」：强调色外圈（和状态色是两回事）。 */
@@ -552,7 +779,7 @@ button.wf-stage-chip:hover {
   color: var(--text-muted);
 }
 .wf-stage-chip[data-status='running'] .wf-stage-tag,
-.wf-stage-chip[data-status='waiting_input'] .wf-stage-tag {
+.wf-stage-chip[data-status='paused'] .wf-stage-tag {
   border-color: var(--color-warning, #e08a00);
   color: var(--color-warning, #e08a00);
 }
@@ -583,102 +810,137 @@ button.wf-stage-chip:hover {
     opacity: 0.3;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .wf-stage-chip[data-status='running'] .wf-stage-dot {
-    animation: none;
+
+/* ── 命令组（整条运行的动作）：靠右，轻 → 重 ── */
+.wf-stage-commands {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* ── 第二行：整条运行的状态（只有概览视图有） ── */
+.wf-stage-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  min-width: 0;
+}
+
+.wf-run-dot {
+  width: calc(7 * var(--dp));
+  height: calc(7 * var(--dp));
+  border-radius: 50%;
+  background: var(--text-muted);
+  flex: none;
+}
+
+.wf-stage-status[data-tone='running'] .wf-run-dot,
+.wf-stage-status[data-tone='waiting'] .wf-run-dot {
+  background: var(--color-warning, #e08a00);
+}
+
+.wf-stage-status[data-tone='waiting'] .wf-run-dot.pulse {
+  animation: wf-pulse 1.2s ease-in-out infinite;
+}
+
+.wf-stage-status[data-tone='ok'] .wf-run-dot {
+  background: var(--color-success, #2f9e44);
+}
+
+@keyframes wf-pulse {
+  50% {
+    opacity: 0.35;
   }
 }
 
-/* ── 当前节点那一行：无框无底色，状态靠圆点 + 状态字颜色 ── */
-.wf-stage-line {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-width: 0;
-  /* 与阶段条起头对齐（返回按钮 24 + nav gap 10）。 */
-  padding-left: calc(34 * var(--dp));
+.wf-run-status-text {
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary);
 }
 
-.wf-stage-state {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-muted);
-}
-.wf-stage-head[data-tone='running'] .wf-stage-state {
+.wf-stage-status[data-tone='running'] .wf-run-status-text,
+.wf-stage-status[data-tone='waiting'] .wf-run-status-text {
   color: var(--color-warning, #e08a00);
 }
-.wf-stage-head[data-tone='ok'] .wf-stage-state {
+
+.wf-stage-status[data-tone='ok'] .wf-run-status-text {
   color: var(--color-success, #2f9e44);
 }
-.wf-stage-head[data-tone='bad'] .wf-stage-state {
-  color: var(--color-danger, #d33);
+
+.wf-run-meta {
+  white-space: nowrap;
 }
-.wf-stage-pulse {
+
+/* ── 窄栏那一行里的状态圆点：状态直接长在胶囊按钮上，下面不再单起一行 ──
+   与宽屏阶段条同口径：正在跑橙色并整格呼吸（只闪 6px 圆点一眼看不出在跑），
+   等你回答橙色常亮，完成绿色，没轮到空心灰点。 */
+.wf-stage-mdot {
+  flex: none;
   width: calc(6 * var(--dp));
   height: calc(6 * var(--dp));
   border-radius: 50%;
-  background: currentColor;
+  background: var(--border-strong, #999);
+  box-sizing: border-box;
 }
-.wf-stage-head[data-tone='running'] .wf-stage-pulse {
+.wf-stage-mdot[data-status='running'],
+.wf-stage-mdot[data-status='paused'] {
+  background: var(--color-warning, #e08a00);
+}
+.wf-stage-mdot[data-status='running'] {
   animation: wf-stage-pulse 1.2s ease-in-out infinite;
 }
-@media (prefers-reduced-motion: reduce) {
-  .wf-stage-head[data-tone='running'] .wf-stage-pulse {
-    animation: none;
-  }
+.wf-stage-mdot[data-status='succeeded'] {
+  background: var(--color-success, #2f9e44);
 }
-
-.wf-stage-name {
-  font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-bold);
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
+.wf-stage-mdot[data-status='cancelled'] {
+  background: var(--text-muted);
 }
-
-.wf-stage-sep {
-  flex: none;
-  font-size: var(--font-size-xs);
-  color: var(--border-strong, #999);
-}
-
-.wf-stage-index,
-.wf-stage-parallel {
-  flex: none;
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.wf-stage-meta {
-  margin-left: auto;
-  flex: none;
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
+.wf-stage-mdot[data-status='pending'],
+.wf-stage-mdot[data-status='skipped'] {
+  background: transparent;
+  border: 1px solid var(--border-strong, #999);
 }
 
 .wf-stage-hint {
-  padding-left: calc(34 * var(--dp));
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
   font-size: var(--font-size-sm);
   color: var(--text-muted);
 }
-.wf-stage-hint[data-tone='waiting'] {
+/* 信息区：一条横幅（图标 + 文字），同 NodeInspector 的 .wf-info-banner 口径。 */
+.wf-stage-hint-banner {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary, #f5f5f5);
+  color: var(--text-secondary, #666);
+  line-height: 1.5;
+}
+.wf-stage-hint-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--accent-color, #0066cc);
+}
+.wf-stage-hint[data-tone='waiting'] .wf-stage-hint-banner {
+  background: color-mix(in srgb, var(--color-warning, #e08a00) 10%, var(--bg-primary));
+  color: var(--text-primary);
+}
+.wf-stage-hint[data-tone='waiting'] .wf-stage-hint-icon {
   color: var(--color-warning, #e08a00);
-  font-weight: var(--font-weight-medium);
 }
-.wf-stage-hint[data-tone='bad'] {
-  color: var(--color-danger, #d33);
-  font-weight: var(--font-weight-medium);
-}
-.wf-stage-hint[data-tone='accent'] {
-  color: var(--accent-color);
-  font-weight: var(--font-weight-medium);
+.wf-stage-hint-text {
+  min-width: 0;
+  word-break: break-word;
 }
 
 /* ── 窄栏（手机 / 分屏窄窗格 / 三栏布局的聊天列） ──
@@ -693,13 +955,30 @@ button.wf-stage-chip:hover {
 
 @container chat-pane (max-width: 40rem) {
   .wf-stage-nav {
+    flex-wrap: wrap;
+    gap: var(--space-3);
+  }
+  .wf-stage-back,
+  .wf-stage-stepper {
     display: none;
   }
   .wf-stage-mbar {
     display: flex;
     align-items: center;
     gap: var(--space-3);
+    flex: 1;
     min-width: 0;
+  }
+  /* 命令组另起一行，从左排起（窄栏放不下就横向滚动，不换行）。 */
+  .wf-stage-commands {
+    flex: 1 1 100%;
+    margin-left: 0;
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .wf-stage-commands::-webkit-scrollbar {
+    display: none;
   }
   .wf-stage-sheet {
     display: flex;
@@ -712,17 +991,8 @@ button.wf-stage-chip:hover {
     border-radius: var(--radius-sm);
     background: var(--bg-secondary);
   }
-  .wf-stage-line,
   .wf-stage-hint {
     padding-left: 0;
-  }
-  .wf-stage-meta {
-    margin-left: 0;
-  }
-  /* 窄栏那一行已经写着「第 N / M 阶段」，当前节点那一行不再重复一遍。 */
-  .wf-stage-line .wf-stage-sep,
-  .wf-stage-index {
-    display: none;
   }
 }
 
@@ -741,6 +1011,7 @@ button.wf-stage-chip:hover {
   cursor: pointer;
 }
 
+/* 模式 chip 跟左边那行「第 N / M 阶段」等高，别一高一矮。 */
 .wf-stage-mprogress {
   flex: 1;
   min-width: 0;
@@ -770,6 +1041,23 @@ button.wf-stage-chip:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* 当前节点名跟着状态上色（与宽屏阶段条同口径），不能一直灰着：
+   正在跑 / 等你回答是橙色，已完成是正常字色，还没轮到才淡。 */
+.wf-stage-mprogress[data-status='running'] .wf-stage-msub,
+.wf-stage-mprogress[data-status='paused'] .wf-stage-msub {
+  color: var(--color-warning, #e08a00);
+  font-weight: var(--font-weight-medium);
+}
+.wf-stage-mprogress[data-status='succeeded'] .wf-stage-msub {
+  color: var(--text-primary);
+}
+.wf-stage-mprogress[data-status='cancelled'] .wf-stage-msub {
+  color: var(--text-muted);
+}
+.wf-stage-mprogress[data-status='pending'] .wf-stage-msub,
+.wf-stage-mprogress[data-status='skipped'] .wf-stage-msub {
+  opacity: 0.55;
 }
 .wf-stage-chev {
   flex: none;

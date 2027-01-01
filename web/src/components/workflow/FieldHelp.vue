@@ -1,5 +1,5 @@
 <template>
-  <span class="field-help" v-tip="text" :data-tip="text" :aria-label="text" tabindex="0">
+  <span class="field-help" v-tip="{ text, tap: true }" :data-tip="text" :aria-label="text" tabindex="0">
     <CircleHelp :size="size" aria-hidden="true" />
   </span>
 </template>

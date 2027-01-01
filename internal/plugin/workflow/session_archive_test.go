@@ -8,7 +8,7 @@ import (
 )
 
 // 一条运行会话被归档/删除后，它对应的未结束运行要落 cancelled——否则那条
-// 运行永远停在 waiting_input 之类的非终态，画布「有未结束运行就只读」的
+// 运行永远停在 paused 之类的非终态，画布「有未结束运行就只读」的
 // 判断一直成立，流程再也编不了。别的会话的运行不受影响。
 func TestCancelRunsForSession_StopsOnlyThatSessionsRuns(t *testing.T) {
 	useFixtureDB(t)
@@ -18,8 +18,8 @@ func TestCancelRunsForSession_StopsOnlyThatSessionsRuns(t *testing.T) {
 		id, session string
 		status      RunStatus
 	}{
-		{"r_hidden", "sess_hidden", RunWaitingInput},
-		{"r_other", "sess_other", RunWaitingInput},
+		{"r_hidden", "sess_hidden", RunPaused},
+		{"r_other", "sess_other", RunPaused},
 		{"r_done", "sess_hidden", RunSucceeded},
 	} {
 		run := &Run{ID: tc.id, WorkflowID: "wf_arch", WorkflowName: "归档", Snapshot: g, Status: tc.status, TotalNodes: 1, SessionID: tc.session}
@@ -34,7 +34,7 @@ func TestCancelRunsForSession_StopsOnlyThatSessionsRuns(t *testing.T) {
 
 	other, err := getRun("r_other")
 	require.NoError(t, err)
-	require.Equal(t, RunWaitingInput, other.Status, "别的会话的运行不受影响")
+	require.Equal(t, RunPaused, other.Status, "别的会话的运行不受影响")
 
 	done, err := getRun("r_done")
 	require.NoError(t, err)
@@ -43,5 +43,5 @@ func TestCancelRunsForSession_StopsOnlyThatSessionsRuns(t *testing.T) {
 	// 空会话 id 是空操作，不能误伤任何运行。
 	cancelRunsForSession("")
 	other, _ = getRun("r_other")
-	require.Equal(t, RunWaitingInput, other.Status)
+	require.Equal(t, RunPaused, other.Status)
 }

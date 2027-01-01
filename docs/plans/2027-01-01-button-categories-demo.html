@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>按钮分类样例：六类按钮，按场景选用</title>
+<style>
+  /* 变量取自 web/css/variables.css 的两套默认主题 */
+  .t-light {
+    --bg-primary: #ffffff;
+    --bg-secondary: #f8f9fa;
+    --bg-tertiary: #e9ecef;
+    --bg-hover: rgba(0, 0, 0, 0.04);
+    --text-primary: #212529;
+    --text-secondary: #495057;
+    --text-muted: #6c757d;
+    --border-color: #dee2e6;
+    --accent: #4a90d9;
+    --accent-hover: #3a7bc8;
+    --link: #1f6feb;
+    --danger: #b91c1c;
+    --danger-raw: #ef4444;
+    --warn: #ca8a04;
+    --warn-raw: #ca8a04;
+    --success: #15803d;
+    --success-raw: #16a34a;
+    --page: #eceef1;
+  }
+  .t-dark {
+    --bg-primary: #282828;
+    --bg-secondary: #1d2021;
+    --bg-tertiary: #3c3836;
+    --bg-hover: rgba(255, 255, 255, 0.05);
+    --text-primary: #ebdbb2;
+    --text-secondary: #d5c4a1;
+    --text-muted: #9d9188;
+    --border-color: #3c3836;
+    --accent: #fe8019;
+    --accent-hover: #fabd2f;
+    --link: #83a598;
+    --danger: #b91c1c;
+    --danger-raw: #ef4444;
+    --warn: #ca8a04;
+    --warn-raw: #ca8a04;
+    --success: #15803d;
+    --success-raw: #16a34a;
+    --page: #111111;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 26px 20px 60px;
+    background: #e7e9ec; color: #1f2329;
+    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  main { max-width: 1120px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  .sub { color: #5b6470; font-size: 13px; margin: 0 0 22px; }
+  .board {
+    background: var(--page); color: var(--text-primary);
+    border-radius: 14px; padding: 20px 22px 24px; margin-bottom: 22px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+  }
+  .board > h2 { font-size: 15px; margin: 0 0 4px; }
+  .board > .note { font-size: 12px; color: var(--text-muted); margin: 0 0 18px; }
+
+  /* ── 卡片 / 设置行 / 列表行（照真实组件结构） ── */
+  .card { background: var(--bg-secondary); border-radius: 10px; overflow: hidden; }
+  .card-head {
+    background: var(--bg-tertiary); color: var(--text-muted);
+    font-size: 11px; letter-spacing: 0.5px; text-transform: uppercase;
+    padding: 5px 16px; font-weight: 600;
+  }
+  .row {
+    display: flex; align-items: center; gap: 12px;
+    padding: 8px 16px; min-height: 38px; position: relative;
+  }
+  .row + .row::before {
+    content: ''; position: absolute; top: 0; left: 16px; right: 0;
+    height: 1px; background: var(--border-color);
+  }
+  .row-label { font-size: 12px; color: var(--text-muted); flex-shrink: 0; min-width: 92px; }
+  .row-value {
+    flex: 1; min-width: 0; font-size: 13px; color: var(--text-primary);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .row-value.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--text-secondary); }
+
+  /* 列表行：第一行 图标 + 名称 + 使用数，第二行按钮靠右 */
+  .list-row { display: block; }
+  .list-top { display: flex; align-items: center; gap: 12px; }
+  .list-icon { width: 18px; height: 18px; border-radius: 5px; flex-shrink: 0; background: color-mix(in srgb, var(--accent) 14%, transparent); border: 1px solid var(--accent); }
+  .list-name { font-size: 13px; color: var(--text-primary); }
+  .list-usage { margin-left: auto; font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+  .list-actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 6px; }
+
+  /* ── 第 1/2/3 类：药丸 .fbtn ── */
+  .fbtn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    height: 24px; padding: 0 10px; border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--text-secondary) 40%, transparent);
+    background: var(--bg-tertiary); color: var(--text-secondary);
+    font: 500 12px/1 inherit; white-space: nowrap; cursor: pointer;
+  }
+  .fbtn:hover { background: color-mix(in srgb, var(--text-primary) 7%, var(--bg-tertiary)); color: var(--text-primary); }
+  .fbtn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .fbtn svg { width: 14px; height: 14px; flex-shrink: 0; }
+  .fbtn-primary {
+    background: var(--accent); border-color: color-mix(in srgb, var(--accent) 72%, black); color: #fff;
+  }
+  .fbtn-primary:hover { background: color-mix(in srgb, var(--accent) 85%, black); color: #fff; }
+  .fbtn-danger {
+    background: color-mix(in srgb, var(--danger-raw) 10%, var(--bg-tertiary));
+    border-color: color-mix(in srgb, var(--danger-raw) 55%, var(--danger));
+    color: var(--danger);
+  }
+  .fbtn-danger:hover { background: color-mix(in srgb, var(--danger-raw) 20%, var(--bg-tertiary)); border-color: var(--danger-raw); }
+  .fbtn-warn {
+    background: color-mix(in srgb, var(--warn-raw) 15%, var(--bg-tertiary));
+    border-color: color-mix(in srgb, var(--warn-raw) 55%, #b45309);
+    color: var(--warn);
+  }
+  .fbtn-success {
+    background: color-mix(in srgb, var(--success-raw) 14%, var(--bg-tertiary));
+    border-color: color-mix(in srgb, var(--success-raw) 50%, var(--success));
+    color: var(--success);
+  }
+  .fbtn-icon { width: 24px; padding: 0; }
+
+  /* ── 第 4 类：内联动作（新） ── */
+  .link-btn {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 2px; margin: -2px -2px;
+    border: none; background: none; border-radius: 4px;
+    color: var(--text-secondary); font: 500 12px/1.2 inherit;
+    cursor: pointer; white-space: nowrap;
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+    text-underline-offset: 3px;
+  }
+  .link-btn:hover { color: var(--accent); text-decoration-color: currentColor; }
+  .link-btn.primary { color: var(--accent); }
+  .link-btn svg { width: 13px; height: 13px; flex-shrink: 0; }
+  .link-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  /* ── 第 5 类：纯图标 ── */
+  .icon-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 24px; height: 24px; padding: 0; border: none; border-radius: 6px;
+    background: none; color: var(--text-muted); cursor: pointer; flex-shrink: 0;
+  }
+  .icon-btn:hover { background: color-mix(in srgb, var(--text-secondary) 12%, transparent); color: var(--text-primary); }
+  .icon-btn.primary { color: var(--accent); }
+  .icon-btn.danger:hover { background: color-mix(in srgb, var(--danger-raw) 12%, transparent); color: var(--danger-raw); }
+  .icon-btn svg { width: 15px; height: 15px; }
+  /* ActionBar 页头工具条的 28dp 款 */
+  .ab-row {
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .ab-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 28px; height: 28px; padding: 0; border: none; border-radius: 6px;
+    background: transparent; color: var(--text-secondary); cursor: pointer;
+  }
+  .ab-btn:hover { background: color-mix(in srgb, var(--text-primary) 12%, transparent); color: var(--text-primary); }
+  .ab-btn.primary { color: var(--accent); }
+  .ab-btn.active { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+  .ab-btn svg { width: 14px; height: 14px; }
+
+  /* ── 第 6 类：纯文字链接 ── */
+  .text-btn {
+    display: inline-flex; align-items: center; height: 26px; padding: 0 6px;
+    border: none; border-radius: 6px; background: transparent;
+    color: var(--accent); font: inherit; font-size: 11px; cursor: pointer; white-space: nowrap;
+  }
+  .text-btn:hover { background: var(--bg-hover); }
+  .text-btn.muted { color: var(--text-muted); }
+
+  /* ── 弹窗页脚（药丸的正当场合） ── */
+  .dialog {
+    background: var(--bg-secondary); border-radius: 12px; overflow: hidden;
+    border: 1px solid var(--border-color); max-width: 420px;
+  }
+  .dialog-head {
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 16px; font-size: 13px; font-weight: 600;
+    border-bottom: 1px solid var(--border-color); color: var(--text-primary);
+  }
+  .dialog-body { padding: 14px 16px; font-size: 12px; color: var(--text-secondary); }
+  .dialog-foot {
+    display: flex; justify-content: flex-end; gap: 6px;
+    padding: 6px 8px; border-top: 1px solid var(--border-color); background: var(--bg-primary);
+  }
+
+  /* ── 分类一览表 ── */
+  .table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 4px; }
+  .table th, .table td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border-color); vertical-align: middle; }
+  .table th { color: var(--text-muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; }
+  .table td:first-child { white-space: nowrap; font-weight: 600; color: var(--text-primary); }
+  .table td code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--text-secondary); background: var(--bg-tertiary); padding: 1px 5px; border-radius: 4px; }
+  .table td.dim { color: var(--text-muted); }
+  .scene { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; align-items: start; }
+  .scene-title { font-size: 11px; font-weight: 600; color: var(--text-muted); letter-spacing: 0.4px; text-transform: uppercase; margin: 0 0 6px; }
+  .status-strip {
+    display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-muted);
+    padding: 8px 12px; background: var(--bg-secondary); border-radius: 8px;
+  }
+  .status-strip .spacer { flex: 1; }
+  .toolbar-frame {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 10px; background: var(--bg-secondary); border-radius: 8px;
+  }
+  .toolbar-title { font-size: 12px; color: var(--text-primary); font-weight: 600; }
+  .toolbar-frame .grow { flex: 1; }
+  .legend { font-size: 12px; color: var(--text-muted); margin: 12px 0 0; }
+  .legend b { color: var(--text-primary); }
+  .swatch-demo { display: inline-flex; align-items: center; }
+</style>
+</head>
+<body>
+<main>
+  <h1>按钮分类样例：六类按钮，按场景选用</h1>
+  <p class="sub">同一套变量取自项目默认两套主题（浅色 github-light / 深色 gruvbox-dark）。每一类都给：长什么样 · 用在哪 · 一个界面最多几个。</p>
+
+  <!-- ══════════════════ 深色 ══════════════════ -->
+  <section class="board t-dark">
+    <h2>深色主题（gruvbox-dark）</h2>
+    <p class="note">先看总表，再看每个场景里六类按钮分别出现在哪。</p>
+
+    <table class="table">
+      <thead>
+        <tr><th>#</th><th>类别</th><th>长什么样</th><th>用在哪</th><th>一个界面最多</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>1</td><td>主按钮</td>
+          <td><button class="fbtn fbtn-primary">确认</button></td>
+          <td class="dim">提交 / 确认 / 创建。弹窗、抽屉页脚最右</td><td class="dim">1 个</td>
+        </tr>
+        <tr>
+          <td>2</td><td>次按钮</td>
+          <td><button class="fbtn">取消</button> <button class="fbtn">返回</button></td>
+          <td class="dim">取消 / 返回 / 辅助动作。弹窗、抽屉页脚；空状态引导</td><td class="dim">2–3 个</td>
+        </tr>
+        <tr>
+          <td>3</td><td>危险按钮</td>
+          <td><button class="fbtn fbtn-danger">删除</button></td>
+          <td class="dim">删除 / 清空 / 重置。页脚左边，远离主按钮</td><td class="dim">1 个</td>
+        </tr>
+        <tr>
+          <td>4</td><td>内联动作 <code>新</code></td>
+          <td>
+            <button class="link-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>编辑</button>
+            <button class="link-btn primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>创建专家</button>
+          </td>
+          <td class="dim">设置行、列表行里的「编辑 / 刷新模型列表 / 重装升级 / 创建专家」——以前那 350 个药丸越界的地方</td><td class="dim">一行 ≤ 2 个</td>
+        </tr>
+        <tr>
+          <td>5</td><td>纯图标</td>
+          <td>
+            <button class="icon-btn" title="编辑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+            <button class="icon-btn danger" title="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg></button>
+            <span class="ab-row" style="margin-left:10px">
+              <button class="ab-btn" title="刷新"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg></button>
+              <button class="ab-btn active" title="仅看未读"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 5h18v14H3z"/></svg></button>
+              <button class="ab-btn primary" title="新建"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button>
+            </span>
+          </td>
+          <td class="dim">列表行尾（24dp，.icon-btn）、页头工具条（28dp，ActionBar）。文字进悬停提示</td><td class="dim">不限，但必须有 tooltip</td>
+        </tr>
+        <tr>
+          <td>6</td><td>纯文字链接</td>
+          <td><button class="text-btn">重新识别</button> <button class="text-btn muted">取消</button></td>
+          <td class="dim">状态条里跟在一句话后面的动作（会议纪要、截图条）</td><td class="dim">一行 ≤ 2 个</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="legend"><b>不算按钮的：</b>二选一 / 三选一（<code>.seg</code>）、开关、下拉、滑块——各走各的，不参与这张表。</p>
+  </section>
+
+  <!-- ══════════════════ 场景 ══════════════════ -->
+  <section class="board t-dark">
+    <h2>真实场景：每类该出现在哪儿</h2>
+    <p class="note">同一套六类按钮，在弹窗、设置页、列表页、状态条、工具条里各归各位。</p>
+
+    <div class="scene">
+      <div>
+        <p class="scene-title">弹窗页脚 → 第 1 / 2 / 3 类（药丸正当场合）</p>
+        <div class="dialog">
+          <div class="dialog-head">删除智能体运行框架</div>
+          <div class="dialog-body">删除后，绑定它的专家会转到默认专家。此操作不可撤销。</div>
+          <div class="dialog-foot">
+            <button class="fbtn fbtn-danger">删除</button>
+            <span style="flex:1"></span>
+            <button class="fbtn">取消</button>
+            <button class="fbtn fbtn-primary">确认删除</button>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <p class="scene-title">设置页的行 → 第 4 类（内联动作）</p>
+        <div class="card">
+          <div class="card-head">标识</div>
+          <div class="row">
+            <span class="row-label">名称</span>
+            <span class="row-value">Claude Code</span>
+            <button class="link-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>编辑</button>
+          </div>
+          <div class="card-head">能力快照</div>
+          <div class="row">
+            <span class="row-label">模型</span>
+            <span class="row-value">12 个模型</span>
+            <button class="link-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>刷新模型列表</button>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <p class="scene-title">列表页的行 → 第 4 类（每行 ≤ 2 个）</p>
+        <div class="card">
+          <div class="card-head">已扫描到 · 2</div>
+          <div class="row list-row">
+            <div class="list-top">
+              <span class="list-icon"></span>
+              <span class="list-name">Claude Code</span>
+              <span class="list-usage">1 个专家在用</span>
+            </div>
+            <div class="list-actions">
+              <button class="link-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>重装/升级</button>
+              <button class="link-btn primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>创建专家</button>
+            </div>
+          </div>
+          <div class="row list-row">
+            <div class="list-top">
+              <span class="list-icon"></span>
+              <span class="list-name">CodeBuddy</span>
+              <span class="list-usage">2 个专家在用</span>
+            </div>
+            <div class="list-actions">
+              <button class="link-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>重装/升级</button>
+              <button class="link-btn primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>创建专家</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <p class="scene-title">列表行尾 → 第 5 类（纯图标）</p>
+        <div class="card">
+          <div class="card-head">模型提供商 · 3</div>
+          <div class="row">
+            <span class="row-value">Anthropic 官方</span>
+            <button class="icon-btn" title="编辑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+            <button class="icon-btn danger" title="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg></button>
+          </div>
+          <div class="row">
+            <span class="row-value">本地 Ollama</span>
+            <button class="icon-btn" title="编辑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+            <button class="icon-btn danger" title="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg></button>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <p class="scene-title">页头工具条 → 第 5 类（ActionBar，28dp）</p>
+        <div class="toolbar-frame">
+          <span class="toolbar-title">工作流</span>
+          <span class="grow"></span>
+          <span class="ab-row">
+            <button class="ab-btn" title="刷新"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg></button>
+            <button class="ab-btn primary" title="新建工作流"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button>
+          </span>
+        </div>
+      </div>
+
+      <div>
+        <p class="scene-title">状态条 → 第 6 类（纯文字链接）</p>
+        <div class="status-strip">
+          <span>会议纪要已生成 · 128 字</span>
+          <span class="spacer"></span>
+          <button class="text-btn">重新识别</button>
+          <button class="text-btn muted">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <p class="legend"><b>判断口诀：</b>这个按钮是不是「离开当前页面 / 确认一个决定」？是 → 药丸（1/2/3）；不是 → 轻量款（4/5/6）。</p>
+  </section>
+
+  <!-- ══════════════════ 浅色 ══════════════════ -->
+  <section class="board t-light">
+    <h2>浅色主题（github-light）</h2>
+    <p class="note">同一套六类，在浅色下检查对比度与「药丸 vs 轻量」的区分是否还成立。</p>
+
+    <table class="table">
+      <thead>
+        <tr><th>#</th><th>类别</th><th>长什么样</th><th>用在哪</th><th>一个界面最多</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>1</td><td>主按钮</td>
+          <td><button class="fbtn fbtn-primary">确认</button></td>
+          <td class="dim">提交 / 确认 / 创建。弹窗、抽屉页脚最右</td><td class="dim">1 个</td>
+        </tr>
+        <tr>
+          <td>2</td><td>次按钮</td>
+          <td><button class="fbtn">取消</button> <button class="fbtn">返回</button></td>
+          <td class="dim">取消 / 返回 / 辅助动作。弹窗、抽屉页脚；空状态引导</td><td class="dim">2–3 个</td>
+        </tr>
+        <tr>
+          <td>3</td><td>危险按钮</td>
+          <td><button class="fbtn fbtn-danger">删除</button></td>
+          <td class="dim">删除 / 清空 / 重置。页脚左边，远离主按钮</td><td class="dim">1 个</td>
+        </tr>
+        <tr>
+          <td>4</td><td>内联动作 <code>新</code></td>
+          <td>
+            <button class="link-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>编辑</button>
+            <button class="link-btn primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>创建专家</button>
+          </td>
+          <td class="dim">设置行、列表行里的「编辑 / 刷新模型列表 / 重装升级 / 创建专家」</td><td class="dim">一行 ≤ 2 个</td>
+        </tr>
+        <tr>
+          <td>5</td><td>纯图标</td>
+          <td>
+            <button class="icon-btn" title="编辑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+            <button class="icon-btn danger" title="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg></button>
+            <span class="ab-row" style="margin-left:10px">
+              <button class="ab-btn" title="刷新"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg></button>
+              <button class="ab-btn active" title="仅看未读"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 5h18v14H3z"/></svg></button>
+              <button class="ab-btn primary" title="新建"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button>
+            </span>
+          </td>
+          <td class="dim">列表行尾（24dp）、页头工具条（28dp，ActionBar）</td><td class="dim">不限，但必须有 tooltip</td>
+        </tr>
+        <tr>
+          <td>6</td><td>纯文字链接</td>
+          <td><button class="text-btn">重新识别</button> <button class="text-btn muted">取消</button></td>
+          <td class="dim">状态条里跟在一句话后面的动作</td><td class="dim">一行 ≤ 2 个</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="scene" style="margin-top:18px">
+      <div>
+        <p class="scene-title">弹窗页脚 → 第 1 / 2 / 3 类</p>
+        <div class="dialog">
+          <div class="dialog-head">删除智能体运行框架</div>
+          <div class="dialog-body">删除后，绑定它的专家会转到默认专家。此操作不可撤销。</div>
+          <div class="dialog-foot">
+            <button class="fbtn fbtn-danger">删除</button>
+            <span style="flex:1"></span>
+            <button class="fbtn">取消</button>
+            <button class="fbtn fbtn-primary">确认删除</button>
+          </div>
+        </div>
+      </div>
+      <div>
+        <p class="scene-title">设置页的行 → 第 4 类</p>
+        <div class="card">
+          <div class="card-head">标识</div>
+          <div class="row">
+            <span class="row-label">名称</span>
+            <span class="row-value">Claude Code</span>
+            <button class="link-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>编辑</button>
+          </div>
+          <div class="card-head">能力快照</div>
+          <div class="row">
+            <span class="row-label">模型</span>
+            <span class="row-value">12 个模型</span>
+            <button class="link-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>刷新模型列表</button>
+          </div>
+        </div>
+      </div>
+      <div>
+        <p class="scene-title">列表页的行 → 第 4 类</p>
+        <div class="card">
+          <div class="card-head">已扫描到 · 2</div>
+          <div class="row list-row">
+            <div class="list-top">
+              <span class="list-icon"></span>
+              <span class="list-name">Claude Code</span>
+              <span class="list-usage">1 个专家在用</span>
+            </div>
+            <div class="list-actions">
+              <button class="link-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>重装/升级</button>
+              <button class="link-btn primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>创建专家</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <p class="scene-title">状态条 → 第 6 类</p>
+        <div class="status-strip">
+          <span>会议纪要已生成 · 128 字</span>
+          <span class="spacer"></span>
+          <button class="text-btn">重新识别</button>
+          <button class="text-btn muted">取消</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+</body>
+</html>

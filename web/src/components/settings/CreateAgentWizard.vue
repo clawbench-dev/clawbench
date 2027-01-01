@@ -92,12 +92,12 @@
     <div v-if="error" class="create-agent-wizard__error">{{ error }}</div>
 
     <div class="create-agent-wizard__actions">
-      <button v-if="step > 0" class="fbtn" type="button" data-action="wizard-back" @click="goBack">
+      <button v-if="step > 0" class="fbtn fbtn--lg" type="button" data-action="wizard-back" @click="goBack">
         {{ t('settings.items.createAgentBack') }}
       </button>
       <button
         v-if="step === 1"
-        class="fbtn fbtn-primary"
+        class="fbtn fbtn--lg fbtn-primary"
         type="button"
         data-action="wizard-next"
         :disabled="!canAdvance || submitting"
@@ -107,7 +107,7 @@
       </button>
       <button
         v-else
-        class="fbtn fbtn-primary"
+        class="fbtn fbtn--lg fbtn-primary"
         type="button"
         data-action="wizard-submit"
         :disabled="submitting"

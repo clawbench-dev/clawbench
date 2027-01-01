@@ -150,20 +150,58 @@ func CatalogPath() string {
 // LoadCatalogFromDisk reads the snapshot written by a previous run. A missing
 // or corrupt file is not an error: it just means the catalog is unavailable
 // until a refresh succeeds.
+//
+// When the data dir has no usable snapshot (a fresh install in a network that
+// cannot reach models.dev), the snapshot compiled into the binary is used
+// instead, so the built-in agent still knows which models read images. Whichever
+// of the two is newer wins.
 func LoadCatalogFromDisk() error {
+	builtin := BuiltinCatalog()
+	disk, diskErr := readCatalogFile()
+	if diskErr != nil {
+		return diskErr
+	}
+	switch {
+	case disk == nil:
+		catalogPtr.Store(builtin)
+		return nil
+	case builtin != nil && builtin.FetchedAt.After(disk.FetchedAt):
+		catalogPtr.Store(builtin)
+		return nil
+	default:
+		catalogPtr.Store(disk)
+		return nil
+	}
+}
+
+// readCatalogFile reads and parses the snapshot in the data dir. A missing file
+// is (nil, nil); a file that cannot be read or parsed is an error.
+func readCatalogFile() (*Catalog, error) {
 	data, err := os.ReadFile(CatalogPath())
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil
+			return nil, nil
 		}
-		return err
+		return nil, err
 	}
 	var cat Catalog
 	if err := json.Unmarshal(data, &cat); err != nil {
-		return fmt.Errorf("parse model catalog: %w", err)
+		return nil, fmt.Errorf("parse model catalog: %w", err)
 	}
-	catalogPtr.Store(&cat)
-	return nil
+	return &cat, nil
+}
+
+// ParseCatalogDocument reduces a raw models.dev api.json document to the
+// snapshot this app stores. Exported for the build-time generator.
+func ParseCatalogDocument(body []byte) (*Catalog, error) {
+	return parseCatalog(body)
+}
+
+// MarshalCatalog encodes a snapshot the way writeCatalog stores it. Exported
+// for the build-time generator so the embedded file has the same shape as the
+// runtime one.
+func MarshalCatalog(cat *Catalog) ([]byte, error) {
+	return json.Marshal(cat)
 }
 
 // CatalogModelsForPreset returns the catalog models for a provider created
@@ -585,6 +623,23 @@ func bareModelID(cat *Catalog, modelID string) string {
 	return modelID
 }
 
+// ModelSupportsVisionForProvider is the vision answer for a request served by a
+// known provider row: the USER's per-model override on that row wins, then the
+// catalog. protocol is the wire protocol the request speaks (the row's own,
+// except for a helper model whose protocol was derived from its endpoint).
+//
+// A user override is the only way to teach the app about a model the catalog
+// does not know, and the only way to recover in a network that cannot download
+// the catalog at all — every model would otherwise read as text-only.
+func ModelSupportsVisionForProvider(p *Provider, protocol, modelID string) bool {
+	if p != nil {
+		if v, ok := p.VisionOverride(modelID); ok {
+			return v
+		}
+	}
+	return ModelSupportsVision(protocol, modelID)
+}
+
 // ModelSupportsVision reports whether the catalog knows this model accepts
 // image input.
 //
@@ -850,4 +905,47 @@ func RefreshCatalogIfStale() {
 			slog.Warn("model catalog refresh failed", "error", err)
 		}
 	}()
+}
+
+// CatalogVisionForIDs returns, for each model id the catalog knows, whether it
+// accepts image input — the default the picker shows on a per-model vision
+// checkbox before the user has configured anything.
+//
+// Unlike ModelSupportsVision (which fails closed for the turn path), an id the
+// catalog does not know is simply ABSENT from the map: the picker renders an
+// unchecked box either way, and the absence tells the UI "unknown" rather than
+// "known to be text-only".
+func CatalogVisionForIDs(protocol string, ids []string) map[string]bool {
+	out := map[string]bool{}
+	cat := CatalogSnapshot()
+	if cat == nil {
+		return out
+	}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if seen[id] || id == "" {
+			continue
+		}
+		seen[id] = true
+		bare := bareModelID(cat, id)
+		known, vision := false, false
+		for _, p := range cat.Providers {
+			if protocol != "" && p.Protocol != protocol {
+				continue
+			}
+			for _, m := range p.Models {
+				if m.ID != bare {
+					continue
+				}
+				known = true
+				if m.Vision {
+					vision = true
+				}
+			}
+		}
+		if known {
+			out[id] = vision
+		}
+	}
+	return out
 }

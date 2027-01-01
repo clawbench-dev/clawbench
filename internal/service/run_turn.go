@@ -140,8 +140,8 @@ type TurnResult struct {
 	Err          string
 	Empty        bool
 	// Asked is true when the turn emitted a question card and is therefore
-	// waiting for the user's answer. The workflow engine maps it to
-	// waiting_input; a normal completion leaves it false.
+	// waiting for the user's answer. The workflow engine maps it to a paused
+	// node (等你回答); a normal completion leaves it false.
 	Asked bool
 
 	// ReceivedTerminal is true when the backend sent a terminal event

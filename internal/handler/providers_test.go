@@ -2136,3 +2136,48 @@ func TestProbeProviderModels_NoRewriteWhenUnchanged(t *testing.T) {
 	require.Equal(t, before.UpdatedAt, after.UpdatedAt,
 		"an unchanged probe must not write the provider row")
 }
+
+// The picker's vision checkbox default: the model-list endpoint reports what
+// the catalog says about each id, and the provider response round-trips the
+// user's own overrides so the form can send them back.
+func TestProvidersAPI_VisionOverridesRoundTripAndCatalogVision(t *testing.T) {
+	setupProvidersHandlerTest(t)
+	model.ReplaceCatalog(&model.Catalog{
+		Providers: map[string]model.CatalogProvider{
+			"a": {ID: "a", Protocol: model.ProviderProtocolOpenAI, Models: []model.CatalogModel{
+				{ID: "glm-5.2", Vision: true},
+				{ID: "glm-5.2-text", Vision: false},
+			}},
+		},
+	})
+	t.Cleanup(func() { model.ReplaceCatalog(nil) })
+
+	created, err := service.CreateProvider(model.Provider{
+		Name: "Vision GW", Protocol: model.ProviderProtocolOpenAI, BaseURL: "https://gw.example/v1", APIKey: "k",
+		Models:          []string{"glm-5.2", "glm-5.2-text"},
+		VisionOverrides: map[string]bool{"glm-5.2-text": true},
+	})
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{"glm-5.2-text": true}, created.VisionOverrides)
+
+	// The list response carries the overrides back to the settings form.
+	rec := doProviderRequest(t, ServeProviders, http.MethodGet, "/api/providers", nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var list struct {
+		Providers []struct {
+			VisionOverrides map[string]bool `json:"visionOverrides"`
+		} `json:"providers"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &list))
+	require.Len(t, list.Providers, 1)
+	require.Equal(t, map[string]bool{"glm-5.2-text": true}, list.Providers[0].VisionOverrides)
+
+	// The model-list endpoint reports the catalog default per id.
+	rec = doProviderRequest(t, ServeProviderSubRoutes, http.MethodGet, "/api/providers/1/models", nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var body struct {
+		CatalogVision map[string]bool `json:"catalogVision"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Equal(t, map[string]bool{"glm-5.2": true, "glm-5.2-text": false}, body.CatalogVision)
+}

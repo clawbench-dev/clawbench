@@ -261,10 +261,12 @@
       :selected="draft.models"
       :default-model="draft.defaultModel"
       :context-windows="draft.contextWindows"
+      :vision-overrides="draft.visionOverrides"
       :probe="modelsProbe"
       @update:selected="onModelsSelected"
       @update:default-model="draft.defaultModel = $event"
       @update:context-windows="draft.contextWindows = $event"
+      @update:vision-overrides="draft.visionOverrides = $event"
     />
 
     <template #footer>
@@ -275,7 +277,7 @@
         <button
           v-if="provider"
           type="button"
-          class="fbtn provider-test-conn"
+          class="fbtn fbtn--lg provider-test-conn"
           data-action="provider-test-conn"
           :disabled="testingConn"
           @click="testConnection"
@@ -284,17 +286,17 @@
           {{ testingConn ? t('settings.items.providerTestingConn') : t('settings.items.providerTestConn') }}
         </button>
         <span class="provider-footer-spacer" />
-        <button class="fbtn" data-action="provider-cancel" @click="close">
+        <button class="fbtn fbtn--lg" data-action="provider-cancel" @click="close">
           {{ justCreated ? t('common.close') : t('settings.items.providerCancel') }}
         </button>
-        <button class="fbtn fbtn-primary" data-action="provider-save" :disabled="!canSave || saving" @click="submit">
+        <button class="fbtn fbtn--lg fbtn-primary" data-action="provider-save" :disabled="!canSave || saving" @click="submit">
           {{ provider ? t('settings.items.providerSave') : t('settings.items.providerAdd') }}
         </button>
       </template>
       <template v-else>
-        <button class="fbtn" @click="view = 'form'">{{ t('common.back') }}</button>
+        <button class="fbtn fbtn--lg" @click="view = 'form'">{{ t('common.back') }}</button>
         <span class="provider-footer-spacer" />
-        <button v-if="view === 'models'" class="fbtn fbtn-primary" data-action="provider-models-done" @click="view = 'form'">
+        <button v-if="view === 'models'" class="fbtn fbtn--lg fbtn-primary" data-action="provider-models-done" @click="view = 'form'">
           {{ t('settings.items.providerModelsDone') }}
         </button>
       </template>
@@ -345,6 +347,8 @@ export interface ProviderRow {
   defaultModel?: string
   /** Per-model context windows the user configured (id → tokens). */
   contextWindows?: Record<string, number>
+  /** The user's per-model image-support answers (id → true/false). */
+  visionOverrides?: Record<string, boolean>
   hasKey: boolean
   agentCount: number
   /** Names of the agents bound to this provider (list endpoint fills it). */
@@ -364,6 +368,7 @@ export interface ProviderFormValue {
   models: string[]
   defaultModel: string
   contextWindows: Record<string, number>
+  visionOverrides: Record<string, boolean>
 }
 
 const props = defineProps<{
@@ -435,6 +440,7 @@ const draft = reactive({
   models: [] as string[],
   defaultModel: '',
   contextWindows: {} as Record<string, number>,
+  visionOverrides: {} as Record<string, boolean>,
 })
 
 const canSave = computed(() => draft.name.trim() !== '')
@@ -572,6 +578,7 @@ function resetFromProvider() {
   draft.models = [...(p?.models ?? [])]
   draft.defaultModel = p?.defaultModel ?? ''
   draft.contextWindows = { ...(p?.contextWindows ?? {}) }
+  draft.visionOverrides = { ...(p?.visionOverrides ?? {}) }
 }
 
 /** Reveal / re-hide the key. An edit with a stored key fetches it on first
@@ -683,10 +690,14 @@ watch(
   () => draft.models,
   (ids) => {
     const stale = Object.keys(draft.contextWindows).filter((id) => !ids.includes(id))
-    if (stale.length === 0) return
+    const staleVision = Object.keys(draft.visionOverrides).filter((id) => !ids.includes(id))
+    if (stale.length === 0 && staleVision.length === 0) return
     const next = { ...draft.contextWindows }
     for (const id of stale) delete next[id]
     draft.contextWindows = next
+    const nextVision = { ...draft.visionOverrides }
+    for (const id of staleVision) delete nextVision[id]
+    draft.visionOverrides = nextVision
   },
 )
 
@@ -707,6 +718,7 @@ function submit() {
     models: [...draft.models],
     defaultModel: draft.defaultModel,
     contextWindows: { ...draft.contextWindows },
+    visionOverrides: { ...draft.visionOverrides },
   })
 }
 

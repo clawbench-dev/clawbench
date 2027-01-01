@@ -79,7 +79,7 @@
         <span class="tip-anchor" v-tip="portScanTip">
           <button
             type="button"
-            class="card-icon-btn"
+            class="icon-btn icon-btn--lg"
             data-action="bridge-scan-ports"
             :disabled="!canPortScan || portsScanning || scanning"
             :aria-label="t('proxy.bridgePortsScanButton')"
@@ -92,7 +92,7 @@
         <span class="tip-anchor" v-tip="scanTip">
           <button
             type="button"
-            class="card-icon-btn"
+            class="icon-btn icon-btn--lg"
             data-action="bridge-scan"
             :disabled="!canScan || scanning || portsScanning"
             :aria-label="t('proxy.bridgeScanButton')"
@@ -105,7 +105,7 @@
         <button
           v-if="bridge.online"
           type="button"
-          class="card-icon-btn"
+          class="icon-btn icon-btn--lg"
           data-action="bridge-reconnect"
           :title="t('proxy.bridgeReconnectHint')"
           :aria-label="t('proxy.bridgeReconnectHint')"
@@ -115,7 +115,7 @@
         </button>
         <button
           type="button"
-          class="card-icon-btn danger"
+          class="icon-btn icon-btn--lg icon-btn--danger"
           data-action="bridge-revoke"
           :title="t('proxy.bridgeRevoke')"
           :aria-label="t('proxy.bridgeRevoke')"
@@ -445,36 +445,6 @@ const scanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   animation: bridge-spin 0.8s linear infinite;
 }
 
-/* Standalone icon button: the same shape as `.port-action-btn` on a mapping
-   card (28dp square, no border / background, icon only). */
-.card-icon-btn {
-  width: calc(28 * var(--dp));
-  height: calc(28 * var(--dp));
-  border: none;
-  background: none;
-  color: var(--text-muted, #999);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-xs);
-  transition: all var(--duration-base);
-}
-
-@media (hover: hover) {
-  .card-icon-btn:hover:not(:disabled) {
-    color: var(--text-secondary, #666);
-    background: var(--bg-tertiary, #f0f0f0);
-  }
-  .card-icon-btn.danger:hover:not(:disabled) { color: var(--color-red, #dc3545); }
-}
-
-.card-icon-btn:disabled {
-  opacity: var(--opacity-muted);
-  cursor: not-allowed;
-  /* Let the hover reach the v-tip wrapper so the disabled reason can show. */
-  pointer-events: none;
-}
 
 @keyframes bridge-spin {
   to { transform: rotate(360deg); }

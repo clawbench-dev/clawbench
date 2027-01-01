@@ -116,14 +116,14 @@ describe('useRunPolling (event-driven refresh)', () => {
     expect(mockGetRun).toHaveBeenCalledTimes(1)
 
     // 自己这条：连发三条也只拉一次。
-    mockGetRun.mockResolvedValue({ id: 'r1', status: 'waiting_input' })
+    mockGetRun.mockResolvedValue({ id: 'r1', status: 'paused' })
     for (let i = 0; i < 3; i++) {
-      emitEvent('workflow_run_update', { run_id: 'r1', workflow_id: 'wf', session_id: 's1', status: 'waiting_input' })
+      emitEvent('workflow_run_update', { run_id: 'r1', workflow_id: 'wf', session_id: 's1', status: 'paused' })
     }
     await vi.advanceTimersByTimeAsync(200)
     await flushPromises()
     expect(mockGetRun).toHaveBeenCalledTimes(2)
-    expect(wrapper.text()).toContain('waiting_input')
+    expect(wrapper.text()).toContain('paused')
     wrapper.unmount()
   })
 

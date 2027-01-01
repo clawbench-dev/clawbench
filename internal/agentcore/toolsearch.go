@@ -17,13 +17,6 @@ const (
 	// loaded tool's schema rides every later request of the run, so a vague
 	// query must not pull the whole catalog back into the prompt.
 	maxToolSearchResults = 12
-
-	// JSON Schema keywords for the specs below. Literal vocabulary, shared
-	// with subagent.go so the two schemas cannot drift apart (the tools
-	// package keeps its own copies; it is a separate package by design).
-	schemaTypeKey   = "type"
-	schemaObject    = "object"
-	schemaStringVal = "string"
 )
 
 // toolSearchTool loads the full declaration (description + parameter schema)
@@ -59,11 +52,11 @@ func (t *toolSearchTool) Spec() tools.Spec {
 			"leave query empty to list every loadable tool without loading any. Matched tools become callable " +
 			"from the next round on.",
 		Parameters: map[string]any{
-			schemaTypeKey: schemaObject,
+			schemaKeyType: "object",
 			"properties": map[string]any{
 				"query": map[string]any{
-					schemaTypeKey: schemaStringVal,
-					"description": "Keywords matching a tool name or description, e.g. \"todo update\"; empty lists all loadable tools.",
+					schemaKeyType:        schemaTypeString,
+					schemaKeyDescription: "Keywords matching a tool name or description, e.g. \"todo update\"; empty lists all loadable tools.",
 				},
 			},
 		},

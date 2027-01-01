@@ -21,6 +21,7 @@ import { useGlobalEvents } from '@/composables/useGlobalEvents'
 import { usePagedSessionList } from '@/composables/usePagedSessionList'
 import { useSessionSort } from '@/composables/useSessionSort'
 import { globalTagFilter } from '@/composables/useSessionTagFilter'
+import type { WorkflowRunBrief } from '@/utils/workflowRow'
 
 const TAG = 'CrossProjectSessions'
 const DISPLAY_PATH_MAX_LEN = 32
@@ -40,6 +41,8 @@ export interface CrossProjectSession {
   sessionType?: string
   groupMembers?: GroupMemberPreview[]
   workflowAgents?: GroupMemberPreview[]
+  /** 工作流运行会话的运行状态（会话列表接口带的，与本项目列表同一份数据）。 */
+  workflowRun?: WorkflowRunBrief
   running: boolean
   pendingCard: boolean
   unreadCount: number
@@ -90,6 +93,9 @@ function toSession(raw: Record<string, unknown>, homeDir: string): CrossProjectS
       : undefined,
     workflowAgents: Array.isArray(raw.workflowAgents)
       ? (raw.workflowAgents as GroupMemberPreview[])
+      : undefined,
+    workflowRun: raw.workflowRun && typeof raw.workflowRun === 'object'
+      ? (raw.workflowRun as WorkflowRunBrief)
       : undefined,
     running: !!raw.running,
     pendingCard: !!raw.pendingCard,

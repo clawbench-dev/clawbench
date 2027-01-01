@@ -3,7 +3,7 @@
  *
  * MeetingList / MeetingDetail / MeetingCreate / MeetingJoin / MeetingStage each
  * re-declared the same panel shell — `.meeting-header`, its title and spacer,
- * `.meeting-body`, `.meeting-icon-btn` and `.meeting-footer` — inside their own
+ * `.meeting-body` and `.meeting-footer` — inside their own
  * `<style scoped>` block. Same bar, five sources of truth, already drifting (the
  * footer's `gap`/`padding` carried fallbacks in one file and not the others, the
  * icon button was 26dp in two files and unsized in the third).
@@ -82,33 +82,6 @@
   gap: var(--space-4);
   padding: var(--panel-body-pad, var(--space-5, 10px));
 }
-
-/* Header icon button: one 26dp square, transparent, muted until hover.
-   `width`/`height` are the shared row's fallback — a button that sits inside
-   an ActionBar row still takes that row's own size (`.ab--bar button` outranks
-   this rule). */
-.meeting-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(26 * var(--dp));
-  height: calc(26 * var(--dp));
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-@media (hover: hover) {
-  .meeting-icon-btn:hover:not(:disabled) {
-    color: var(--text-primary);
-    background: color-mix(in srgb, var(--text-primary) 12%, transparent);
-  }
-}
-
-.meeting-icon-btn:disabled { opacity: 0.5; cursor: default; }
 
 /* Footer action bar: the same flat pill bar as the task detail page's
    `.detail-actions` (display / padding / surface / divider / flex-shrink are

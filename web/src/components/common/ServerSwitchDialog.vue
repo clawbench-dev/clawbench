@@ -287,11 +287,11 @@
     </div>
 
     <template #footer>
-      <button class="fbtn fbtn-danger server-switch__logout" type="button" @click="$emit('logout')">
+      <button class="fbtn fbtn--lg fbtn-danger server-switch__logout" type="button" @click="$emit('logout')">
         <LogOut :size="14" />
         <span>{{ t('login.logout') }}</span>
       </button>
-      <button class="fbtn" type="button" @click="$emit('close')">{{ t('common.cancel') }}</button>
+      <button class="fbtn fbtn--lg" type="button" @click="$emit('close')">{{ t('common.cancel') }}</button>
     </template>
   </ModalDialog>
 </template>

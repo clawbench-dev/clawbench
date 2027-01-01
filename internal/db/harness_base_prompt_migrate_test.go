@@ -15,7 +15,7 @@ import (
 // TestInitDBMigratesLegacyHarnessBasePromptColumn pins the upgrade path for an
 // existing database: the harnesses table was created before base_prompt
 // existed, so InitDB must ALTER the column in and existing rows must read back
-// as an empty string (the built-in default prompt).
+// as ” (the built-in default prompt).
 func TestInitDBMigratesLegacyHarnessBasePromptColumn(t *testing.T) {
 	origDataDir := model.DataDir
 	model.DataDir = t.TempDir()

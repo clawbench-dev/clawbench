@@ -5,7 +5,8 @@
  *   1. 原生桥 `ClawBenchNative.writeClipboardImage(base64Png)` —— 桌面端用
  *      Electron 的 `clipboard.write([ClipboardItem])`；安卓端写一个
  *      FileProvider 的 `content://` URI 到剪贴板（系统会替粘贴方授予临时读
- *      权限），返回 false 表示没写进去 → 落到第 3 级。鸿蒙暂未实现。
+ *      权限），返回 false 表示没写进去 → 落到第 3 级；鸿蒙把解码后的像素写进
+ *      系统剪贴板，失败时 Promise 拒绝 → 同样落到第 3 级。
  *   2. 浏览器 `navigator.clipboard.write([ClipboardItem])` —— 只有安全上下文
  *      （https / localhost）能用；局域网 http 会被拒绝，落到第 3 级。
  *   3. 落盘保存：原生端走 `downloadBlob`（安卓写 Downloads/ClawBench、鸿蒙弹

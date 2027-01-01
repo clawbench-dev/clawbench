@@ -17,7 +17,7 @@
       <span class="meeting-header__count count-badge">{{ t('meeting.list.count', { n: sessions.length }) }}</span>
       <ActionBar class="meeting-actions" mode="menu" align="end" size="bar" v-tip>
         <RefreshButton
-          class="meeting-icon-btn meeting-refresh-btn"
+          class="meeting-refresh-btn"
           :loading="loading"
           :disabled="loading"
           :title="t('meeting.list.refresh')"
@@ -30,7 +30,7 @@
              clear, and while a reload is in flight (the button would race the
              list it is about to empty). -->
         <button
-          class="meeting-icon-btn is-danger"
+          class="is-danger"
           type="button"
           :disabled="sessions.length === 0 || loading || clearing"
           :title="t('meeting.list.clearAllTip')"
@@ -202,7 +202,7 @@
     <div class="meeting-footer">
       <button
         v-if="liveToken"
-        class="fbtn fbtn-primary"
+        class="fbtn fbtn--lg fbtn-primary"
         type="button"
         data-action="meeting-resume"
         @click="emit('resume')"
@@ -211,7 +211,7 @@
       </button>
       <button
         v-else-if="runningToken"
-        class="fbtn fbtn-primary"
+        class="fbtn fbtn--lg fbtn-primary"
         type="button"
         data-action="meeting-join-live"
         @click="emit('joinLive', runningToken)"
@@ -220,7 +220,7 @@
       </button>
       <template v-else>
         <button
-          class="fbtn"
+          class="fbtn fbtn--lg"
           type="button"
           data-action="meeting-import"
           :disabled="importing !== null"
@@ -229,10 +229,10 @@
         >
           <Upload :size="14" />{{ t('meeting.list.import') }}
         </button>
-        <button class="fbtn" type="button" data-action="meeting-join" @click="emit('join')">
+        <button class="fbtn fbtn--lg" type="button" data-action="meeting-join" @click="emit('join')">
           <LinkIcon :size="14" />{{ t('meeting.list.join') }}
         </button>
-        <button class="fbtn fbtn-primary" type="button" data-action="meeting-create" @click="emit('create')">
+        <button class="fbtn fbtn--lg fbtn-primary" type="button" data-action="meeting-create" @click="emit('create')">
           <Plus :size="14" />{{ t('meeting.list.create') }}
         </button>
       </template>

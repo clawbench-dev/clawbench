@@ -112,9 +112,9 @@
     </div>
 
     <template #footer>
-      <button class="fbtn" type="button" @click="$emit('close')">{{ t('common.close') }}</button>
+      <button class="fbtn fbtn--lg" type="button" @click="$emit('close')">{{ t('common.close') }}</button>
       <button
-        class="fbtn"
+        class="fbtn fbtn--lg"
         type="button"
         :disabled="!detail || !detail.document.source_path"
         :title="detail?.document.source_path ? t('kb.refreshFromSourceHint') : t('kb.refreshNoSource')"
@@ -123,8 +123,8 @@
       >
         {{ t('kb.refreshFromSource') }}
       </button>
-      <button class="fbtn" type="button" :disabled="!detail" @click="onReindex">{{ t('kb.reindex') }}</button>
-      <button class="fbtn fbtn-danger" type="button" :disabled="!detail" @click="onDelete">
+      <button class="fbtn fbtn--lg" type="button" :disabled="!detail" @click="onReindex">{{ t('kb.reindex') }}</button>
+      <button class="fbtn fbtn--lg fbtn-danger" type="button" :disabled="!detail" @click="onDelete">
         {{ t('common.delete') }}
       </button>
     </template>

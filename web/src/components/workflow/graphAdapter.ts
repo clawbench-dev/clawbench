@@ -8,10 +8,10 @@
 import type { Edge, Node } from '@vue-flow/core'
 import type { Ref } from 'vue'
 import type {
-  EdgeWhen,
   NodeType,
   WorkflowEdge,
   WorkflowGraph,
+  WorkflowGraphSettings,
   WorkflowNode,
 } from './api'
 import i18n from '@/i18n'
@@ -58,9 +58,8 @@ export function createNode(index = 1): FlowNodeData {
     prompt: SELF_CHECK_TEMPLATE,
     allowQuestion: true,
     confirmBeforeHandoff: false,
-    maxRetries: 0,
-    retryDelaySec: 2,
-    timeoutSec: 1800,
+    // 0 = 跟随流程默认（画布头部齿轮里的「默认单步超时」）。
+    timeoutSec: 0,
   }
 }
 
@@ -68,11 +67,11 @@ export function createEdge(from: string, to: string): Omit<WorkflowEdge, 'id'> {
   return {
     from,
     to,
-    when: 'success',
     condition: { type: 'none', prompt: '' },
     default: false,
     label: '',
-    maxLoops: 3,
+    // 0 = 跟随流程默认（画布头部齿轮里的「默认循环上限」）。
+    maxLoops: 0,
   }
 }
 
@@ -108,18 +107,26 @@ export function graphToFlow(graph: WorkflowGraph): { nodes: Node<FlowNodeData>[]
 export function flowToGraphFromRefs(
   nodesRef: unknown,
   edgesRef: unknown,
-  autoApprove = false,
+  settings: WorkflowGraphSettings = {},
 ): WorkflowGraph {
   const ns = (nodesRef as Ref<Node<FlowNodeData>[]>).value
   const es = (edgesRef as Ref<Edge[]>).value
-  return flowToGraph(ns, es, autoApprove)
+  return flowToGraph(ns, es, settings)
 }
 
 /** Vue Flow 节点/边 → 服务端图（坐标写进 x/y，其余从 data 搬回）。 */
-export function flowToGraph(nodes: Node<FlowNodeData>[], edges: Edge[], autoApprove = false): WorkflowGraph {
+export function flowToGraph(
+  nodes: Node<FlowNodeData>[],
+  edges: Edge[],
+  settings: WorkflowGraphSettings = {},
+): WorkflowGraph {
   return {
     version: CURRENT_GRAPH_VERSION,
-    autoApprove: autoApprove || undefined,
+    autoApprove: settings.autoApprove || undefined,
+    runTimeoutMin: settings.runTimeoutMin || undefined,
+    concurrency: settings.concurrency || undefined,
+    defaultTimeoutSec: settings.defaultTimeoutSec || undefined,
+    defaultMaxLoops: settings.defaultMaxLoops || undefined,
     nodes: nodes.map((n) => {
       // errorText 是「检查问题」画上去的临时标记（applyIssueMarks 写进 data），
       // 不是图的一部分：保存时带上它，服务端会拒（未知键），而且保存后标记一
@@ -151,10 +158,10 @@ export function flowToGraph(nodes: Node<FlowNodeData>[], edges: Edge[], autoAppr
 
 /**
  * 补齐服务端可能省略的字段。后端用 `omitempty`，读回来的节点可能没有
- * `maxRetries` 等键；data 里必须有完整形状，配置面板才不用到处判空。
+ * `timeoutSec` 等键；data 里必须有完整形状，配置面板才不用到处判空。
  *
- * 节点级「交接前问我」现在是 `confirmBeforeHandoff`（缺省关）；旧的 `confirm`
- * 键读进来照旧忽略、保存时也不写（后端解码同样忽略它）。
+ * 节点级「交接前问我」现在是 `confirmBeforeHandoff`（缺省关）。
+ * timeoutSec 缺省为 0 = 跟随流程默认（画布头部齿轮里的「默认单步超时」）。
  */
 export function normalizeNodeData(data: Partial<FlowNodeData> & { id: string; type: NodeType; name: string }): FlowNodeData {
   return {
@@ -168,12 +175,11 @@ export function normalizeNodeData(data: Partial<FlowNodeData> & { id: string; ty
     prompt: data.prompt ?? '',
     allowQuestion: data.allowQuestion ?? true,
     confirmBeforeHandoff: data.confirmBeforeHandoff ?? false,
-    maxRetries: data.maxRetries ?? 0,
-    retryDelaySec: data.retryDelaySec ?? 2,
-    timeoutSec: data.timeoutSec ?? 1800,
+    timeoutSec: data.timeoutSec ?? 0,
   }
 }
 
+/** maxLoops 缺省为 0 = 跟随流程默认（画布头部齿轮里的「默认循环上限」）。 */
 export function normalizeEdgeData(e: WorkflowEdge): WorkflowEdge {
   let condition: WorkflowEdge['condition']
   if (e.condition?.type === 'prompt') {
@@ -185,24 +191,22 @@ export function normalizeEdgeData(e: WorkflowEdge): WorkflowEdge {
     id: e.id,
     from: e.from,
     to: e.to,
-    when: (e.when ?? 'success') as EdgeWhen,
     condition,
     default: e.default ?? false,
     label: e.label ?? '',
-    maxLoops: e.maxLoops ?? 3,
+    maxLoops: e.maxLoops ?? 0,
   }
 }
 
-/** 边在画布上显示的文字：有名字用名字，否则用「什么时候走」。 */
+/** 边在画布上显示的文字：有名字用名字，否则用条件或「默认」。 */
 export function edgeDisplayLabel(e: WorkflowEdge, t: (key: string) => string): string {
   if (e.label) return e.label
-  if (e.default) return t('workflow.edge.whenAlways') + ' · ' + t('workflow.edge.isDefault')
   if (e.condition?.type === 'prompt' && e.condition.prompt?.trim()) {
     const cond = e.condition.prompt.trim()
     return cond.length > 16 ? cond.slice(0, 16) + '…' : cond
   }
-  if (e.when === 'failure') return t('workflow.edge.whenFailure')
-  return t('workflow.edge.whenSuccess')
+  if (e.default) return t('workflow.edge.isDefault')
+  return t('workflow.edge.defaultLabel')
 }
 
 /**

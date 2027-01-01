@@ -65,7 +65,7 @@
       <div class="srv-actions">
         <button
           type="button"
-          class="card-icon-btn"
+          class="icon-btn icon-btn--lg"
           data-action="server-scan-ports"
           :disabled="portsBusy"
           :title="t('proxy.serverScanPortsButton')"
@@ -77,7 +77,7 @@
         </button>
         <button
           type="button"
-          class="card-icon-btn"
+          class="icon-btn icon-btn--lg"
           data-action="server-scan-lan"
           :disabled="lanBusy"
           :title="t('proxy.serverScanLanButton')"
@@ -302,33 +302,6 @@ const lanSummaryText = computed(() => t('proxy.bridgeScanSummary', {
   animation: srv-spin 0.8s linear infinite;
 }
 
-/* Standalone icon button: the same shape as `.port-action-btn` on a mapping
-   card (28dp square, no border / background, icon only). */
-.card-icon-btn {
-  width: calc(28 * var(--dp));
-  height: calc(28 * var(--dp));
-  border: none;
-  background: none;
-  color: var(--text-muted, #999);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-xs);
-  transition: all var(--duration-base);
-}
-
-@media (hover: hover) {
-  .card-icon-btn:hover:not(:disabled) {
-    color: var(--text-secondary, #666);
-    background: var(--bg-tertiary, #f0f0f0);
-  }
-}
-
-.card-icon-btn:disabled {
-  opacity: var(--opacity-muted);
-  cursor: not-allowed;
-}
 
 @keyframes srv-spin {
   to { transform: rotate(360deg); }

@@ -317,7 +317,7 @@
     <!-- Multi-select keeps the sheet open while rows are toggled (ticking three
          agents should not cost three visits), so it needs an explicit way out. -->
     <template v-if="type === 'multi-select'" #footer>
-      <button type="button" class="fbtn settings-item__multi-done" @click="closeMultiPicker">
+      <button type="button" class="fbtn fbtn--lg settings-item__multi-done" @click="closeMultiPicker">
         {{ t('common.done') }}
       </button>
     </template>

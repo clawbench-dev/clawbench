@@ -35,8 +35,11 @@
         @restart-requested="handleRestart"
       />
     </div>
-    <footer v-if="needsRestart" class="settings-page__footer">
-      <button class="fbtn settings-restart-btn settings-restart-btn--pending refresh-spin" :class="{ 'refresh-spin--active': restarting }" :disabled="restarting" @click="handleRestart">
+    <!-- 常驻页脚：面板自己的底部动作（分组面板的保存/测试、详情页的操作行…）
+         经 Teleport 落进这个槽；「需要重启」那颗与它们并排，同一条栏。 -->
+    <footer v-if="needsRestart || panelFooter.count.value > 0" class="settings-page__footer">
+      <div ref="panelFooterTarget" class="settings-page__footer-panel"></div>
+      <button v-if="needsRestart" class="fbtn fbtn--lg settings-restart-btn settings-restart-btn--pending refresh-spin" :class="{ 'refresh-spin--active': restarting }" :disabled="restarting" @click="handleRestart">
         <RefreshCw :size="14" class="settings-restart-btn__icon" />
         <span>{{ restarting ? t('settings.restarting') : t('settings.restartPending') }}</span>
       </button>
@@ -46,6 +49,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch, onMounted } from 'vue'
+import { provideSettingsPanelFooter } from '@/composables/useSettingsPanelFooter'
 import { RefreshCw, Settings } from 'lucide-vue-next'
 import SettingsIndex from './SettingsIndex.vue'
 import SettingsCategory from './SettingsCategory.vue'
@@ -76,6 +80,12 @@ const {
 
 const { serverConfig } = useSettingsConfig()
 const dialog = useDialog()
+
+// The shell footer a panel's action row Teleports into (see
+// useSettingsPanelFooter). Children inject it; outside the settings page (a
+// drawer, a unit test) nothing is provided and the row stays inline.
+const panelFooter = provideSettingsPanelFooter()
+const panelFooterTarget = panelFooter.target
 
 /**
  * A save changed settings that only take effect after a restart: ask, then
@@ -530,14 +540,27 @@ watch(() => props.active, (val) => {
   border-top: 1px solid var(--border-color);
   flex-shrink: 0;
   gap: var(--space-4);
-  padding-bottom: calc(8 * var(--dp) + env(safe-area-inset-bottom, 0));
   overflow-x: auto;
   overflow-y: hidden;
 }
 
-/* Restart footer button — layout + pulse only; pill visuals come from .fbtn. */
+/* The Teleport target a panel's action row lands in. Takes the free space so
+   the row sits at the trailing edge; empty when no panel contributes. */
+.settings-page__footer-panel {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+  gap: var(--space-4);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Restart footer button — layout + pulse only; pill visuals come from .fbtn.
+   `flex: 1 1 auto` rather than a fixed width: alone it spans the bar as before,
+   beside a panel's actions it gives way instead of pushing them off. */
 .settings-restart-btn {
-  width: 100%;
+  flex: 1 1 auto;
 }
 
 .settings-restart-btn:disabled {

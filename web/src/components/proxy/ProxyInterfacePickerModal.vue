@@ -45,7 +45,7 @@
     </div>
 
     <template #footer>
-      <button type="button" class="fbtn" @click="$emit('close')">{{ t('common.cancel') }}</button>
+      <button type="button" class="fbtn fbtn--lg" @click="$emit('close')">{{ t('common.cancel') }}</button>
     </template>
   </ModalDialog>
 </template>

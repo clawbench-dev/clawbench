@@ -164,6 +164,34 @@ describe('BottomSheet overlay click & escape key', () => {
     expect(wrapper!.emitted('close')).toBeTruthy()
   })
 
+  it('a press that starts inside the sheet and ends on the mask does not close it', async () => {
+    // Phone soft keyboard: the sheet slides up under the finger, so a tap that
+    // STARTED on a textarea lands on the mask by the time the click fires. That
+    // must not close the drawer (reported: tapping the condition input twice
+    // closed the whole delegation-models sheet).
+    wrapper = mountSheet({}, { default: '<textarea class="test-textarea"></textarea>' })
+    await nextTick()
+    const overlay = $('.bs-overlay')!
+    const textarea = $('.test-textarea')!
+    textarea.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    // The click's target is the mask (the finger moved), though the press began inside.
+    overlay.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await nextTick()
+    vi.advanceTimersByTime(300)
+    expect(wrapper!.emitted('close')).toBeFalsy()
+  })
+
+  it('a press that starts on the mask still closes it', async () => {
+    wrapper = mountSheet()
+    await nextTick()
+    const overlay = $('.bs-overlay')!
+    overlay.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    overlay.click()
+    await nextTick()
+    vi.advanceTimersByTime(300)
+    expect(wrapper!.emitted('close')).toBeTruthy()
+  })
+
   it('clicking overlay does not close when closeGuard is true', async () => {
     wrapper = mountSheet({ closeGuard: true })
     await nextTick()

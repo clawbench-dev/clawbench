@@ -21,23 +21,6 @@
     </div>
 
     <div class="wf-field">
-      <label class="wf-label">{{ t('workflow.edge.when') }}</label>
-      <!-- 设置页那套分段控件（.seg/.seg-btn）：选中实心主题色 + 白字，按文字宽收紧，
-           不被 column 布局拉满整行。 -->
-      <div class="seg wf-seg">
-        <button
-          v-for="opt in whenOptions"
-          :key="opt.value"
-          type="button"
-          class="seg-btn"
-          :class="{ active: (edge.when || 'success') === opt.value }"
-          data-action="workflow-edge-when"
-          @click="setWhen(opt.value as EdgeWhen)"
-        >{{ opt.label }}</button>
-      </div>
-    </div>
-
-    <div class="wf-field">
       <label class="wf-label">{{ t('workflow.edge.condition') }} <FieldHelp :text="t('workflow.edge.condPromptHint')" /></label>
       <textarea
         :value="edge.condition.prompt"
@@ -50,18 +33,29 @@
     </div>
 
     <div class="wf-switch-row">
+      <span class="wf-switch-label">
+        {{ t('workflow.edge.isDefault') }}
+        <FieldHelp :text="t('workflow.edge.isDefaultHint')" />
+      </span>
       <SwitchControl
         :model-value="edge.default"
         :disabled="readonly"
         @update:model-value="(v) => { edge.default = v; emit('change') }"
       />
-      <span class="wf-switch-label">{{ t('workflow.edge.isDefault') }}</span>
-      <FieldHelp :text="t('workflow.edge.isDefaultHint')" />
     </div>
 
     <div v-if="isBackEdge" class="wf-field">
       <label class="wf-label">{{ t('workflow.edge.maxLoops') }} <FieldHelp :text="t('workflow.edge.maxLoopsHint')" /></label>
-      <input v-model.number="edge.maxLoops" type="number" class="form-input wf-input" min="1" max="20" :disabled="readonly" @input="emit('change')" />
+      <input
+        :value="maxLoopsValue"
+        type="number"
+        class="form-input wf-input"
+        min="1"
+        max="20"
+        :placeholder="maxLoopsPlaceholder"
+        :disabled="readonly"
+        @input="onMaxLoopsInput(($event.target as HTMLInputElement).value)"
+      />
     </div>
     <p v-else-if="!edge.default" class="wf-hint wf-hint-warn">{{ t('workflow.edge.notBackEdge') }}</p>
   </aside>
@@ -77,7 +71,7 @@ import { useI18n } from 'vue-i18n'
 import { GitBranch, Trash2 } from 'lucide-vue-next'
 import FieldHelp from './FieldHelp.vue'
 import SwitchControl from '@/components/common/SwitchControl.vue'
-import type { EdgeWhen, WorkflowEdge } from './api'
+import type { WorkflowEdge } from './api'
 import '@/assets/form-controls.css'
 import '@/assets/workflow-inspector.css'
 
@@ -88,6 +82,8 @@ const props = defineProps<{
   /** 目标在上游 ⇒ 回边，才显示循环上限。 */
   isBackEdge: boolean
   readonly: boolean
+  /** 流程默认循环上限（次）；边留空时用它。0 = 未配，按 3。 */
+  defaultMaxLoops?: number
 }>()
 
 const emit = defineEmits<{ delete: []; change: [] }>()
@@ -96,15 +92,13 @@ const { t } = useI18n()
 
 const edge = computed(() => props.edge)
 
-const whenOptions = computed<Array<{ value: EdgeWhen; label: string }>>(() => [
-  { value: 'success', label: t('workflow.edge.whenSuccess') },
-  { value: 'failure', label: t('workflow.edge.whenFailure') },
-  { value: 'always', label: t('workflow.edge.whenAlways') },
-])
-
-function setWhen(value: EdgeWhen) {
-  if ((props.edge.when || 'success') === value) return
-  props.edge.when = value
+// 循环上限：空 = 跟随流程默认（画布头部齿轮里的「默认循环上限」），
+// 填了才写进这条边自己的 maxLoops。
+const maxLoopsValue = computed(() => (props.edge.maxLoops && props.edge.maxLoops > 0 ? props.edge.maxLoops : ''))
+const maxLoopsPlaceholder = computed(() => String(props.defaultMaxLoops || 3))
+function onMaxLoopsInput(v: string) {
+  const n = Number(v)
+  props.edge.maxLoops = v.trim() === '' || !Number.isFinite(n) || n <= 0 ? 0 : Math.round(n)
   emit('change')
 }
 
@@ -117,42 +111,8 @@ function onConditionPromptInput(v: string) {
 </script>
 
 <style scoped>
-.wf-inspector {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4);
-  overflow-y: auto;
-  height: 100%;
-}
-
-.wf-inspector-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.wf-inspector-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
-}
-
-.wf-inspector-delete {
-  border: none;
-  background: none;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.wf-inspector-delete:hover {
-  color: var(--color-danger, #d33);
-}
-
-/* .wf-field / .wf-label live in assets/workflow-inspector.css (global). */
+/* .wf-inspector / -head / -title / -delete / .wf-hint / .wf-switch-row / .wf-field /
+   .wf-label live in assets/workflow-inspector.css (global). */
 
 /* 分段控件按文字宽收紧，不被 .wf-field 的 column 布局拉满整行. */
 .wf-seg {
@@ -170,30 +130,4 @@ function onConditionPromptInput(v: string) {
 /* .wf-input / .wf-condition-prompt 的外观归全局 form-controls.css
    （.form-input / .form-textarea），这里不留任何外观声明。 */
 
-/* 与 NodeInspector 同一套：下拉框和输入框同高同圆角 */
-.wf-inspector :deep(.menu-select) {
-  min-height: calc(36 * var(--dp));
-  border-radius: var(--radius-sm);
-}
-
-.wf-switch-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.wf-switch-label {
-  font-size: var(--font-size-xs);
-  color: var(--text-primary);
-}
-
-.wf-hint {
-  margin: 0;
-  font-size: calc(10 * var(--dp));
-  color: var(--text-muted);
-}
-
-.wf-hint-warn {
-  color: var(--color-warning, #e08a00);
-}
 </style>

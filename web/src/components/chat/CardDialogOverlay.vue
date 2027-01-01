@@ -15,7 +15,7 @@
       <AskCard v-else ref="askRef" :questions="askQuestions" :state="''" headless :on-answer="submit" />
     </div>
     <template #footer>
-      <button type="button" class="fbtn card-dialog__later" @click="dismiss">{{ t('cardConfirm.later') }}</button>
+      <button type="button" class="fbtn fbtn--lg card-dialog__later" @click="dismiss">{{ t('cardConfirm.later') }}</button>
       <!-- 需确认 / 凭证卡的作答按钮由卡片 Teleport 到这里（选项按钮落在弹窗底部栏）。 -->
       <div ref="footerActionsEl" class="card-dialog__footer-actions"></div>
     </template>

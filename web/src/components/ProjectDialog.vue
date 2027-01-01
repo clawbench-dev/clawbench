@@ -7,14 +7,14 @@
     <!-- Browse nav -->
     <div class="dialog-nav">
       <div class="dialog-toolbar-row">
-        <button v-if="!isRootLevel" class="toolbar-btn" @click="doNewFolder" :title="t('projectDialog.newFolder')">
+        <button v-if="!isRootLevel" class="icon-btn" @click="doNewFolder" :title="t('projectDialog.newFolder')">
           <FolderPlus :size="16" />
         </button>
-        <button class="toolbar-btn" @click="showHidden = !showHidden" :title="showHidden ? t('projectDialog.hideHiddenFiles') : t('projectDialog.showHiddenFiles')">
+        <button class="icon-btn" @click="showHidden = !showHidden" :title="showHidden ? t('projectDialog.hideHiddenFiles') : t('projectDialog.showHiddenFiles')">
           <EyeOff v-if="!showHidden" :size="16" />
           <Eye v-else :size="16" />
         </button>
-        <RefreshButton icon="RotateCw" :size="16" class="toolbar-btn" :loading="refreshing" :disabled="refreshing" :title="t('nav.refresh')" @click="doRefresh" />
+        <RefreshButton icon="RotateCw" :size="16" class="icon-btn" :loading="refreshing" :disabled="refreshing" :title="t('nav.refresh')" @click="doRefresh" />
         <SearchInput v-model="searchQuery" :placeholder="t('projectDialog.search')" />
       </div>
       <!-- The breadcrumb row owns the location, so "go to a path" belongs beside
@@ -60,8 +60,8 @@
     <JumpDirDialog :open="jumpOpen" :placeholder="t('jump.placeholderBrowse')" @close="jumpOpen = false" @confirm="handleJumpConfirm" />
 
     <template #footer>
-      <button class="fbtn" @click="$emit('close')">{{ t('common.cancel') }}</button>
-      <button class="fbtn fbtn-primary" @click="confirm">
+      <button class="fbtn fbtn--lg" @click="$emit('close')">{{ t('common.cancel') }}</button>
+      <button class="fbtn fbtn--lg fbtn-primary" @click="confirm">
         <span>{{ t('common.confirm') }}</span>
       </button>
     </template>
@@ -403,35 +403,6 @@ onBeforeUnmount(() => {
   background: var(--bg-secondary, #eee);
   color: var(--text-primary);
 }
-
-/* Toolbar buttons */
-.toolbar-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(26 * var(--dp));
-  height: calc(26 * var(--dp));
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: var(--bg-tertiary, #f0f0f0);
-  color: var(--text-secondary, #666);
-  cursor: pointer;
-  transition: all var(--duration-base);
-  flex-shrink: 0;
-}
-.toolbar-btn svg {
-  width: calc(16 * var(--dp));
-  height: calc(16 * var(--dp));
-  flex-shrink: 0;
-}
-@media (hover: hover) {
-  .toolbar-btn:hover {
-    background: var(--bg-secondary, #e0e0e0);
-    color: var(--accent-color, #0066cc);
-  }
-}
-.toolbar-btn:disabled { opacity: var(--opacity-disabled); cursor: not-allowed; }
 
 /* Content */
 .dialog-content {

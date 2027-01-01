@@ -2,7 +2,7 @@
   <div class="meeting-panel">
     <div class="meeting-header">
       <span class="panel-header-icon" aria-hidden="true"><component :is="MEETING_ICON" :size="16" /></span>
-      <button class="meeting-icon-btn" type="button" :title="t('meeting.detail.back')" data-action="meeting-back" @click="emit('back')">
+      <button class="icon-btn icon-btn--lg" type="button" :title="t('meeting.detail.back')" data-action="meeting-back" @click="emit('back')">
         <ArrowLeft :size="14" />
       </button>
       <span
@@ -17,7 +17,7 @@
            looking at (the stage is), and its title is still the room's. -->
       <button
         v-if="canRename"
-        class="meeting-icon-btn"
+        class="icon-btn icon-btn--lg"
         type="button"
         :title="t('meeting.detail.rename')"
         data-action="meeting-rename"
@@ -32,7 +32,6 @@
       <ActionBar class="meeting-actions" mode="menu" align="end" size="bar" v-tip>
         <button
           v-if="record"
-          class="meeting-icon-btn"
           type="button"
           :title="t('meeting.detail.quote')"
           data-action="meeting-quote"
@@ -42,7 +41,6 @@
         </button>
         <button
           v-if="record && kbEnabled && minutesText"
-          class="meeting-icon-btn"
           type="button"
           :title="t('meeting.detail.saveToKB')"
           data-action="meeting-save-kb"
@@ -135,7 +133,7 @@
             >
               <template v-if="canRegenerate('minutes')" #action>
                 <button
-                  class="fbtn fbtn-primary"
+                  class="fbtn fbtn--lg fbtn-primary"
                   type="button"
                   data-action="meeting-generate-minutes"
                   @click="openRegenerate('minutes')"
@@ -223,7 +221,7 @@
               data-role="transcript-filter-empty"
             >
               <template #action>
-                <button class="fbtn" type="button" data-role="transcript-filter-clear" @click="speakerFilter = ''">
+                <button class="fbtn fbtn--lg" type="button" data-role="transcript-filter-clear" @click="speakerFilter = ''">
                   {{ t('meeting.detail.transcriptAllSpeakers') }}
                 </button>
               </template>
@@ -258,7 +256,7 @@
             >
               <template v-if="canRegenerate('transcript')" #action>
                 <button
-                  class="fbtn fbtn-primary"
+                  class="fbtn fbtn--lg fbtn-primary"
                   type="button"
                   data-action="meeting-generate-transcript"
                   @click="openRegenerate('transcript')"
@@ -295,7 +293,7 @@
             >
               <template v-if="canRegenerate('revised')" #action>
                 <button
-                  class="fbtn fbtn-primary"
+                  class="fbtn fbtn--lg fbtn-primary"
                   type="button"
                   data-action="meeting-generate-revised"
                   @click="openRegenerate('revised')"
@@ -349,14 +347,14 @@
       </div>
 
       <div class="meeting-footer">
-        <button class="fbtn fbtn-danger" type="button" data-action="meeting-delete" @click="askDelete">
+        <button class="fbtn fbtn--lg fbtn-danger" type="button" data-action="meeting-delete" @click="askDelete">
           <Trash2 :size="14" />{{ t('meeting.detail.delete') }}
         </button>
         <span class="meeting-header__spacer" />
-        <button v-if="activeTab !== 'chat'" class="fbtn" type="button" :disabled="!canOpen" @click="openFile">
+        <button v-if="activeTab !== 'chat'" class="fbtn fbtn--lg" type="button" :disabled="!canOpen" @click="openFile">
           <ExternalLink :size="14" />{{ openLabel }}
         </button>
-        <button v-if="activeTab !== 'resources'" class="fbtn" type="button" :disabled="!copyText" @click="copy(copyText)">
+        <button v-if="activeTab !== 'resources'" class="fbtn fbtn--lg" type="button" :disabled="!copyText" @click="copy(copyText)">
           <Copy :size="14" />{{ copyLabel }}
         </button>
       </div>

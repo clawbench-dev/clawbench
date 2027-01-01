@@ -88,11 +88,11 @@
     </div>
 
     <template #footer>
-      <button class="fbtn" @click="handleClose" :disabled="submitting">
+      <button class="fbtn fbtn--lg" @click="handleClose" :disabled="submitting">
         {{ t('common.cancel') }}
       </button>
       <button
-        class="fbtn fbtn-primary"
+        class="fbtn fbtn--lg fbtn-primary"
         :disabled="!canSubmit || submitting"
         @click="submit"
       >

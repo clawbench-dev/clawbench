@@ -67,6 +67,7 @@
         <button
           type="button"
           class="ask-submit fbtn fbtn-primary"
+          :class="{ 'fbtn--lg': headless }"
           :disabled="readOnly || !ready || submitting || !!error"
           @click="submit"
         >{{ t('tool.askUser.submit') }}</button>

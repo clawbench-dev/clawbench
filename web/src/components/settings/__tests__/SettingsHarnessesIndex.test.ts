@@ -221,16 +221,26 @@ describe('SettingsHarnessesIndex', () => {
   })
 
   // A hand-added harness belongs to NO vendor: custom-acp is an internal marker
-  // and must not leak as the vendor name in the list.
+  // and must not leak. The vendor label is no longer shown on the row, so the
+  // mapping is asserted directly.
   it('labels a hand-added harness as 自定义 ACP rather than custom-acp', () => {
     mockHarnesses.value = [
       { id: 'custom-acp-1', vendor: 'custom-acp', name: 'My Agent', detected: true, agentCount: 0 },
     ]
     const wrapper = mountIndex()
 
-    const row = wrapper.find('.settings-harnesses-index__row')
-    expect(row.text()).toContain('自定义 ACP')
-    expect(row.text()).not.toContain('custom-acp')
+    expect((wrapper.vm as any).vendorName('custom-acp')).toBe('自定义 ACP')
+    expect(wrapper.find('.settings-harnesses-index__row').text()).not.toContain('custom-acp')
+  })
+
+  it('titles the list 已扫描到 and shows no per-row detected label', () => {
+    mockHarnesses.value = [
+      { id: 'claude', vendor: 'claude', name: 'Claude', detected: true, agentCount: 0 },
+    ]
+    const wrapper = mountIndex()
+
+    expect(wrapper.find('.settings-card__header-title').text()).toContain('已扫描到')
+    expect(wrapper.find('.settings-harnesses-index__row').text()).not.toContain('已扫描到')
   })
 
   it('marks an undetected harness and disables its create-agent button', () => {

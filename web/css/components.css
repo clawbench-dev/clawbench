@@ -365,33 +365,6 @@
     gap: var(--space-2);
 }
 
-/* Round icon button. `border: none` is required: this class is used by BOTH <a>
-   and <button>, and a bare <button> keeps the UA's default border, which shows
-   up as a stray ring around the round icon. (<a> has no default border, which is
-   why the gap only appeared once a <button> used this class.) */
-.forge-icon-btn {
-    width: calc(28 * var(--dp));
-    height: calc(28 * var(--dp));
-    border-radius: var(--radius-lg);
-    border: none;
-    background: var(--bg-secondary);
-    color: var(--text-secondary);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    cursor: pointer;
-    text-decoration: none;
-    transition: background var(--duration-slow) ease, color var(--duration-slow) ease;
-}
-
-@media (hover: hover) {
-    .forge-icon-btn:hover {
-        background: var(--bg-tertiary);
-        color: var(--accent-color);
-    }
-}
-
 .forge-loading {
     flex: 1;
     display: flex;
@@ -957,6 +930,105 @@
     }
 }
 
+/* ── Inline action button (.link-btn) ─────────────────────────────────────────
+   The light-weight text action for a settings row / list row (design-guide §按钮,
+   第 4 类「内联动作」): underlined text + optional leading icon, no border, no
+   fill. Use it where a pill would shout (rows inside a card); a decision or a
+   footer keeps `.fbtn`. One row holds at most two. */
+.link-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: calc(2 * var(--dp)) calc(2 * var(--dp));
+    margin: calc(-2 * var(--dp)) calc(-2 * var(--dp));
+    border: none;
+    background: none;
+    border-radius: var(--radius-xs);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-medium);
+    line-height: 1.2;
+    cursor: pointer;
+    white-space: nowrap;
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+    text-underline-offset: calc(3 * var(--dp));
+}
+
+.link-btn:hover {
+    color: var(--accent-color);
+    text-decoration-color: currentColor;
+}
+
+.link-btn.link-btn--primary {
+    color: var(--accent-color);
+}
+
+.link-btn > svg {
+    width: calc(13 * var(--dp));
+    height: calc(13 * var(--dp));
+    flex-shrink: 0;
+}
+
+.link-btn:disabled {
+    opacity: var(--opacity-muted);
+    cursor: not-allowed;
+}
+
+/* ── Inline text action (.text-btn) ───────────────────────────────────────────
+   A word-level action sitting inside a one-line status strip (a meeting's
+   artifact bar, the notes health bar, a form row's heading). Accent text, no
+   border, no fill — it must read as words in that line, not as a control in
+   the corner. Height is the strip's 26dp baseline so strips line up when they
+   are on screen together. One shape for every caller. */
+.text-btn {
+    flex-shrink: 0;
+    height: calc(26 * var(--dp));
+    padding: 0 var(--space-3);
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--accent-color);
+    font: inherit;
+    font-size: var(--font-size-xs);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background var(--duration-fast) ease;
+}
+
+.text-btn:hover:not(:disabled) {
+    background: var(--bg-hover);
+}
+
+.text-btn:disabled {
+    color: var(--text-muted);
+    cursor: default;
+}
+
+.text-btn:focus-visible {
+    outline: calc(2 * var(--dp)) solid var(--accent-color);
+    outline-offset: calc(1 * var(--dp));
+}
+
+/* Secondary flavour: the same word action with muted text (a header's
+   "load external session" entry). Hover lifts it to the accent. */
+.text-btn--secondary {
+    height: calc(26 * var(--dp));
+    padding: 0 var(--space-4);
+    gap: var(--space-2);
+    display: inline-flex;
+    align-items: center;
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+    transition: background var(--duration-base), color var(--duration-base);
+}
+
+.text-btn--secondary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+    color: var(--accent-color);
+}
+
 /* ── Settings controls (shared) ───────────────────────────────────────────────
    Single source of truth for the settings controls that were previously
    duplicated across components: the switch (copied verbatim into SettingsItem
@@ -1159,7 +1231,7 @@
    Mail, model providers and dock plugins each carried their own copy at
    32 / 32 / 26dp: three sizes for the same control.
    `border: none` is load-bearing: some of these are <a> as well as <button>,
-   and a bare <button> keeps the UA border (see `.forge-icon-btn`). */
+   and a bare <button> keeps the UA border (see `.icon-btn--lg`). */
 .icon-btn {
   display: inline-flex;
   align-items: center;
@@ -1193,6 +1265,26 @@
 .icon-btn:focus-visible {
   outline: calc(2 * var(--dp)) solid var(--accent-color);
   outline-offset: calc(1 * var(--dp));
+}
+
+/* Large variant (28dp): a standalone icon button that is NOT in an ActionBar
+   — a panel header's back button, a browser toolbar, a card's action row, a
+   markdown editor bar. It is the same square as ActionBar's `size="header"`
+   button, so a header and a bare toolbar read as one family. The 24dp base
+   stays for in-row actions (list rows, settings rows). 28dp is the unified
+   size for standalone icon buttons; 24dp only for in-row ones. */
+.icon-btn--lg {
+  width: calc(28 * var(--dp));
+  height: calc(28 * var(--dp));
+}
+
+/* Toggled-on row icon button (a bar alignment, an open menu, a preview
+   toggle). Accent text on a 14% accent tint — the same recipe as ActionBar's
+   `.ab button.active`, declared here because a `.icon-btn` can sit outside a
+   bar. */
+.icon-btn.active:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+  color: var(--accent-color);
 }
 
 /* The one action in a row that should stand out (save): accent glyph on the
@@ -1870,10 +1962,28 @@
    of this row — they live beside the bar, in the header row itself. */
 .ab--header button:not([data-ab-more]),
 .ab--bar button:not([data-ab-more]) {
+    /* The button reset lives HERE, once. Every bar used to restate it in a
+       per-page class (`.header-btn`, `.file-header-btn`, `.mail-icon-btn`, …):
+       border: none (a bare <button> keeps the UA border), the flex centring
+       (inline-block would sit the glyph on the text baseline), cursor and the
+       colour transition. Those classes only ever declared this, so they are
+       gone. */
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    cursor: pointer;
+    transition: background-color var(--duration-base) ease, color var(--duration-base) ease;
     width: var(--ab-btn-size);
     height: var(--ab-btn-size);
     border-radius: var(--ab-btn-radius);
     flex-shrink: 0;
+}
+
+.ab--header button:not([data-ab-more]):disabled,
+.ab--bar button:not([data-ab-more]):disabled {
+    opacity: var(--opacity-disabled);
+    cursor: not-allowed;
 }
 /* Icon size travels with the row: a 15px glyph in a 26px square and a 14px one
    in a 28px pill are the same optical weight. */

@@ -29,65 +29,100 @@
     <div class="models-list">
       <div v-for="id in visible" :key="id" class="models-item">
         <div class="models-row" :class="{ 'models-row--on': isSelected(id) }">
-          <button
-            type="button"
-            class="models-check"
-            :class="{ 'models-check--on': isSelected(id) }"
-            :aria-pressed="isSelected(id)"
-            :aria-label="id"
-            @click="toggle(id)"
-          >
-            <Check v-if="isSelected(id)" :size="12" />
-          </button>
-          <button type="button" class="models-id" @click="toggle(id)">{{ id }}</button>
-          <!-- Price tag (issue #643). These rows are bare ids with no display
-               name, so only exact-id matches produce a number; the "~" marks a
-               consensus across resellers rather than the vendor's own quote. -->
-          <span v-if="prices[id]" class="models-price">{{ priceLabel(prices[id]) }}</span>
-          <!-- Per-model context window: the only value known to be right for a
-               self-hosted endpoint that reports none and sits under no catalog
-               entry. Empty = fall through to the endpoint report / catalog. -->
-          <input
-            v-if="isSelected(id)"
-            :value="windowDraft[id] ?? ''"
-            class="models-window"
-            type="number"
-            min="1"
-            inputmode="numeric"
-            :placeholder="windowPlaceholder(id)"
-            :title="windowTitle(id)"
-            :aria-label="t('settings.items.providerModelContextWindow')"
-            :data-model-window="id"
-            @input="onWindowInput(id, $event)"
-          />
-          <!-- The default model lives on the row it belongs to (a separate
-               <select> duplicated the whole list one screen below it). A star
-               is one tap and self-explanatory; disabled until picked. -->
-          <button
-            type="button"
-            class="models-star"
-            :class="{ 'models-star--on': defaultModel === id }"
-            :disabled="!isSelected(id)"
-            :title="defaultModel === id ? t('settings.items.providerModelsUnstar') : t('settings.items.providerModelsStar')"
-            :aria-label="defaultModel === id ? t('settings.items.providerModelsUnstar') : t('settings.items.providerModelsStar')"
-            @click="setDefault(id)"
-          >
-            <Star :size="15" :fill="defaultModel === id ? 'currentColor' : 'none'" />
-          </button>
-          <!-- The only honest way to know a model works: ask it. A listed id
-               can still be rejected by the endpoint, and a gateway can serve
-               a model it never lists. -->
-          <button
-            type="button"
-            class="models-test"
-            :disabled="testingModel !== null || !canProbe"
-            :title="t('settings.items.providerModelTestHint')"
-            :aria-label="t('settings.items.providerModelTestHint')"
-            :data-model-test="id"
-            @click="testModel(id)"
-          >
-            <component :is="testIcon(id)" :size="13" :class="{ 'models-spin': testingModel === id }" />
-          </button>
+          <div class="models-row-main">
+            <button
+              type="button"
+              class="models-check"
+              :class="{ 'models-check--on': isSelected(id) }"
+              :aria-pressed="isSelected(id)"
+              :aria-label="id"
+              @click="toggle(id)"
+            >
+              <Check v-if="isSelected(id)" :size="12" />
+            </button>
+            <button type="button" class="models-id" @click="toggle(id)">{{ id }}</button>
+            <!-- Price tag (issue #643). These rows are bare ids with no display
+                 name, so only exact-id matches produce a number; the "~" marks a
+                 consensus across resellers rather than the vendor's own quote. -->
+            <span v-if="prices[id]" class="models-price">{{ priceLabel(prices[id]) }}</span>
+            <!-- The default model lives on the row it belongs to (a separate
+                 <select> duplicated the whole list one screen below it). A star
+                 is one tap and self-explanatory; disabled until picked. -->
+            <button
+              type="button"
+              class="models-star"
+              :class="{ 'models-star--on': defaultModel === id }"
+              :disabled="!isSelected(id)"
+              :title="defaultModel === id ? t('settings.items.providerModelsUnstar') : t('settings.items.providerModelsStar')"
+              :aria-label="defaultModel === id ? t('settings.items.providerModelsUnstar') : t('settings.items.providerModelsStar')"
+              @click="setDefault(id)"
+            >
+              <Star :size="15" :fill="defaultModel === id ? 'currentColor' : 'none'" />
+            </button>
+            <!-- The only honest way to know a model works: ask it. A listed id
+                 can still be rejected by the endpoint, and a gateway can serve
+                 a model it never lists. -->
+            <button
+              type="button"
+              class="models-test"
+              :disabled="testingModel !== null || !canProbe"
+              :title="t('settings.items.providerModelTestHint')"
+              :aria-label="t('settings.items.providerModelTestHint')"
+              :data-model-test="id"
+              @click="testModel(id)"
+            >
+              <component :is="testIcon(id)" :size="13" :class="{ 'models-spin': testingModel === id }" />
+            </button>
+          </div>
+          <!-- Second line, always rendered: selected rows get the per-model
+               settings, unselected rows keep a one-line hint so every row has
+               the same height. Without it the list reads as a jagged stack. -->
+          <div class="models-row-sub">
+            <template v-if="isSelected(id)">
+              <!-- Context window: the only value known to be right for a
+                   self-hosted endpoint that reports none and sits under no catalog
+                   entry. Empty = fall through to the endpoint report / catalog. -->
+              <label class="models-sub-label" :for="`model-window-${id}`">
+                {{ t('settings.items.providerModelContextWindow') }}
+              </label>
+              <input
+                :id="`model-window-${id}`"
+                :value="windowDraft[id] ?? ''"
+                class="models-window"
+                type="number"
+                min="1"
+                inputmode="numeric"
+                :placeholder="windowPlaceholder(id)"
+                :title="windowTitle(id)"
+                :aria-label="t('settings.items.providerModelContextWindow')"
+                :data-model-window="id"
+                @input="onWindowInput(id, $event)"
+              />
+              <!-- Per-model image support. The catalog's answer is the default;
+                   a click stores an explicit answer on the provider row, which is
+                   the only way to teach the app about a model the catalog does
+                   not know (or to recover in a network that cannot download the
+                   catalog at all). -->
+              <button
+                type="button"
+                class="models-vision"
+                :class="{ 'models-vision--on': visionValue(id) }"
+                :aria-pressed="visionValue(id)"
+                :title="visionTitle(id)"
+                :aria-label="t('settings.items.providerModelVision')"
+                :data-model-vision="id"
+                @click="toggleVision(id)"
+              >
+                {{ t('settings.items.providerModelVision') }}
+              </button>
+              <span v-if="!windowKnown(id)" class="models-sub-hint">
+                {{ t('settings.items.providerModelContextWindowUnknown') }}
+              </span>
+            </template>
+            <span v-else class="models-sub-hint">
+              {{ t('settings.items.providerModelSubHint') }}
+            </span>
+          </div>
         </div>
         <div
           v-if="modelResults[id]"
@@ -137,6 +172,9 @@ const props = defineProps<{
   defaultModel: string
   /** Context windows the USER configured per model id (id → tokens). */
   contextWindows?: Record<string, number>
+  /** The USER's per-model image-support answers (id → true/false). Absent =
+   *  fall back to the catalog. */
+  visionOverrides?: Record<string, boolean>
   /** Values currently typed in the form, so a probe tests what is on screen
    *  (a key or endpoint that is not saved yet can still be verified). `null`
    *  disables the per-model probe (create mode has no id to probe with). */
@@ -147,6 +185,7 @@ const emit = defineEmits<{
   'update:selected': [value: string[]]
   'update:defaultModel': [value: string]
   'update:contextWindows': [value: Record<string, number>]
+  'update:visionOverrides': [value: Record<string, boolean>]
 }>()
 
 const { t } = useI18n()
@@ -168,6 +207,9 @@ const catalogWindows = ref<Record<string, number>>({})
 /** Per-million-token prices keyed by model id (issue #643). Ids the catalog does
  *  not know are absent, and their row shows no tag. */
 const prices = ref<Record<string, ModelPrice>>({})
+/** What the catalog says about each id's image support — the checkbox default
+ *  when the user configured nothing. Unknown ids are absent. */
+const catalogVision = ref<Record<string, boolean>>({})
 
 /** Bumped on every load. The dialog stays mounted while hidden, so a probe
  *  started for the previous provider can land after the next open and
@@ -216,6 +258,7 @@ async function load() {
       prices?: Record<string, ModelPrice>
       modelWindows?: Record<string, number>
       catalogWindows?: Record<string, number>
+      catalogVision?: Record<string, boolean>
       source?: 'live' | 'catalog'
       error?: string
     }>(`/api/providers/${props.providerId}/models`)
@@ -224,6 +267,7 @@ async function load() {
     prices.value = data.prices ?? {}
     reportedWindows.value = data.modelWindows ?? {}
     catalogWindows.value = data.catalogWindows ?? {}
+    catalogVision.value = data.catalogVision ?? {}
     source.value = data.source ?? ''
     loadError.value = clipError(data.error ?? '')
   } catch (err) {
@@ -233,6 +277,7 @@ async function load() {
     prices.value = {}
     reportedWindows.value = {}
     catalogWindows.value = {}
+    catalogVision.value = {}
     source.value = ''
     loadError.value = clipError(err instanceof Error ? err.message : String(err))
   } finally {
@@ -340,6 +385,18 @@ function windowTitle(id: string): string {
   return hint
 }
 
+/** Whether any context window is known for this model (typed by the user, or
+ *  reported by the endpoint, or in the catalog). When none is, the row says so
+ *  instead of leaving a box with a bare placeholder. */
+function windowKnown(id: string): boolean {
+  const own = props.contextWindows?.[id]
+  if (own && own > 0) return true
+  const reported = reportedWindows.value[id]
+  if (reported && reported > 0) return true
+  const consensus = catalogWindows.value[id]
+  return !!consensus && consensus > 0
+}
+
 /** Update the configured map on every keystroke; a cleared or invalid field
  *  drops the entry so it falls back to the endpoint report / catalog. */
 function onWindowInput(id: string, event: Event) {
@@ -350,6 +407,33 @@ function onWindowInput(id: string, event: Event) {
   if (raw.trim() === '' || !Number.isFinite(n) || n <= 0) delete next[id]
   else next[id] = n
   emit('update:contextWindows', next)
+}
+
+/** Whether this model reads images: the user's explicit answer, else the
+ *  catalog's (false when the catalog does not know the id — the same fail
+ *  closed default the turn path uses). */
+function visionValue(id: string): boolean {
+  const override = props.visionOverrides?.[id]
+  if (override !== undefined) return override
+  return catalogVision.value[id] === true
+}
+
+function visionTitle(id: string): string {
+  const hint = t('settings.items.providerModelVisionHint')
+  const override = props.visionOverrides?.[id]
+  if (override !== undefined) return `${hint}\n${t('settings.items.providerModelVisionManual')}`
+  const known = catalogVision.value[id]
+  if (known === true) return `${hint}\n${t('settings.items.providerModelVisionCatalogYes')}`
+  if (known === false) return `${hint}\n${t('settings.items.providerModelVisionCatalogNo')}`
+  return `${hint}\n${t('settings.items.providerModelVisionCatalogUnknown')}`
+}
+
+/** A click stores the opposite of what the checkbox currently shows as an
+ *  explicit answer on the provider row. */
+function toggleVision(id: string) {
+  const next: Record<string, boolean> = { ...(props.visionOverrides ?? {}) }
+  next[id] = !visionValue(id)
+  emit('update:visionOverrides', next)
 }
 
 function addCustom() {
@@ -508,12 +592,49 @@ watch(
   display: flex;
   flex-direction: column;
 }
+/* One hairline between rows: without it the two-line rows read as one blob. */
+.models-item + .models-item {
+  border-top: 1px solid var(--border-color);
+}
 .models-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-3) var(--space-6);
+}
+.models-row-main {
   display: flex;
   align-items: center;
   gap: var(--space-4);
-  width: 100%;
-  padding: var(--space-2) var(--space-6);
+  min-width: 0;
+}
+/* Second line of every row: per-model settings when selected, a one-line hint
+   otherwise — so all rows are the same height. Indented to line up with the id
+   above it (checkbox width + gap). */
+.models-row-sub {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-left: calc(18 * var(--dp) + var(--space-4));
+  min-height: calc(24 * var(--dp));
+  min-width: 0;
+}
+.models-sub-label {
+  flex-shrink: 0;
+  font-size: var(--font-size-2xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.models-sub-hint {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-2xs);
+  color: var(--text-hint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* The row sits inside a card that is already --bg-secondary, so the old
    bg-secondary hover was invisible. */
@@ -565,6 +686,26 @@ watch(
   font-variant-numeric: tabular-nums;
   text-align: right;
   min-width: 0;
+}
+.models-vision {
+  flex-shrink: 0;
+  height: calc(24 * var(--dp));
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--font-size-2xs);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.models-vision--on {
+  border-color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+  color: var(--accent-color);
+}
+.models-vision:hover {
+  color: var(--text-primary);
 }
 .models-window:focus {
   outline: none;

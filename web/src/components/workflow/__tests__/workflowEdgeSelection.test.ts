@@ -31,9 +31,9 @@ describe('workflow edge selection highlight', () => {
     expect(script).toMatch(/strokeWidth: selected\.value \? 2\.6/)
   })
 
-  it('keeps error colour and failure dashes untouched', () => {
+  it('keeps error colour and back-edge dashes untouched', () => {
     expect(edgeSfc).toMatch(/hasError\.value\s*\?\s*'var\(--color-danger, #d33\)'/)
-    expect(edgeSfc).toMatch(/props\.data\?\.when === 'failure' \|\| isBackEdge\.value \? '5 4' : undefined/)
+    expect(edgeSfc).toMatch(/strokeDasharray: isBackEdge\.value \? '5 4' : undefined/)
   })
 
   it('highlights the edge label as well when selected', () => {

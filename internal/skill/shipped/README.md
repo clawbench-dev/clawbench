@@ -10,6 +10,9 @@
 - `clawbench-user-guide/`：**生成物，不入库**（见 `.gitignore`）。它由
   `internal/cmd/genshippedskills` 在编译前从 `docs/user-guide/` 生成，
   `build.sh` 与 `.github/workflows/release.yml` 的每个 Go 编译点都会跑一次。
+- `workflow-authoring/`：仓库里直接维护的工作流编写技能。
+- `hosted-app-authoring/`：仓库里直接维护的托管应用开发技能（清单、能力、页面 SDK、
+  后端约定、卡片、常见坑；细读的源文档在 `hosted-apps-dev/`）。
 
 用户手册的**唯一标准是 `docs/user-guide/`**（官网 `web/docs/build.mjs` 也用它
 生成在线手册）。仓库里不放第二份手册副本，只在编译时把它变成出厂技能。

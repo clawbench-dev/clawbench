@@ -1,7 +1,11 @@
 package workflow
 
 import (
+	"context"
 	"testing"
+	"time"
+
+	"clawbench/internal/db"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -269,9 +273,8 @@ func TestParseGraph_RejectsUnknownFields(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unknown field")
 
-	// 边上的拼写错误（把 when 的两个字母对调）也必须被拒绝——与 Go 字段名
-	// 大小写无关。这个键是故意拼错的，所以关掉拼写检查。
-	misspelled := `{"version":1,"nodes":[{"id":"a","type":"agent"}],"edges":[{"id":"e1","from":"a","to":"a","` + "we" + "hn" + `":"success"}]}`
+	// 边上的拼写错误（把 label 拼错）也必须被拒绝——与 Go 字段名大小写无关。
+	misspelled := `{"version":1,"nodes":[{"id":"a","type":"agent"}],"edges":[{"id":"e1","from":"a","to":"a","` + "lab" + "le" + `":"x"}]}`
 	_, err = parseGraph([]byte(misspelled))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unknown field")
@@ -283,11 +286,98 @@ func TestParseGraph_RejectsUnknownFields(t *testing.T) {
 func TestParseGraph_AppliesDefaults(t *testing.T) {
 	g, err := parseGraph([]byte(`{"version":1,"nodes":[{"id":"a","type":"agent","agentId":"claude","prompt":"x"}],"edges":[{"id":"e1","from":"a","to":"a"}]}`))
 	require.NoError(t, err)
-	assert.Equal(t, DefaultTimeoutSec, g.Nodes[0].TimeoutSec)
-	assert.Equal(t, DefaultRetryDelaySec, g.Nodes[0].RetryDelaySec)
-	assert.Equal(t, WhenSuccess, g.Edges[0].When)
+	// 节点超时与边循环上限不补默认值：0 = 跟随流程默认（effectiveTimeoutSec /
+	// effectiveMaxLoops 运行时才按流程默认 → 1800 / 3 算）。
+	assert.Equal(t, 0, g.Nodes[0].TimeoutSec)
 	assert.Equal(t, ConditionNone, g.Edges[0].Condition.Type)
-	assert.Equal(t, DefaultMaxLoops, g.Edges[0].MaxLoops)
+	assert.Equal(t, 0, g.Edges[0].MaxLoops)
+	assert.Equal(t, DefaultTimeoutSec, g.effectiveTimeoutSec(g.Nodes[0]))
+	assert.Equal(t, DefaultMaxLoops, g.effectiveMaxLoops(g.Edges[0]))
+}
+
+// 流程级默认值：节点 / 边没填时用它；填了用自己的。
+func TestGraph_EffectiveFlowDefaults(t *testing.T) {
+	g := Graph{DefaultTimeoutSec: 900, DefaultMaxLoops: 7}
+	n := Node{ID: "a", Type: NodeTypeAgent, Name: "a"}
+	e := Edge{ID: "e1", From: "a", To: "a"}
+	assert.Equal(t, 900, g.effectiveTimeoutSec(n), "节点没填用流程默认")
+	assert.Equal(t, 7, g.effectiveMaxLoops(e), "边没填用流程默认")
+	n.TimeoutSec = 300
+	e.MaxLoops = 2
+	assert.Equal(t, 300, g.effectiveTimeoutSec(n), "节点填了用节点的")
+	assert.Equal(t, 2, g.effectiveMaxLoops(e), "边填了用边的")
+}
+
+// 流程级配置要能随图 JSON 存下来（parseGraph 严格解码不拒这四个键），
+// 也要校验取值范围。
+func TestParseGraph_FlowSettings(t *testing.T) {
+	raw := `{"version":1,"nodes":[{"id":"a","type":"agent","agentId":"claude","prompt":"x"}],"edges":[],` +
+		`"autoApprove":true,"runTimeoutMin":240,"concurrency":5,"defaultTimeoutSec":900,"defaultMaxLoops":7}`
+	g, err := parseGraph([]byte(raw))
+	require.NoError(t, err)
+	assert.True(t, g.AutoApprove)
+	assert.Equal(t, 240, g.RunTimeoutMin)
+	assert.Equal(t, 5, g.Concurrency)
+	assert.Equal(t, 900, g.DefaultTimeoutSec)
+	assert.Equal(t, 7, g.DefaultMaxLoops)
+	// normalized 往返不丢这四个字段。
+	rt := g.normalized()
+	assert.Equal(t, g, rt)
+
+	bad := Graph{
+		Version: 1, Nodes: []Node{node("a")}, Edges: []Edge{},
+		RunTimeoutMin: 1, Concurrency: 99, DefaultTimeoutSec: 10, DefaultMaxLoops: 50,
+	}
+	msgs := ""
+	for _, is := range validateGraphLimits(bad) {
+		msgs += is.Message + "|"
+	}
+	assert.Contains(t, msgs, "单次运行总时长")
+	assert.Contains(t, msgs, "同时执行的步骤数")
+	assert.Contains(t, msgs, "默认单步超时")
+	assert.Contains(t, msgs, "默认循环上限")
+	assert.Empty(t, validateGraphLimits(Graph{Version: 1, Nodes: []Node{node("a")}}), "全 0 = 跟随全局，合法")
+}
+
+// 流程级并发上限要盖过全局设置（留空时才用全局）。
+func TestEffectiveConcurrency(t *testing.T) {
+	restore := SetSettingsForTest(Settings{Concurrency: 3})
+	defer restore()
+	assert.Equal(t, 3, effectiveConcurrency(Graph{}))
+	assert.Equal(t, 5, effectiveConcurrency(Graph{Concurrency: 5}))
+}
+
+// 流程级运行总时长上限要盖过全局设置。
+func TestRunTimedOut_FlowRunTimeout(t *testing.T) {
+	now := fixedClock(t)
+	restore := SetSettingsForTest(Settings{Concurrency: 1, RunTimeout: 2 * time.Hour})
+	defer restore()
+	state := &RunState{}
+	state.ensure()
+	state.ActiveStartedAt = now.Format(time.RFC3339)
+	state.ActiveSec = 30 * 60 // 已跑 30 分钟
+	assert.False(t, runTimedOut(state, *now, &Graph{}), "全局 2 小时：没超")
+	assert.True(t, runTimedOut(state, *now, &Graph{RunTimeoutMin: 20}), "流程级 20 分钟：超了")
+	assert.False(t, runTimedOut(state, *now, &Graph{RunTimeoutMin: 60}), "流程级 60 分钟：没超")
+}
+
+// 流程级默认循环上限：回边没填 maxLoops 时按流程默认算。
+func TestEngine_FlowDefaultMaxLoops(t *testing.T) {
+	useFixtureDB(t)
+	run := &Run{ID: "r1", WorkflowID: "wf", Snapshot: Graph{
+		Version: 1, DefaultMaxLoops: 2,
+		Nodes: []Node{node("s"), node("a"), node("b")},
+		Edges: []Edge{edge("es", "s", "a"), edge("e1", "a", "b"), {ID: "e_back", From: "b", To: "a"}},
+	}, Status: RunRunning}
+	require.NoError(t, insertRun(run))
+	e := newFakeEngine(t, run, &fakeExec{results: map[string]nodeOutcome{
+		"a": handoffOutcome("a"), "b": handoffOutcome("b"),
+	}})
+	res := e.drive(context.Background(), run)
+	require.Equal(t, RunPaused, res.status)
+	require.Equal(t, withDetail(reasonLoopLimit, "e_back"), res.errMsg)
+	// 回边没填 maxLoops 时按流程默认 2 次算：第 3 次走它才超限。
+	require.Equal(t, 3, run.State.EdgeCounts["e_back"])
 }
 
 // ---------------------------------------------------------------------------
@@ -295,16 +385,16 @@ func TestParseGraph_AppliesDefaults(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestEvaluateEdges_TableDriven(t *testing.T) {
-	// 源 a 有三条出边：成功→b、失败→c、默认→d。
+	// 源 a 有三条出边：无条件→b、条件 x→d、默认→b。
 	build := func(edges []Edge) *graphIndex {
 		g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c"), node("d")}}
 		g.Edges = edges
 		return newNodeIndex(g.normalized())
 	}
 	idx := build([]Edge{
-		{ID: "ok", From: "a", To: "b", When: WhenSuccess},
-		{ID: "fail", From: "a", To: "c", When: WhenFailure},
-		{ID: "routeX", From: "a", To: "d", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "选 x"}},
+		{ID: "ok", From: "a", To: "b"},
+		{ID: "fail", From: "a", To: "c"},
+		{ID: "routeX", From: "a", To: "d", Condition: Condition{Type: ConditionPrompt, Prompt: "选 x"}},
 		{ID: "def", From: "a", To: "b", Default: true},
 	})
 
@@ -314,9 +404,8 @@ func TestEvaluateEdges_TableDriven(t *testing.T) {
 		want []string
 		gerr bool
 	}{
-		{name: "成功走成功边", sig: edgeSignal{success: true}, want: []string{"ok"}},
-		{name: "失败走失败边", sig: edgeSignal{success: false}, want: []string{"fail"}},
-		{name: "成功且命中 routeX 边走两条", sig: edgeSignal{success: true, routes: []string{"routeX"}}, want: []string{"ok", "routeX"}},
+		{name: "无条件边走", sig: edgeSignal{}, want: []string{"ok", "fail"}},
+		{name: "命中 routeX 边一起走", sig: edgeSignal{routes: []string{"routeX"}}, want: []string{"ok", "fail", "routeX"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -331,19 +420,86 @@ func TestEvaluateEdges_TableDriven(t *testing.T) {
 	}
 }
 
+// 老图里的 when 字段已删除：严格解码遇到残留的 when 必须报错（说明迁移没跑）。
+func TestParseGraph_RejectsLegacyWhenKey(t *testing.T) {
+	_, err := parseGraph([]byte(`{"version":1,"nodes":[{"id":"a","type":"agent"}],"edges":[{"id":"e1","from":"a","to":"a","when":"failure"}]}`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unknown field")
+
+	// 老节点键（maxRetries / retryDelaySec / script / clarify）同样不再放行。
+	_, err = parseGraph([]byte(`{"version":1,"nodes":[{"id":"a","type":"agent","maxRetries":2}],"edges":[]}`))
+	require.Error(t, err)
+	_, err = parseGraph([]byte(`{"version":1,"nodes":[{"id":"a","type":"agent","clarify":true}],"edges":[]}`))
+	require.Error(t, err)
+}
+
+// 启动迁移（internal/db/workflow_graph_cleanup_migrate.go 的 CleanupWorkflowGraphJSON，
+// 键清单见那里的 retiredWorkflowNodeKeys / 边的 when）洗过的老图必须能通过严格解码：
+// 正向证明「迁移漏键 → 工作流列表 500」这条风险被堵住。两处的键清单要保持一致。
+func TestParseGraph_AcceptsCleanedLegacyGraph(t *testing.T) {
+	legacy := `{"version":1,"nodes":[
+		{"id":"n1","type":"agent","name":"起草","x":1,"y":2,"agentId":"claude","prompt":"写",
+		 "scriptLanguage":"python","script":"x=1","clarify":true,"confirm":true,"confirmBeforeNext":true,
+		 "maxRetries":3,"retryDelaySec":5,"timeoutSec":60},
+		{"id":"n2","type":"agent","name":"定稿","x":1,"y":4,"agentId":"claude","prompt":"改"}
+	],"edges":[
+		{"id":"e1","from":"n1","to":"n2","when":"failure","condition":{"type":"none"},"label":"改"},
+		{"id":"e2","from":"n1","to":"n2","when":"always","condition":{"type":"none"},"default":true}
+	]}`
+
+	// 迁移前：严格解码拒绝。
+	_, err := parseGraph([]byte(legacy))
+	require.Error(t, err)
+
+	cleaned, changed := db.CleanupWorkflowGraphJSON([]byte(legacy))
+	require.True(t, changed)
+	require.NotNil(t, cleaned)
+
+	g, err := parseGraph(cleaned)
+	require.NoError(t, err, "迁移洗过的图必须能严格解码")
+	require.Len(t, g.Nodes, 2)
+	assert.Equal(t, "写", g.Nodes[0].Prompt)
+	assert.Equal(t, 60, g.Nodes[0].TimeoutSec)
+	assert.Equal(t, "改", g.Nodes[1].Prompt)
+	require.Len(t, g.Edges, 2)
+	assert.Equal(t, "改", g.Edges[0].Label)
+	assert.True(t, g.Edges[1].Default)
+}
+
+// 有带条件提示词的出边却没有默认边的节点：检查里给一条「只是提醒」的 hint，
+// 不进 validateGraph（保存不拦）。
+func TestGraphHints_PromptEdgesWithoutDefault(t *testing.T) {
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c")}}
+	g.Edges = []Edge{
+		{ID: "e1", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
+		{ID: "e2", From: "a", To: "c", Condition: Condition{Type: ConditionPrompt, Prompt: "不通过时"}},
+	}
+	g = g.normalized()
+	require.Empty(t, validateGraph(g), "只是提醒，保存不拦")
+	hints := graphHints(g)
+	require.Len(t, hints, 1)
+	assert.Equal(t, IssueKindHint, hints[0].Kind)
+	assert.Equal(t, "a", hints[0].NodeID)
+	assert.Contains(t, hints[0].Message, "没有默认边")
+
+	// 有默认边时不提醒。
+	g.Edges[1].Default = true
+	require.Empty(t, graphHints(g.normalized()))
+}
+
 func TestEvaluateEdges_DefaultOnlyWhenNothingElse(t *testing.T) {
 	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b")}}
 	g.Edges = []Edge{
-		{ID: "x", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "选 x"}},
+		{ID: "x", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "选 x"}},
 		{ID: "d", From: "a", To: "b", Default: true},
 	}
 	idx := newNodeIndex(g.normalized())
 
-	got, _ := evaluateEdges(idx, "a", edgeSignal{success: true})
+	got, _ := evaluateEdges(idx, "a", edgeSignal{})
 	require.Len(t, got, 1)
 	assert.Equal(t, "d", got[0].ID, "no route hit -> default only")
 
-	got, _ = evaluateEdges(idx, "a", edgeSignal{success: true, routes: []string{"x"}})
+	got, _ = evaluateEdges(idx, "a", edgeSignal{routes: []string{"x"}})
 	require.Len(t, got, 1)
 	assert.Equal(t, "x", got[0].ID, "route hit -> default not taken")
 }
@@ -351,11 +507,11 @@ func TestEvaluateEdges_DefaultOnlyWhenNothingElse(t *testing.T) {
 func TestEvaluateEdges_NoMatchFailsSourceWithRoutes(t *testing.T) {
 	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b")}}
 	g.Edges = []Edge{
-		{ID: "x", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "选 small"}},
-		{ID: "y", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "选 big"}},
+		{ID: "x", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "选 small"}},
+		{ID: "y", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "选 big"}},
 	}
 	idx := newNodeIndex(g.normalized())
-	_, gerr := evaluateEdges(idx, "a", edgeSignal{success: true, routes: []string{"other"}})
+	_, gerr := evaluateEdges(idx, "a", edgeSignal{routes: []string{"other"}})
 	require.NotNil(t, gerr)
 	assert.Contains(t, gerr.Msg, "带条件提示词的出边：x, y")
 	assert.Equal(t, "a", gerr.Issues[0].NodeID)
@@ -398,7 +554,7 @@ func TestReadiness_TableDriven(t *testing.T) {
 		},
 		{
 			name:     "全部没走 → skipped",
-			view:     map[string]nodeView{"a": {status: NodeFailed}, "c": {status: NodeSucceeded}},
+			view:     map[string]nodeView{"a": {status: NodePaused}, "c": {status: NodeSucceeded}},
 			verdicts: map[string]edgeVerdict{"ea": {taken: false}, "ec": {taken: false}},
 			wantSkip: true,
 		},

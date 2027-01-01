@@ -79,6 +79,17 @@ func EmitSessionEventWSOnly(sessionID, status string, hasNewMessages bool, cardI
 func emitSessionEvent(sessionID, status string, hasNewMessages bool, pushEnabled bool, wsBroadcastEnabled bool, cardInfo ...string) {
 	mgr := ws.GetManager()
 
+	// A hidden workflow NODE row (one node execution's conversation) is not a
+	// session the user sees — the user is looking at the RUN session. A node
+	// turn's running / completed / cancelled echoes must not be announced as a
+	// session_update: pausing a run or stopping one node cancels its node
+	// session, and that "cancelled" would land on a session the client is not
+	// viewing (a completion card + notification + IM push for a run that is
+	// only paused). Workflow run state travels on workflow_run_update instead.
+	if isHiddenWorkflowNodeEcho(sessionID, status) {
+		return
+	}
+
 	// The notification record must happen even with no manager to broadcast to
 	// (mirroring emitTaskEvent, where the record likewise sits above its
 	// mgr == nil early return). It does need the DB, though: the payload build
@@ -146,6 +157,16 @@ func emitSessionEvent(sessionID, status string, hasNewMessages bool, pushEnabled
 	pushSessionEvent(sessionID, status, msg, data, responsePreviewRaw)
 }
 
+// isHiddenWorkflowNodeEcho reports whether a status echo belongs to a hidden
+// workflow NODE session and must not be announced as a session_update (see
+// emitSessionEvent).
+func isHiddenWorkflowNodeEcho(sessionID, status string) bool {
+	if !IsWorkflowNodeSession(sessionID) {
+		return false
+	}
+	return status == "running" || status == statusCompleted || status == statusCancelled
+}
+
 // buildSessionEventData assembles the session_update payload shared by the
 // notification record and the WS broadcast. Extracted so the two cannot drift
 // and so the record can be built without a WS manager in scope.
@@ -187,10 +208,37 @@ func buildSessionEventData(sessionID, status string, hasNewMessages bool, cardIn
 		if len(cardInfo) > 2 {
 			data.CardDetail = cardInfo[2]
 		}
+		// cardInfo[3] is the session that opened the card before the timeline
+		// mapping (a workflow NODE row): when it names a node, the click has to
+		// land on that node's view rather than the run overview.
+		if len(cardInfo) > 3 && cardInfo[3] != "" {
+			data.WorkflowNode = workflowNodeRefForSession(cardInfo[3])
+		}
 	}
 
 	data.ProjectPath = store.GetSessionProjectPath(sessionID)
 	return data
+}
+
+// workflowNodeRefForSession builds the click target for a card that opened on a
+// hidden workflow node row: the run session the card is shown on plus that node
+// and execution. Returns nil for anything that is not a node session.
+func workflowNodeRefForSession(nodeSessionID string) *ws.WorkflowNodeRef {
+	if nodeSessionID == "" {
+		return nil
+	}
+	targets := WorkflowNodeTargets([]string{nodeSessionID})
+	t, ok := targets[nodeSessionID]
+	if !ok || t.RunSessionID == "" || t.NodeID == "" {
+		return nil
+	}
+	return &ws.WorkflowNodeRef{
+		RunSessionID: t.RunSessionID,
+		NodeID:       t.NodeID,
+		NodeName:     t.NodeName,
+		ExecID:       t.ExecID,
+		SessionID:    nodeSessionID,
+	}
 }
 
 // pushSessionEvent sends the DingTalk/Feishu push for a session event. Pass the

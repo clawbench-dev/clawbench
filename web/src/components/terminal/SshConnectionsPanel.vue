@@ -162,8 +162,8 @@
       </div>
 
       <template #footer>
-        <button class="fbtn" :disabled="saving" @click="closeEditor">{{ t('common.cancel') }}</button>
-        <button class="fbtn fbtn-primary" data-action="sshconn-save" :disabled="saving" @click="save">
+        <button class="fbtn fbtn--lg" :disabled="saving" @click="closeEditor">{{ t('common.cancel') }}</button>
+        <button class="fbtn fbtn--lg fbtn-primary" data-action="sshconn-save" :disabled="saving" @click="save">
           <LoadingIndicator v-if="saving" size="sm" inline />
           <span v-else>{{ t('common.save') }}</span>
         </button>
@@ -194,8 +194,8 @@
       </div>
 
       <template #footer>
-        <button class="fbtn" :disabled="importBusy" @click="closeImport">{{ t('common.cancel') }}</button>
-        <button class="fbtn fbtn-primary" data-action="sshconn-import-confirm" :disabled="importBusy || pickedCount === 0" @click="confirmImport">
+        <button class="fbtn fbtn--lg" :disabled="importBusy" @click="closeImport">{{ t('common.cancel') }}</button>
+        <button class="fbtn fbtn--lg fbtn-primary" data-action="sshconn-import-confirm" :disabled="importBusy || pickedCount === 0" @click="confirmImport">
           {{ t('settings.items.sshConnImportConfirm', { n: pickedCount }) }}
         </button>
       </template>

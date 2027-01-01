@@ -11,7 +11,7 @@
       :desc="error"
     >
       <template #action>
-        <button class="fbtn" @click="emit('retry')">{{ t('mail.list.retry') }}</button>
+        <button class="fbtn fbtn--lg" @click="emit('retry')">{{ t('mail.list.retry') }}</button>
       </template>
     </EmptyState>
 

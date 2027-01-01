@@ -130,7 +130,7 @@ func TestDecideLaunch_BuiltinResumesFromHistoryWithoutExternalSession(t *testing
 func TestResumeRunNode_ReusesSameRecord(t *testing.T) {
 	useFixtureDB(t)
 
-	row := &RunNode{RunID: "r1", NodeID: "a", NodeName: "执行", NodeType: "agent", ExecSeq: 0, Status: NodeWaitingInput, SessionID: "s1"}
+	row := &RunNode{RunID: "r1", NodeID: "a", NodeName: "执行", NodeType: "agent", ExecSeq: 0, Status: NodePaused, SessionID: "s1"}
 	require.NoError(t, insertRunNode(row))
 
 	ok, err := resumeRunNode(row.ID, row.ExecSeq)
@@ -170,7 +170,7 @@ func TestResumePrompt_KeepsRouteLabels(t *testing.T) {
 		{ID: "a", Type: NodeTypeAgent, Name: "执行", AgentID: "ag1", Prompt: "做一件事"},
 		{ID: "b", Type: NodeTypeAgent, Name: "后续", AgentID: "ag1", Prompt: "接着"},
 	}}
-	g.Edges = []Edge{{ID: "e1", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}}}
+	g.Edges = []Edge{{ID: "e1", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}}}
 	g = g.normalized()
 
 	run := &Run{ID: "r_route", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: 2, ProjectPath: t.TempDir()}
@@ -181,7 +181,7 @@ func TestResumePrompt_KeepsRouteLabels(t *testing.T) {
 	e.mu.Unlock()
 
 	run.State.ensure()
-	prompt := e.buildResumePrompt(run, e.nodeByID["a"], "answer")
+	prompt := e.buildResumePrompt(run, e.nodeByID["a"], "answer", "")
 	require.Contains(t, prompt, `"card":"handoff"`, "续跑也要给交接卡说明")
 	require.Contains(t, prompt, "通过时")
 }

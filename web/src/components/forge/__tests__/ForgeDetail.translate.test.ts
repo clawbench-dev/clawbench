@@ -159,7 +159,7 @@ describe('ForgeDetail translation', () => {
     const w = mountDetail()
     await nextTick()
 
-    const translateBtn = w.findAll('.forge-icon-btn').find((b) => b.attributes('title') === 'forge.detail.translate')
+    const translateBtn = w.findAll('.forge-detail-actions .icon-btn').find((b) => b.attributes('title') === 'forge.detail.translate')
     expect(translateBtn).toBeTruthy()
     await translateBtn!.trigger('click')
     await nextTick()
@@ -192,7 +192,7 @@ describe('ForgeDetail translation', () => {
 
     const w = mountDetail()
     await nextTick()
-    await w.findAll('.forge-icon-btn').find((b) => b.attributes('title') === 'forge.detail.translate')!.trigger('click')
+    await w.findAll('.forge-detail-actions .icon-btn').find((b) => b.attributes('title') === 'forge.detail.translate')!.trigger('click')
     await nextTick()
 
     expect(apiPost).toHaveBeenCalledTimes(1)
@@ -230,7 +230,7 @@ describe('ForgeDetail translation', () => {
 
     const w = mountDetail()
     await nextTick()
-    await w.findAll('.forge-icon-btn').find((b) => b.attributes('title') === 'forge.detail.translate')!.trigger('click')
+    await w.findAll('.forge-detail-actions .icon-btn').find((b) => b.attributes('title') === 'forge.detail.translate')!.trigger('click')
     await nextTick()
 
     // Title + body, and no call for the comment.
@@ -244,7 +244,7 @@ describe('ForgeDetail translation', () => {
 
     const w = mountDetail()
     await nextTick()
-    await w.findAll('.forge-icon-btn').find((b) => b.attributes('title') === 'forge.detail.translate')!.trigger('click')
+    await w.findAll('.forge-detail-actions .icon-btn').find((b) => b.attributes('title') === 'forge.detail.translate')!.trigger('click')
     await nextTick()
 
     expect(toastShow).toHaveBeenCalledWith('还没有配置通用辅助模型', { type: 'error', icon: 'warning' })

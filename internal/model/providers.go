@@ -96,6 +96,13 @@ type Provider struct {
 	// entry has no other way to learn its window, and the value a person typed
 	// is the only number anyone actually knows. Empty = not configured.
 	ContextWindows map[string]int `json:"contextWindows,omitempty"`
+	// VisionOverrides are the USER's per-model answers to "can this model read
+	// images" (id → true/false). They outrank the models.dev catalog, which is
+	// the only other source: an intranet install that cannot download the
+	// catalog marks every model text-only, and a model the catalog has never
+	// heard of has no answer at all. Empty = not configured, fall back to the
+	// catalog.
+	VisionOverrides map[string]bool `json:"visionOverrides,omitempty"`
 	// DefaultModel is the model a bound agent uses when it has no preference of
 	// its own. Must be one of Models (Normalized enforces it).
 	DefaultModel string `json:"defaultModel,omitempty"`
@@ -138,6 +145,7 @@ func (p Provider) Normalized() Provider {
 	p.Models = normalizeModelIDs(p.Models)
 	p.ModelWindows = normalizeModelWindows(p.ModelWindows)
 	p.ContextWindows = normalizeModelWindows(p.ContextWindows)
+	p.VisionOverrides = normalizeVisionOverrides(p.VisionOverrides)
 	p.DefaultModel = strings.TrimSpace(p.DefaultModel)
 	if len(p.Models) == 0 {
 		p.DefaultModel = ""
@@ -443,6 +451,70 @@ func (p *Provider) ConfiguredContextWindow(modelID string) int {
 		return 0
 	}
 	return modelWindowLookup(p.ContextWindows, modelID)
+}
+
+// VisionOverride returns the vision answer the USER configured for modelID on
+// this provider. ok is false when the user configured nothing for that id (the
+// catalog decides then); a configured false is a real answer ("this model is
+// text-only") and comes back as (false, true).
+func (p *Provider) VisionOverride(modelID string) (value bool, ok bool) {
+	if p == nil {
+		return false, false
+	}
+	return visionOverrideLookup(p.VisionOverrides, modelID)
+}
+
+// normalizeVisionOverrides trims keys and drops empty ones, using the same
+// id forms as normalizeModelWindows ("models/" prefix stripped, sorted key
+// order so two spellings that collapse onto one key resolve the same way).
+func normalizeVisionOverrides(in map[string]bool) map[string]bool {
+	if len(in) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(in))
+	for k := range in {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make(map[string]bool, len(in))
+	for _, k := range keys {
+		k = strings.TrimSpace(k)
+		k = strings.TrimPrefix(k, "models/")
+		if k == "" {
+			continue
+		}
+		if _, taken := out[k]; taken {
+			continue
+		}
+		out[k] = in[k]
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// visionOverrideLookup resolves modelID in a vision-override map, accepting the
+// bare id, a "models/"-prefixed one, and a "<provider>/<model>" form — the same
+// candidate set modelWindowLookup tries.
+func visionOverrideLookup(overrides map[string]bool, modelID string) (bool, bool) {
+	if len(overrides) == 0 || modelID == "" {
+		return false, false
+	}
+	bare := strings.TrimPrefix(modelID, "models/")
+	candidates := []string{modelID, bare}
+	if i := strings.LastIndex(modelID, "/"); i >= 0 && i+1 < len(modelID) {
+		candidates = append(candidates, modelID[i+1:])
+	}
+	for _, c := range append([]string{}, candidates...) {
+		candidates = append(candidates, "models/"+strings.TrimPrefix(c, "models/"))
+	}
+	for _, c := range candidates {
+		if v, ok := overrides[c]; ok {
+			return v, true
+		}
+	}
+	return false, false
 }
 
 // modelWindowLookup resolves modelID in a reported-window map, accepting the

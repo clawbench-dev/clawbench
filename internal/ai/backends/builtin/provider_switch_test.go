@@ -202,3 +202,31 @@ func TestBuildClient_UnboundAgentWithNoProvidersStillRefuses(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errNoProvider)
 }
+
+// A user override on the provider row is the only way to teach the built-in
+// agent that a model reads images when the catalog does not know the id (or
+// cannot be downloaded at all in an intranet).
+func TestBuildClient_VisionOverrideFromProviderRow(t *testing.T) {
+	model.ReplaceProviders([]*model.Provider{
+		{
+			ID: 1, Name: "GW", Protocol: model.ProviderProtocolOpenAI,
+			WireAPI: model.ProviderWireChat,
+			BaseURL: "http://127.0.0.1:1/v1", APIKey: "k",
+			Models:          []string{"private-vl", "private-text"},
+			VisionOverrides: map[string]bool{"private-vl": true},
+		},
+	})
+	t.Cleanup(func() { model.ReplaceProviders(nil) })
+
+	pid := int64(1)
+	agent := &model.Agent{ID: "builtin-vision-override", Backend: "builtin", BuiltinBackend: true, ProviderID: &pid}
+
+	client, modelID, err := buildClient(agent, "private-vl", "")
+	require.NoError(t, err)
+	assert.Equal(t, "private-vl", modelID)
+	assert.True(t, client.SupportsVision(), "the user's override must reach the client")
+
+	client, _, err = buildClient(agent, "private-text", "")
+	require.NoError(t, err)
+	assert.False(t, client.SupportsVision(), "an unoverridden unknown model stays text-only")
+}

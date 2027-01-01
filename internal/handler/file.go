@@ -652,13 +652,13 @@ func writeWholeFileResponse(w http.ResponseWriter, m fileResponseMeta, isText, f
 	})
 }
 
-// truncateTextBytes cuts decoded UTF-8 text to at most limit bytes without
+// truncateTextBytes cuts decoded UTF-8 text to at most maxBytes bytes without
 // splitting a character (the decoded equivalent of TruncateAtUTF8Boundary).
-func truncateTextBytes(text string, limit int) string {
-	if len(text) <= limit {
+func truncateTextBytes(text string, maxBytes int) string {
+	if len(text) <= maxBytes {
 		return text
 	}
-	cut := limit
+	cut := maxBytes
 	for cut > 0 && !utf8.RuneStart(text[cut]) {
 		cut--
 	}

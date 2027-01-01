@@ -293,7 +293,7 @@ func builtinAgentClientForModel(agent *model.Agent, modelOverride string) (llm.C
 		APIKey:         provider.APIKey,
 		AuthMode:       provider.AuthMode,
 		Model:          modelID,
-		SupportsVision: model.ModelSupportsVision(provider.Protocol, modelID),
+		SupportsVision: model.ModelSupportsVisionForProvider(provider, provider.Protocol, modelID),
 		PresetID:       provider.PresetID,
 	})
 	if err != nil {

@@ -56,12 +56,30 @@ type SessionUpdateData struct {
 	CardID     string `json:"card_id,omitempty"`
 	CardTitle  string `json:"card_title,omitempty"`
 	CardDetail string `json:"card_detail,omitempty"`
+	// WorkflowNode is the workflow NODE the card is waiting on, when the card
+	// belongs to a workflow run (the card is registered on the run session, so
+	// SessionID alone cannot name the node). A notification click then lands on
+	// that node's view instead of the run overview. Omitted for every other
+	// card (single chat, group, task).
+	WorkflowNode *WorkflowNodeRef `json:"workflow_node,omitempty"`
 	// MessageID is the chat_history id of the assistant message the
 	// ResponsePreview was taken from (completed only; 0 when none qualified).
 	// A notification click deep-links to this exact message rather than only
 	// opening the session at its bottom — the preview walk skips messages with
 	// no text, so "the newest assistant row" is not always the one described.
 	MessageID int64 `json:"message_id,omitempty"`
+}
+
+// WorkflowNodeRef names the workflow node a card is waiting on: the run session
+// the card is registered on, the node inside it, and that node's own session
+// (the hidden workflow_node row, where the turn is running). It lets a
+// notification click open the node's view directly.
+type WorkflowNodeRef struct {
+	RunSessionID string `json:"run_session_id"`
+	NodeID       string `json:"node_id"`
+	NodeName     string `json:"node_name,omitempty"`
+	ExecID       string `json:"exec_id,omitempty"`
+	SessionID    string `json:"session_id,omitempty"`
 }
 
 // CardUpdateData is the data payload for "card_update" events: one answerable

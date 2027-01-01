@@ -33,15 +33,15 @@ func TestRunner_AgentNode(t *testing.T) {
 		RunID: run.ID, RunNodeID: row.ID, Node: Node{ID: "a", Name: "a", Type: NodeTypeAgent, AgentID: "missing", TimeoutSec: 5},
 		ProjectPath: project, RunSessionID: "sess_run", WorkflowName: "流",
 	})
-	require.Equal(t, NodeFailed, out.Status)
-	require.Contains(t, out.Error, "专家不存在")
+	require.Equal(t, NodePaused, out.Status)
+	require.Contains(t, out.Error, reasonNoAgent)
 
 	// 专家存在但后端创建失败：整条 agent 路径走通到失败结果。
 	out = e.runAgentNode(context.Background(), nodeStart{
 		RunID: run.ID, RunNodeID: row.ID, Node: Node{ID: "a", Name: "a", Type: NodeTypeAgent, AgentID: "ag-auto", Prompt: "做", TimeoutSec: 10},
 		ProjectPath: project, RunSessionID: "sess_run", WorkflowName: "流", Interactive: true, AutoApprove: true,
 	})
-	require.Equal(t, NodeFailed, out.Status)
+	require.Equal(t, NodePaused, out.Status)
 	require.Contains(t, out.Error, "bogus-backend")
 }
 
@@ -55,8 +55,8 @@ func TestRunner_AgentNodeCreateSessionFailure(t *testing.T) {
 		Node:        Node{ID: "a", Name: "a", Type: NodeTypeAgent, AgentID: "ag", TimeoutSec: 5},
 		ProjectPath: t.TempDir(), WorkflowName: "流",
 	})
-	require.Equal(t, NodeFailed, out.Status)
-	require.Contains(t, out.Error, "创建节点会话失败")
+	require.Equal(t, NodePaused, out.Status)
+	require.Contains(t, out.Error, reasonSessionCreate)
 }
 
 func TestRunner_AssistantOutputAndMessages(t *testing.T) {
@@ -195,8 +195,8 @@ func TestNaming_DefinitionTextAndRoute(t *testing.T) {
 		{ID: "b", Type: NodeTypeAgent, Name: "存", Prompt: "存起来"},
 	}}
 	g.Edges = []Edge{
-		{ID: "e1", From: "a", To: "b", When: WhenSuccess, Condition: Condition{Type: ConditionPrompt, Prompt: "如果成功"}, Label: "成功"},
-		{ID: "e2", From: "b", To: "a", When: WhenFailure, Condition: Condition{Type: ConditionPrompt, Prompt: "x 或 y"}},
+		{ID: "e1", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "如果成功"}, Label: "成功"},
+		{ID: "e2", From: "b", To: "a", Condition: Condition{Type: ConditionPrompt, Prompt: "x 或 y"}},
 	}
 	wf := &Workflow{Name: "流", Description: " 描述 ", Graph: g.normalized()}
 	text := workflowDefinitionText(wf)
@@ -236,23 +236,24 @@ func TestFirstRunInput(t *testing.T) {
 
 func TestTypesAndDBIO(t *testing.T) {
 	require.True(t, RunSucceeded.IsTerminal())
-	require.True(t, RunFailed.IsTerminal())
-	require.True(t, RunCancelled.IsTerminal())
+	require.False(t, RunCancelled.IsTerminal(), "已取消能继续，不算终态")
+	require.True(t, RunCancelled.IsClosed(), "已取消已收尾")
+	require.False(t, RunPaused.IsTerminal(), "已暂停不是终态")
 	require.False(t, RunRunning.IsTerminal())
-	require.True(t, RunWaitingInput.IsWaiting())
-	require.False(t, RunRunning.IsWaiting())
+	require.False(t, RunPaused.IsClosed())
 	require.True(t, RunPaused.IsPaused())
 	require.False(t, RunRunning.IsPaused())
 
 	require.True(t, NodeSucceeded.IsFinished())
 	require.True(t, NodeSkipped.IsFinished())
-	require.True(t, NodeFailed.IsFinished())
+	require.False(t, NodePaused.IsFinished(), "已暂停不是终态")
+	require.False(t, NodePaused.IsSettled(), "暂停的上游不算结束")
 	require.False(t, NodeRunning.IsFinished())
 	require.True(t, NodeSucceeded.IsSettled())
 	require.True(t, NodeRunning.Exists())
 	require.False(t, NodeStatus("").Exists())
 	require.True(t, NodeRunning.CanWriteBack())
-	require.True(t, NodeWaitingInput.CanWriteBack())
+	require.True(t, NodePaused.CanWriteBack())
 	require.False(t, NodeSucceeded.CanWriteBack())
 
 	ge := &GraphError{Msg: "msg"}
@@ -293,7 +294,7 @@ func TestStore_RunsAndNodesCoverage(t *testing.T) {
 	// listRuns 各种过滤条件。
 	for _, r := range []*Run{
 		{ID: "r1", WorkflowID: "wf1", WorkflowName: "一", ProjectID: 7, Snapshot: lineGraph("a").normalized(), Status: RunSucceeded, SessionID: "s1", StartedAt: "2026-01-01 10:00:00"},
-		{ID: "r2", WorkflowID: "wf2", WorkflowName: "二", ProjectID: 7, Snapshot: lineGraph("a").normalized(), Status: RunFailed, SessionID: "s2", StartedAt: "2026-01-02 10:00:00"},
+		{ID: "r2", WorkflowID: "wf2", WorkflowName: "二", ProjectID: 7, Snapshot: lineGraph("a").normalized(), Status: RunPaused, SessionID: "s2", StartedAt: "2026-01-02 10:00:00"},
 		{ID: "r3", WorkflowID: "wf1", WorkflowName: "三", ProjectID: 8, Snapshot: lineGraph("a").normalized(), Status: RunRunning, SessionID: "s1", StartedAt: "2026-01-03 10:00:00"},
 	} {
 		require.NoError(t, insertRun(r))
@@ -308,7 +309,7 @@ func TestStore_RunsAndNodesCoverage(t *testing.T) {
 	got, err = listRuns(runFilter{SessionID: "s1"})
 	require.NoError(t, err)
 	require.Len(t, got, 2)
-	got, err = listRuns(runFilter{Statuses: []RunStatus{RunSucceeded, RunFailed}})
+	got, err = listRuns(runFilter{Statuses: []RunStatus{RunSucceeded, RunPaused}})
 	require.NoError(t, err)
 	require.Len(t, got, 2)
 	got, err = listRuns(runFilter{ProjectID: &pid8, Limit: 1})
@@ -319,14 +320,14 @@ func TestStore_RunsAndNodesCoverage(t *testing.T) {
 	latest, err := latestRuns(7)
 	require.NoError(t, err)
 	require.Equal(t, "succeeded", latest["wf1"].Status)
-	require.Equal(t, "failed", latest["wf2"].Status)
+	require.Equal(t, "paused", latest["wf2"].Status)
 
 	// updateRun 全字段。
 	fin := "2026-01-04 10:00:00"
 	round := 2
 	done, skipped, total := 3, 1, 4
 	cur := "节点"
-	status := RunWaitingInput
+	status := RunPaused
 	input, waitReason, errMsg := "输入", "等", "错"
 	require.NoError(t, updateRun("r1", runUpdate{
 		Status: &status, Input: &input, WaitReason: &waitReason, CurrentNode: &cur,
@@ -335,7 +336,7 @@ func TestStore_RunsAndNodesCoverage(t *testing.T) {
 	}))
 	r1, err := getRun("r1")
 	require.NoError(t, err)
-	require.Equal(t, RunWaitingInput, r1.Status)
+	require.Equal(t, RunPaused, r1.Status)
 	require.Equal(t, "输入", r1.Input)
 	require.Equal(t, "等", r1.WaitReason)
 	require.Equal(t, "节点", r1.CurrentNode)
@@ -348,7 +349,7 @@ func TestStore_RunsAndNodesCoverage(t *testing.T) {
 	require.Equal(t, 1, r1.State.Rounds["a"])
 
 	// setRunStatusIf 的附加字段。
-	ok, err := setRunStatusIf("r1", []RunStatus{RunWaitingInput}, RunPaused, runUpdate{
+	ok, err := setRunStatusIf("r1", []RunStatus{RunPaused}, RunPaused, runUpdate{
 		WaitReason: &waitReason, CurrentNode: &cur, Round: &round, Error: &errMsg,
 		FinishedAt: &fin, DoneNodes: &done, SkippedNodes: &skipped, State: &RunState{},
 	})
@@ -409,7 +410,7 @@ func TestStore_RunsAndNodesCoverage(t *testing.T) {
 	// 批量按各自轮次重置：只改到指定 (node, iteration)，且不广播（随后的
 	// updateRun / setRunStatusIf 才发一次）。
 	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "a", NodeName: "A", NodeType: "agent", Iteration: 2, ExecSeq: 0, Status: NodeRunning}))
-	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "b", NodeName: "B", NodeType: "agent", Iteration: 1, ExecSeq: 1, Status: NodeInterrupted}))
+	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "b", NodeName: "B", NodeType: "agent", Iteration: 1, ExecSeq: 1, Status: NodePaused}))
 	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "b", NodeName: "B", NodeType: "agent", Iteration: 0, ExecSeq: 2, Status: NodeRunning}))
 	changed, err := resetNodesPendingByIteration("r1", []nodeIteration{{nodeID: "a", iteration: 2}, {nodeID: "b", iteration: 1}})
 	require.NoError(t, err)
@@ -424,16 +425,17 @@ func TestStore_RunsAndNodesCoverage(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, changed)
 
-	// 取消/暂停收尾。
-	markRunningNodesFailed("r1", "已取消")
+	// 取消/暂停收尾：running / paused 的节点统一落 paused 并写原因。
+	markRunningNodesPaused("r1", "已取消")
 	rowB, _ := latestRunNode("r1", "b", 0)
-	require.Equal(t, NodeFailed, rowB.Status)
+	require.Equal(t, NodePaused, rowB.Status)
+	require.Equal(t, "已取消", rowB.Error)
 	require.NoError(t, insertRunNode(&RunNode{RunID: "r1", NodeID: "c", NodeName: "C", NodeType: "agent", Status: NodeRunning}))
 	resetRunningNodesPending("r1")
 	rowC, _ := latestRunNode("r1", "c", 0)
 	require.Equal(t, NodePending, rowC.Status)
 	rowB, _ = latestRunNode("r1", "b", 0)
-	require.Equal(t, NodeFailed, rowB.Status, "失败行不受暂停复位影响")
+	require.Equal(t, NodePaused, rowB.Status, "已暂停行不受暂停复位影响")
 
 	ids, err := activeRunIDsForWorkflow("wf1")
 	require.NoError(t, err)
@@ -472,14 +474,14 @@ func (staleNoRowsResult) RowsAffected() (int64, error) { return 0, nil }
 func TestStore_MarkRunningRunsInterrupted(t *testing.T) {
 	useFixtureDB(t)
 	require.NoError(t, insertRun(&Run{ID: "r_int", WorkflowID: "wf", Snapshot: lineGraph("a").normalized(), Status: RunRunning}))
-	require.NoError(t, insertRunNode(&RunNode{RunID: "r_int", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput}))
-	n, err := markRunningRunsInterrupted()
+	require.NoError(t, insertRunNode(&RunNode{RunID: "r_int", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodePaused}))
+	n, err := markRunningRunsPaused()
 	require.NoError(t, err)
 	require.Equal(t, int64(1), n)
 	got, _ := getRun("r_int")
-	require.Equal(t, RunInterrupted, got.Status)
+	require.Equal(t, RunPaused, got.Status)
 	row, _ := latestRunNode("r_int", "a", 0)
-	require.Equal(t, NodeInterrupted, row.Status)
+	require.Equal(t, NodePaused, row.Status)
 }
 
 func TestStore_WorkflowListWithAppAndFileErrors(t *testing.T) {

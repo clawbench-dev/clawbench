@@ -78,10 +78,10 @@ describe('TaskFormPage webhook trigger', () => {
   it('offers a Webhook trigger button and marks it active', async () => {
     const wrapper = mountForm()
     await flushPromises()
-    const buttons = wrapper.findAll('.preset-btn')
+    const buttons = wrapper.findAll('[data-role="preset"]')
     const webhookBtn = buttons.find((b) => b.text() === 'Webhook')
     expect(webhookBtn).toBeTruthy()
-    expect(webhookBtn!.classes()).toContain('active')
+    expect(webhookBtn!.classes()).toContain('fbtn-primary')
   })
 
   it('shows a hint instead of a URL until the task has a token', async () => {

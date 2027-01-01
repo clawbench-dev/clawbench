@@ -33,6 +33,7 @@ ClawBench 判定「专家没提供过这个模型」遂不切换，每轮发出�
 | `auth_mode` | `auto` / `x-api-key` / `bearer` |
 | `wire_api` | `responses`（默认）/ `chat`；openai 协议下调用哪条端点：`responses` = `/v1/responses`，`chat` = `/v1/chat/completions`。三个读者：codex 托管配置块、内置专家的模型客户端、提供商的「测试连接」探针。只支持其中一条的网关，选错会直接 404 |
 | `context_windows` | 用户为每个模型**手填**的上下文窗口（JSON 对象 `id → tokens`，设置页模型选择器里的输入框）；查窗口时优先级最高 |
+| `vision_overrides` | 用户为每个模型**手填**的看图能力（JSON 对象 `id → true/false`，设置页模型行的「支持看图」开关）；优先于 models.dev 目录的判定 |
 | `model_windows` | 端点自己在模型列表里**上报**的上下文窗口（探测 `/models` 时解析 `context_length` / `context_window` / `max_model_len` / `inputTokenLimit` 等，JSON 对象 `id → tokens`）；端点变更或换预设时清空 |
 
 `agents.provider_id INTEGER DEFAULT NULL`：NULL = 使用 CLI 自身配置，不注入。
@@ -200,6 +201,8 @@ Codex 的 provider 是全局 `model_provider` 键，无法用环境变量表达�
 
 - 快照落在 `{data-dir}/catalog/models.json`，含 `fetched_at` / `source` / 每个供应商的模型（id、名称、上下文与输出上限）
 - 启动时同步读盘（冷启动也有列表），过期（7 天）或缺文件时**后台**刷新，不阻塞启动
+- **编译期内置快照**：`internal/model/builtin_catalog.json` 经 `go:embed` 打进二进制（`BuiltinCatalog`）。数据目录里没有快照、或那份比内置的旧时，用内置的兜底——内网下载不到 models.dev 时，内置智能体仍能认出常见模型的视觉能力、上下文窗口与价格。文件入库；发布流水线（`.github/workflows/release.yml`）的 6 个 Go 编译 job 在 `go build` 前跑 `go run ./internal/cmd/genmodelcatalog` 用最新目录覆盖它（下载失败沿用仓库里那份并警告，不拦发布）；`build.sh` 不跑这一步
+- **看图能力判定**：`ModelSupportsVisionForProvider(p, protocol, id)` = 用户在该提供商行手填的 `vision_overrides`（`{id: true|false}`，设置页模型行「支持看图」开关）优先，其次才查目录（`ModelSupportsVision`，目录不认识就按不支持）。内置智能体、定时任务、PDF 扫描页识别三处都走这个入口；`GET /api/providers/{id}/models` 额外返回 `catalogVision` 作为开关的默认值
 - `GET /api/catalog` 返回状态（供应商数、时间、是否过期）；`POST /api/catalog` 立即刷新
 - 映射靠 `providers.preset_id`：从预设创建的 provider 记住 models.dev 的供应商 id；手填端点没有映射，不会误用别人的目录
 

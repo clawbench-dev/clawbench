@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"clawbench/internal/ai"
@@ -32,7 +33,6 @@ type nodeStart struct {
 	ExecSeq   int
 	Node      Node
 	Iteration int
-	Attempt   int
 
 	// RunSessionID 是运行会话（TimelineSessionID）。
 	RunSessionID string
@@ -57,17 +57,33 @@ type nodeStart struct {
 	AskAllowed bool
 	// Unattended 表示这次运行是无人值守：模型没写交接卡时引擎会自动催它写。
 	Unattended bool
-	// HandoffRepair 表示这一轮是「重新生成交接卡」的修复回合：只让模型基于已有
-	// 结果补交合法交接卡，不重跑任务；仍写不出来就保持失败，不再等用户回答。
-	HandoffRepair bool
 	// AutoApprove 表示本流程开了「自动同意审批」：节点会话创建后打开 auto_approve。
 	AutoApprove bool
+	// TimeoutSec 是这一轮的单步超时（秒）：节点填了用节点的，没填用流程默认
+	// （Graph.DefaultTimeoutSec），再没填 1800。
+	TimeoutSec int
+}
+
+// effectiveNodeTimeoutSec 取这一轮的单步超时：引擎算好的 st.TimeoutSec 优先，
+// 测试直接构造 nodeStart（没填 TimeoutSec）时退回节点自己的值，再没填 1800。
+func effectiveNodeTimeoutSec(st nodeStart) int {
+	if st.TimeoutSec > 0 {
+		return st.TimeoutSec
+	}
+	if st.Node.TimeoutSec > 0 {
+		return st.Node.TimeoutSec
+	}
+	return DefaultTimeoutSec
 }
 
 // nodeOutcome 是一次节点执行的结局。
+//
+// 节点只有两种结局：NodeSucceeded（交出交接卡并提交）与 NodePaused（其余一切
+// 情况，原因写在 Error 里）。没有「失败」。
 type nodeOutcome struct {
 	Status NodeStatus
 	Output string
+	// Error 是 paused 的原因（见 reason* 常量），决定界面显示什么、点「继续」发哪句话。
 	Error  string
 	MsgID  int64
 	Routes []string
@@ -75,8 +91,117 @@ type nodeOutcome struct {
 	Asked bool
 	// Handoff 是这一轮 AI 交出的交接卡（nil = 没写交接卡）。
 	Handoff *handoffInfo
-	// FailureKind 是失败分类（业务 / 协议输出 / 交接卡解析）。
-	FailureKind NodeFailureKind
+}
+
+// 暂停原因（写进 workflow_run_nodes.error）。原因是**代码**（界面按当前语言
+// 翻译，见 web/src/utils/workflowPauseReason.ts），带细节的写成「代码:细节」。
+// 原因决定两件事：状态条写什么、点「继续」时引擎发哪句话（见 resumeReasonForPause）。
+const (
+	reasonStoppedByUser  = "stopped_by_user"
+	reasonTimeout        = "timeout"
+	reasonProcessExit    = "process_exit"
+	reasonRestart        = "restart"
+	reasonAsked          = "asked"
+	reasonHandoffConfirm = "handoff_confirm"
+	reasonNoHandoff      = "no_handoff"
+	reasonHandoffParse   = "handoff_parse"
+	reasonNoEdge         = "no_edge"
+	reasonNoAgent        = "no_agent"
+	reasonCancelled      = "cancelled"
+	reasonWaitTimeout    = "wait_timeout"
+	reasonRunTimeout     = "run_timeout"
+	reasonNodeBusy       = "node_busy"
+	reasonSessionCreate  = "session_create_failed"
+	reasonRecordFailed   = "record_failed"
+	reasonPromptVar      = "prompt_var_missing"
+	reasonBackendFailed  = "backend_failed"
+	reasonLoopLimit      = "loop_limit"
+	reasonStuck          = "stuck"
+)
+
+// reasonFromTurnErr 把一轮 RunTurn 的 Err 归成暂停原因：超时归 timeout，
+// 其余带原文当细节（原文可能来自后端，仅作说明）。
+func reasonFromTurnErr(errMsg string) string {
+	if strings.Contains(strings.ToLower(errMsg), "timed out") {
+		return reasonTimeout
+	}
+	return withDetail(reasonBackendFailed, errMsg)
+}
+
+// withDetail 拼「原因代码:细节」。
+func withDetail(code, detail string) string {
+	if detail == "" {
+		return code
+	}
+	return code + ":" + detail
+}
+
+// splitReason 把「原因代码:细节」拆开（没有细节时 detail 为空）。
+func splitReason(reason string) (code, detail string) {
+	if i := strings.IndexByte(reason, ':'); i >= 0 {
+		return reason[:i], reason[i+1:]
+	}
+	return reason, ""
+}
+
+// handoffParseReason 把交接卡解析失败的细节代码拼成 error 列的值。
+func handoffParseReason(detail string) string {
+	return withDetail(reasonHandoffParse, detail)
+}
+
+// noAgentReason 拼「专家不存在」的原因（带 id）。
+func noAgentReason(agentID string) string {
+	return withDetail(reasonNoAgent, agentID)
+}
+
+// pauseReasonMessage 把原因代码翻成中文短句：只给写进会话的系统消息用
+// （界面上的暂停原因由前端按当前语言翻译）。
+func pauseReasonMessage(reason string) string { //nolint:gocyclo // 原因代码到中文短句的穷举映射，拆开反而看不出全貌
+	code, detail := splitReason(reason)
+	switch code {
+	case reasonStoppedByUser:
+		return "已暂停（你点的）"
+	case reasonTimeout:
+		return "超时"
+	case reasonProcessExit:
+		return "进程异常退出"
+	case reasonRestart:
+		return "服务重启打断"
+	case reasonAsked:
+		return "等你回答"
+	case reasonHandoffConfirm:
+		return "等你确认交接"
+	case reasonNoHandoff:
+		return "还没写出交接卡"
+	case reasonHandoffParse:
+		return "交接卡格式不对：" + handoffParseDetailText(detail)
+	case reasonNoEdge:
+		return "交出的走向没有命中任何连线"
+	case reasonNoAgent:
+		return "专家不存在：" + detail + "（改图或补专家）"
+	case reasonCancelled:
+		return "已取消"
+	case reasonWaitTimeout:
+		return "等待超时，无人应答"
+	case reasonRunTimeout:
+		return "运行超时"
+	case reasonLoopLimit:
+		return "超过循环上限：" + detail
+	case reasonStuck:
+		return "调度卡住：没有任何节点可以推进"
+	case reasonNodeBusy:
+		return "节点会话正忙，拒绝并发执行"
+	case reasonSessionCreate:
+		return "创建节点会话失败：" + detail
+	case reasonRecordFailed:
+		return "写节点记录失败：" + detail
+	case reasonPromptVar:
+		return "提示词引用了不存在的节点：" + detail
+	case reasonBackendFailed:
+		return "智能体出错：" + detail
+	default:
+		return reason
+	}
 }
 
 // runAgentNode 执行智能体节点。
@@ -86,12 +211,12 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome { /
 	agentID := st.Node.AgentID
 	backend := backendForAgent(agentID)
 	if backend == "" {
-		return nodeOutcome{Status: NodeFailed, Error: "专家不存在：" + agentID, FailureKind: FailureKindBusiness}
+		return nodeOutcome{Status: NodePaused, Error: noAgentReason(agentID)}
 	}
 
 	// 一次执行 = 一条节点会话：只有「回答提问后续跑」「服务重启后继续」这两种
 	// 同一次执行的延续才沿用上一条（st.NodeSessionID 由 decideLaunch 给出）；
-	// 首次、循环回边、自动失败重试都是全新的一次执行，新开一条会话、
+	// 首次、循环回边都是全新的一次执行，新开一条会话、
 	// 重新喂完整任务书。所以每轮循环的上下文互不相干。
 	nodeSess := st.NodeSessionID
 	created := false
@@ -103,7 +228,7 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome { /
 			agentID, st.Node.Model, "workflow", store.SessionTypeWorkflowNode,
 		)
 		if err != nil {
-			return nodeOutcome{Status: NodeFailed, Error: "创建节点会话失败：" + err.Error(), FailureKind: FailureKindBusiness}
+			return nodeOutcome{Status: NodePaused, Error: withDetail(reasonSessionCreate, err.Error())}
 		}
 		created = true
 	}
@@ -131,22 +256,31 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome { /
 			}
 		}
 	}
-	if uerr := setRunNodeSession(st.RunNodeID, st.ExecSeq, nodeSess, 0); uerr != nil {
-		slog.Warn("workflow: record node session failed", "node_row", st.RunNodeID, "err", uerr)
-	}
-
 	// 节点会话必须能被取消：没有登记执行，CancelSession 是空操作
 	// （session_runtime.go：没有 runner 就没有可中断的执行）。
-	turnCtx, cancel := context.WithTimeout(ctx, time.Duration(st.Node.TimeoutSec)*time.Second)
+	// 先领执行权、再把会话 id 写进节点行：反过来的话，那一小段里用户点
+	// 「终止」（StopNode 按行上的 session_id 调 CancelSession）会命中一条
+	// 还没有 runner 的会话，CancelSession 静默返回、这一轮照跑到底。
+	turnCtx, cancel := context.WithTimeout(ctx, time.Duration(effectiveNodeTimeoutSec(st))*time.Second)
 	defer cancel()
 
 	claimed, created := service.TryClaimSessionRun(nodeSess)
 	if !created {
 		// 同一节点会话有人正在跑：拒绝并发（同一节点同一运行只一条会话，
 		// 正常情况下不会撞；撞上说明上一次执行还没收尾）。
-		return nodeOutcome{Status: NodeFailed, Error: "节点会话正忙，拒绝并发执行", FailureKind: FailureKindBusiness}
+		return nodeOutcome{Status: NodePaused, Error: reasonNodeBusy}
 	}
 	defer service.FinishClaimedSessionRun(claimed, nodeSess)
+	// CancelSession 取消的是「认领出来的那个 ctx」（runner.cancel）；这一轮真正
+	// 跑的 turnCtx 挂在引擎 ctx 上。不把两者接起来的话，在「认领之后、RunTurn
+	// 登记这一轮的取消句柄之前」点终止，取消会落空、这一轮照跑到底（用户看到
+	// 点了终止没反应，测试里表现为 run 迟迟不落 paused）。
+	stopOnClaim := context.AfterFunc(claimed, cancel)
+	defer stopOnClaim()
+
+	if uerr := setRunNodeSession(st.RunNodeID, st.ExecSeq, nodeSess, 0); uerr != nil {
+		slog.Warn("workflow: record node session failed", "node_row", st.RunNodeID, "err", uerr)
+	}
 
 	mode := service.ModeScheduled
 	if st.Interactive {
@@ -201,7 +335,7 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome { /
 
 	// 停在提问上：不写产出、不推进。只在允许提问时才算等待。
 	if res.Asked && st.AskAllowed {
-		return nodeOutcome{Status: NodeWaitingInput, MsgID: res.MsgID, Asked: true}
+		return nodeOutcome{Status: NodePaused, Error: reasonAsked, MsgID: res.MsgID, Asked: true}
 	}
 	// 不能提问（无人值守，或节点「允许提问」关着）时没人能答：模型若仍写了
 	// ask 卡片，不把这一轮当成功。用一句「别问了，按最合理假设继续」敦促它
@@ -209,71 +343,58 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome { /
 	if res.MsgID > 0 && messageHasAskCard(nodeSess, res.MsgID) {
 		return e.retryAfterAskDisallowed(turnCtx, st, nodeSess, res.MsgID)
 	}
-	if res.Err != "" {
-		return nodeOutcome{Status: NodeFailed, Error: res.Err, MsgID: res.MsgID, FailureKind: FailureKindBusiness}
-	}
 	if res.CancelReason != "" {
-		return nodeOutcome{Status: NodeFailed, Error: reasonCancelled, MsgID: res.MsgID, FailureKind: FailureKindBusiness}
+		// 用户点了终止（或运行被暂停）：单节点暂停，原因「已暂停（你点的）」。
+		return nodeOutcome{Status: NodePaused, Error: reasonStoppedByUser, MsgID: res.MsgID}
 	}
-	if !res.ReceivedTerminal {
-		return nodeOutcome{Status: NodeFailed, Error: "专家进程异常结束（没有收到终止事件）", MsgID: res.MsgID, FailureKind: FailureKindProtocol}
+	if turnCtx.Err() == context.DeadlineExceeded {
+		return nodeOutcome{Status: NodePaused, Error: reasonTimeout, MsgID: res.MsgID}
 	}
-	if res.AbnormalReason != "" {
-		return nodeOutcome{Status: NodeFailed, Error: res.AbnormalReason, MsgID: res.MsgID, FailureKind: FailureKindProtocol}
+	if res.Err != "" {
+		return nodeOutcome{Status: NodePaused, Error: reasonFromTurnErr(res.Err), MsgID: res.MsgID}
+	}
+	if !res.ReceivedTerminal || res.AbnormalReason != "" {
+		return nodeOutcome{Status: NodePaused, Error: reasonProcessExit, MsgID: res.MsgID}
 	}
 	// 这一轮交出的交接卡（AI 写在回复里的 handoff 卡片块）。
 	h, pf := handoffFromMessageDetailed(nodeSess, res.MsgID)
 	if h == nil && st.Unattended {
 		// 无人值守：没写交接卡 / 写了但解析失败都自动催它写（带上原因），
-		// 直到写出来（上限 maxHandoffNudges），到顶仍没有就判这一步失败。
+		// 直到写出来（上限 maxHandoffNudges），到顶仍没有就留「已暂停」。
 		// 催卡轮次受节点超时约束（turnCtx）。
-		reason := ""
-		if pf != nil {
-			reason = pf.Reason
-		}
-		return e.nudgeHandoff(turnCtx, st, nodeSess, res.MsgID, reason)
+		return e.nudgeHandoff(turnCtx, st, nodeSess, res.MsgID, pf, false)
 	}
 	if h == nil && pf != nil {
-		// 交互式下「写了但写坏」是协议失败，不能伪装成等用户回答。
+		// 交互式下「写了但写坏」：留「已暂停」并写原因（格式不对）。
 		return handoffParseFailedOutcome(nodeSess, res.MsgID, pf)
 	}
-	if h == nil && st.HandoffRepair {
-		// 修复回合仍没交出卡：保持失败并给出原因（可再次点重新生成）。
-		return handoffRepairMissingOutcome(nodeSess, res.MsgID)
-	}
 	// 产出：有交接卡就是卡里的交接内容；交互式下没写交接卡时正文只作兜底
-	// （节点会停在「等你回答」等用户继续说，见 finishNode）。
+	// （节点停在「已暂停 · 还没写出交接卡」等用户继续说，见 finishNode）。
 	out := ""
 	if h != nil {
 		out = h.Content
 	} else {
 		out = clipText(assistantOutput(nodeSess, res.MsgID), maxStepChars*2)
 	}
+	if h == nil {
+		return nodeOutcome{Status: NodePaused, Output: out, Error: reasonNoHandoff, MsgID: res.MsgID}
+	}
+	// 无人值守下走向一条都没命中（又没有默认边）：催它重选，不直接暂停。
+	if st.Unattended && e.routeMissed(st.Node.ID, h.Routes) {
+		return e.nudgeHandoff(turnCtx, st, nodeSess, res.MsgID, nil, true)
+	}
 	return nodeOutcome{Status: NodeSucceeded, Output: out, MsgID: res.MsgID, Handoff: h}
 }
 
-// handoffParseFailedOutcome 把「交接卡解析失败」落成节点失败：错误只写原因，
-// 原始回复正文留在 output 里供排查（不会当成可交互卡片）。
+// handoffParseFailedOutcome 把「交接卡解析失败」落成节点暂停：原因写「交接卡
+// 格式不对：<原因>」，原始回复正文留在 output 里供排查（不会当成可交互卡片）。
 func handoffParseFailedOutcome(sessionID string, msgID int64, pf *handoffParseFailure) nodeOutcome {
 	out := clipText(assistantOutput(sessionID, msgID), maxStepChars*2)
 	return nodeOutcome{
-		Status:      NodeFailed,
-		Output:      out,
-		Error:       "交接卡解析失败：" + pf.Reason,
-		MsgID:       msgID,
-		FailureKind: FailureKindHandoffParse,
-	}
-}
-
-// handoffRepairMissingOutcome 是修复回合仍没有交出交接卡时的失败结局。
-func handoffRepairMissingOutcome(sessionID string, msgID int64) nodeOutcome {
-	out := clipText(assistantOutput(sessionID, msgID), maxStepChars*2)
-	return nodeOutcome{
-		Status:      NodeFailed,
-		Output:      out,
-		Error:       "交接卡解析失败：重新生成后仍没有写出交接卡",
-		MsgID:       msgID,
-		FailureKind: FailureKindHandoffParse,
+		Status: NodePaused,
+		Output: out,
+		Error:  handoffParseReason(pf.Code),
+		MsgID:  msgID,
 	}
 }
 
@@ -282,16 +403,27 @@ func handoffRepairMissingOutcome(sessionID string, msgID int64) nodeOutcome {
 const maxHandoffNudges = 10
 
 // nudgeHandoff 在无人值守下模型没写交接卡时，同一节点会话里发一条系统消息告诉它
-// 怎么出这张卡，再跑一轮；最多 maxHandoffNudges 次，到顶仍没有就判失败。
-// reason 非空表示上一轮是「写了但解析失败」，催卡说明带上具体原因。
-func (e *engine) nudgeHandoff(ctx context.Context, st nodeStart, nodeSess string, lastMsgID int64, reason string) nodeOutcome {
+// 怎么出这张卡，再跑一轮；最多 maxHandoffNudges 次，到顶仍没有就留「已暂停」。
+// pf 非空表示上一轮是「写了但解析失败」，催卡说明带上具体原因。
+// routeMiss 表示上一轮交出了卡但 routes 一条都没命中（又没有默认边），催它重选走向。
+func (e *engine) nudgeHandoff(ctx context.Context, st nodeStart, nodeSess string, lastMsgID int64, pf *handoffParseFailure, routeMiss bool) nodeOutcome { //nolint:gocyclo // 催卡是一轮接一轮的线性流程，分支多但顺序固定
 	fileDir := service.ResolveFileDir(st.ProjectPath)
-	nudgeReason := reason
-	lastParseReason := reason
+	nudgeReason := ""
+	lastParse := pf
+	if pf != nil {
+		nudgeReason = pf.Reason
+	}
+	spec := e.routeLabels(st.Node.ID)
+	var lastHandoff *handoffInfo
 	for range maxHandoffNudges {
-		nudge := handoffNudgeText()
-		if nudgeReason != "" {
+		var nudge string
+		switch {
+		case routeMiss:
+			nudge = handoffRouteNudgeText(spec)
+		case nudgeReason != "":
 			nudge = handoffRepairNudgeText(nudgeReason)
+		default:
+			nudge = handoffNudgeText()
 		}
 		promptMsgID := emitNodeUser(st.ProjectPath, st.RunSessionID, nodeSess, nudge)
 		// 与节点轮同一条规则：用户在节点会话里改过的模型 / 思考深度 / 模式优先。
@@ -320,40 +452,63 @@ func (e *engine) nudgeHandoff(ctx context.Context, st nodeStart, nodeSess string
 		})
 		emitNodeFinalize(st.RunSessionID, res.MsgID)
 		e.recordNodeMessage(st.RunNodeID, st.ExecSeq, res.MsgID)
-		if res.Err != "" {
-			return nodeOutcome{Status: NodeFailed, Error: res.Err, MsgID: res.MsgID, FailureKind: FailureKindBusiness}
-		}
 		if res.CancelReason != "" {
-			return nodeOutcome{Status: NodeFailed, Error: reasonCancelled, MsgID: res.MsgID, FailureKind: FailureKindBusiness}
+			return nodeOutcome{Status: NodePaused, Error: reasonStoppedByUser, MsgID: res.MsgID}
 		}
-		if !res.ReceivedTerminal {
-			return nodeOutcome{Status: NodeFailed, Error: "专家进程异常结束（没有收到终止事件）", MsgID: res.MsgID, FailureKind: FailureKindProtocol}
+		if res.Err != "" {
+			return nodeOutcome{Status: NodePaused, Error: reasonFromTurnErr(res.Err), MsgID: res.MsgID}
 		}
-		if res.AbnormalReason != "" {
-			return nodeOutcome{Status: NodeFailed, Error: res.AbnormalReason, MsgID: res.MsgID, FailureKind: FailureKindProtocol}
+		if !res.ReceivedTerminal || res.AbnormalReason != "" {
+			return nodeOutcome{Status: NodePaused, Error: reasonProcessExit, MsgID: res.MsgID}
 		}
-		h, pf := handoffFromMessageDetailed(nodeSess, res.MsgID)
+		h, npf := handoffFromMessageDetailed(nodeSess, res.MsgID)
 		if h != nil {
+			if e.routeMissed(st.Node.ID, h.Routes) {
+				// 走向一条都没命中（又没有默认边）：不直接暂停，催它重选一条。
+				routeMiss = true
+				nudgeReason = ""
+				lastParse = nil
+				lastHandoff = h
+				lastMsgID = res.MsgID
+				continue
+			}
 			return nodeOutcome{Status: NodeSucceeded, Output: h.Content, MsgID: res.MsgID, Handoff: h}
 		}
-		if pf != nil {
-			nudgeReason = pf.Reason
-			lastParseReason = pf.Reason
+		routeMiss = false
+		if npf != nil {
+			nudgeReason = npf.Reason
+			lastParse = npf
 		} else {
 			nudgeReason = ""
 		}
 		lastMsgID = res.MsgID
 	}
-	// 催到上限仍不写交接卡 / 一直写坏：判这一步失败（用户口径：判这一步失败），
-	// 并在会话里留一条系统说明。
+	// 催到上限仍不写交接卡 / 一直写坏 / 走向始终没命中：留「已暂停」并写原因（由
+	// 定时运行的等待超时兜底收尾），并在会话里留一条系统说明。走向没命中时把最后
+	// 那张卡照常交回去，由引擎按「交出的走向未命中任何连线」落暂停。
 	msg := "模型没有写出交接卡（已催促 " + strconv.Itoa(maxHandoffNudges) + " 次）"
-	kind := FailureKindBusiness
-	if lastParseReason != "" {
-		msg = "交接卡解析失败（已催促 " + strconv.Itoa(maxHandoffNudges) + " 次）：" + lastParseReason
-		kind = FailureKindHandoffParse
+	pauseReason := reasonNoHandoff
+	if routeMiss {
+		msg = "交出的走向没有命中任何连线（已催促 " + strconv.Itoa(maxHandoffNudges) + " 次）"
+		emitSystem(st.ProjectPath, st.RunSessionID, msg)
+		if lastHandoff != nil {
+			return nodeOutcome{Status: NodeSucceeded, Output: lastHandoff.Content, MsgID: lastMsgID, Handoff: lastHandoff}
+		}
+		return nodeOutcome{Status: NodePaused, Error: reasonNoEdge, MsgID: lastMsgID}
+	}
+	if lastParse != nil {
+		msg = "交接卡格式不对（已催促 " + strconv.Itoa(maxHandoffNudges) + " 次）：" + lastParse.Reason
+		pauseReason = handoffParseReason(lastParse.Code)
 	}
 	emitSystem(st.ProjectPath, st.RunSessionID, msg)
-	return nodeOutcome{Status: NodeFailed, Error: msg, MsgID: lastMsgID, FailureKind: kind}
+	return nodeOutcome{Status: NodePaused, Error: pauseReason, MsgID: lastMsgID}
+}
+
+// routeMissed 报告这张交接卡的 routes 在本节点的出边里一条都没命中（又没有
+// 默认边 / 无条件边兜底）：引擎会把它落成「已暂停 · 交出的走向未命中任何连线」。
+func (e *engine) routeMissed(nodeID string, routes []string) bool {
+	_, gerr := evaluateEdges(e.idx, nodeID, edgeSignal{routes: filterHandoffRoutes(e.routeLabels(nodeID), routes)})
+	return gerr != nil
 }
 
 // nodeSessionAlive 报告节点会话行是否还在（测试替换这一层）。
@@ -424,17 +579,14 @@ func (e *engine) retryAfterAskDisallowed(ctx context.Context, st nodeStart, node
 		})
 		emitNodeFinalize(st.RunSessionID, res.MsgID)
 		e.recordNodeMessage(st.RunNodeID, st.ExecSeq, res.MsgID)
-		if res.Err != "" {
-			return nodeOutcome{Status: NodeFailed, Error: res.Err, MsgID: res.MsgID, FailureKind: FailureKindBusiness}
-		}
 		if res.CancelReason != "" {
-			return nodeOutcome{Status: NodeFailed, Error: reasonCancelled, MsgID: res.MsgID, FailureKind: FailureKindBusiness}
+			return nodeOutcome{Status: NodePaused, Error: reasonStoppedByUser, MsgID: res.MsgID}
 		}
-		if !res.ReceivedTerminal {
-			return nodeOutcome{Status: NodeFailed, Error: "专家进程异常结束（没有收到终止事件）", MsgID: res.MsgID, FailureKind: FailureKindProtocol}
+		if res.Err != "" {
+			return nodeOutcome{Status: NodePaused, Error: reasonFromTurnErr(res.Err), MsgID: res.MsgID}
 		}
-		if res.AbnormalReason != "" {
-			return nodeOutcome{Status: NodeFailed, Error: res.AbnormalReason, MsgID: res.MsgID, FailureKind: FailureKindProtocol}
+		if !res.ReceivedTerminal || res.AbnormalReason != "" {
+			return nodeOutcome{Status: NodePaused, Error: reasonProcessExit, MsgID: res.MsgID}
 		}
 		if res.MsgID > 0 && !messageHasAskCard(nodeSess, res.MsgID) {
 			return e.outcomeFromMessage(ctx, st, nodeSess, res.MsgID)
@@ -446,28 +598,26 @@ func (e *engine) retryAfterAskDisallowed(ctx context.Context, st nodeStart, node
 }
 
 // outcomeFromMessage 从一条已落库的助手消息收出节点结局：有交接卡就用卡里的
-// 交接内容与 routes；没有就是整段正文。无人值守下没交接卡照样要催（与正常
-// 路径同一口径：催到上限判失败），不能因为「先被敦促过别提问」就绕过去。
+// 交接内容与 routes；没有就留「已暂停」并写原因（没人写卡 / 卡写坏）。无人值守下
+// 没交接卡照样要催（与正常路径同一口径：催到上限留已暂停），不能因为「先被敦促
+// 过别提问」就绕过去。
 func (e *engine) outcomeFromMessage(ctx context.Context, st nodeStart, nodeSess string, msgID int64) nodeOutcome {
 	h, pf := handoffFromMessageDetailed(nodeSess, msgID)
 	if h != nil {
+		// 无人值守下走向一条都没命中（又没有默认边）：催它重选，不直接暂停。
+		if st.Unattended && e.routeMissed(st.Node.ID, h.Routes) {
+			return e.nudgeHandoff(ctx, st, nodeSess, msgID, nil, true)
+		}
 		return nodeOutcome{Status: NodeSucceeded, Output: h.Content, MsgID: msgID, Handoff: h}
 	}
 	if st.Unattended {
-		reason := ""
-		if pf != nil {
-			reason = pf.Reason
-		}
-		return e.nudgeHandoff(ctx, st, nodeSess, msgID, reason)
+		return e.nudgeHandoff(ctx, st, nodeSess, msgID, pf, false)
 	}
 	if pf != nil {
 		return handoffParseFailedOutcome(nodeSess, msgID, pf)
 	}
-	if st.HandoffRepair {
-		return handoffRepairMissingOutcome(nodeSess, msgID)
-	}
 	out := clipText(assistantOutput(nodeSess, msgID), maxStepChars*2)
-	return nodeOutcome{Status: NodeSucceeded, Output: out, MsgID: msgID}
+	return nodeOutcome{Status: NodePaused, Output: out, Error: reasonNoHandoff, MsgID: msgID}
 }
 
 // assistantOutput 读一条助手消息的正文（节点会话里那条）。

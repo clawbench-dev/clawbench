@@ -52,7 +52,7 @@
     </div>
 
     <template #footer>
-      <button class="fbtn" type="button" @click="close">{{ t('common.cancel') }}</button>
+      <button class="fbtn fbtn--lg" type="button" @click="close">{{ t('common.cancel') }}</button>
     </template>
   </ModalDialog>
 </template>

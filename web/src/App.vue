@@ -268,7 +268,7 @@
                           :desc="t('appHeader.noRecentFilesDesc')"
                         >
                           <template #action>
-                            <button class="fbtn fbtn-primary" @click="switchTab('browse')">
+                            <button class="fbtn fbtn--lg fbtn-primary" @click="switchTab('browse')">
                               <FolderOpen :size="16" />
                               <span>{{ t('nav.fileManager') }}</span>
                             </button>
@@ -302,7 +302,7 @@
                           data-role="view-favorites-empty"
                         >
                           <template #action>
-                            <button class="fbtn fbtn-primary" @click="switchTab('browse')">
+                            <button class="fbtn fbtn--lg fbtn-primary" @click="switchTab('browse')">
                               <FolderOpen :size="16" />
                               <span>{{ t('nav.fileManager') }}</span>
                             </button>
@@ -2048,7 +2048,7 @@ function switchTab(tab: string, force = false) {
  * strings (Android reads them via getStringExtra; the popover's
  * CompletionItem types taskId as string).
  */
-interface OpenSessionDetail { sessionId?: string; projectPath?: string; messageId?: number; fromNotificationCenter?: boolean }
+interface OpenSessionDetail { sessionId?: string; projectPath?: string; messageId?: number; fromNotificationCenter?: boolean; workflowNode?: { runSessionId?: string; nodeId?: string; nodeName?: string; execId?: string; sessionId?: string } }
 interface OpenTaskDetail { taskId?: string; executionId?: string; projectPath?: string; fromNotificationCenter?: boolean }
 
 /**
@@ -2130,12 +2130,24 @@ function handleOpenSession(e: Event) {
     appLog.w(TAG, 'clawbench-open-session: no sessionId in detail, ignoring')
     return
   }
-  const { sessionId, projectPath, messageId } = detail
+  const { sessionId, projectPath, messageId, workflowNode } = detail
   // Park the message target BEFORE switching: the chat panel consumes it once
   // the target session's messages are on screen (it may still have to load, and
   // may live in another project). Same mechanism the quote jump uses, so the
   // scroll + highlight behave identically.
   if (messageId) setPendingMessageNavigation(sessionId, messageId)
+  // A workflow node's waiting card: the session is the run session, and the
+  // click must land on that node's view. Park the node request BEFORE the
+  // switch for the same reason as the message target — the chat panel consumes
+  // it once the run detail for this session has arrived.
+  if (workflowNode?.nodeId) {
+    requestOpenWorkflowNode({
+      sessionId: workflowNode.runSessionId || sessionId,
+      nodeId: workflowNode.nodeId,
+      name: workflowNode.nodeName || workflowNode.nodeId,
+      execId: workflowNode.execId || '',
+    })
+  }
   const crossProject = !!projectPath && projectPath !== store.state.projectRoot
   if (!crossProject) recordNotificationOrigin(detail)
   if (crossProject) {
@@ -2850,6 +2862,23 @@ const removeDataChangedHandler = onEvent((event, data) => {
     bumpDataRevision('project', appId ? appDataScope(appId) : '')
 })
 
+// 工作流运行/节点状态变了（后端在每次状态落库后广播 workflow_run_update，见
+// internal/plugin/workflow/notify.go）。会话列表接口自己带着运行状态（行上的
+// workflowRun），所以这里只要让列表重拉一次——本项目列表与全局列表共用同一个
+// sessionListVersion，两条列表都会刷新，不再由各自去查运行详情。
+//
+// 一次节点状态跃迁会连发 3–5 条广播（写回节点 → 结束节点 → 进度 → 运行），
+// 所以防抖合成一次。
+let workflowRunUpdateTimer: ReturnType<typeof setTimeout> | null = null
+const removeWorkflowRunUpdateHandler = onEvent((event) => {
+    if (event !== 'workflow_run_update') return
+    if (workflowRunUpdateTimer) clearTimeout(workflowRunUpdateTimer)
+    workflowRunUpdateTimer = setTimeout(() => {
+        workflowRunUpdateTimer = null
+        store.state.sessionListVersion++
+    }, 300)
+})
+
 // 原生页签的用法示例：任务页跟着"项目可能变了"刷新，只在它开着的时候取数。
 // 其它页签需要同样的行为时，照抄这一句即可（总面对内部插件和内嵌应用是同一个）。
 useDataRefresh(['project'], () => {
@@ -3062,6 +3091,10 @@ function handleCompletionEvent(event: string, data: ServerEventData, skipReplay 
     } else {
         const meta = SESSION_STATUS_META[status]
         if (!meta) return
+        // A waiting card raised by a workflow node names that node: the click
+        // must open the node's view (otherwise the run overview loads with no
+        // node header). Only present on card_pending of a workflow node.
+        const wn = data.workflow_node
         completionPopover.push({
             groupKey: `session:${sessionId}`,
             kind: 'session',
@@ -3071,6 +3104,15 @@ function handleCompletionEvent(event: string, data: ServerEventData, skipReplay 
             title: data.session_title || gt('chat.popover.untitledSession'),
             body,
             sessionId,
+            workflowNode: wn && wn.run_session_id && wn.node_id
+                ? {
+                    runSessionId: wn.run_session_id,
+                    nodeId: wn.node_id,
+                    nodeName: wn.node_name || '',
+                    execId: wn.exec_id || '',
+                    sessionId: wn.session_id || '',
+                }
+                : undefined,
             agentId: data.agent_id || '',
             projectPath,
             projectName,
@@ -3106,6 +3148,10 @@ const handleReconnect = () => {
     store.loadFiles(store.state.currentDir, false, 0, true)
     store.loadGitBranch()
     loadSessionsOnce()
+    // 工作流运行状态的提示事件（workflow_run_update）不落库、不重放，断线期间
+    // 漏掉的要靠这一次全量重拉补齐——列表接口自己带运行状态（行上的
+    // workflowRun），bump 版本号即可让两条列表都重拉。
+    store.state.sessionListVersion++
     loadTasks()
     loadTerminalStatus()
     if (store.state.currentFile?.path) {
@@ -6046,6 +6092,8 @@ onUnmounted(() => {
     stopLanScanListener?.()
     stopLanScanListener = null
     removeDataChangedHandler()
+    removeWorkflowRunUpdateHandler()
+    if (workflowRunUpdateTimer) { clearTimeout(workflowRunUpdateTimer); workflowRunUpdateTimer = null }
     removeCardUpdateHandler()
     removeCompletionHandler()
     completionPopover.reset()

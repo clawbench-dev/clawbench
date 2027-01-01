@@ -239,6 +239,22 @@ type Tool interface {
 	Run(env Env, args json.RawMessage) Result
 }
 
+// CapabilityGated is an OPTIONAL interface for a caller-supplied tool (see
+// agentcore.Spec.ExtraTools) that only makes sense while the run holds one of
+// the agent's capabilities.
+//
+// It exists because ExtraTools are assembled for the PARENT's policy, and a
+// sub-task may narrow its policy (mode "read" / "write"). Without this the
+// credential tools — gated on exec when they are attached — stayed declared to
+// a read-only child, which then ran secret_run (a shell) anyway.
+//
+// A tool that does not implement it is offered to every run, as before.
+type CapabilityGated interface {
+	// RequiredCapability returns the capability constant (model.CapFSRead /
+	// model.CapFSWrite / model.CapExec) the tool needs to be declared at all.
+	RequiredCapability() string
+}
+
 // Spec is a tool declaration.
 type Spec struct {
 	Name        string

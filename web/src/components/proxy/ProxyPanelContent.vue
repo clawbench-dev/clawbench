@@ -15,7 +15,6 @@
         <span v-if="transportLabel && !tunnelUnavailable" class="proxy-transport-tag tunnel-transport" :title="t('proxy.transportLabel')">{{ transportLabel }}</span>
       </div>
       <RefreshButton
-        class="header-btn"
         data-action="proxy-refresh"
         :size="14"
         :loading="refreshing"
@@ -28,7 +27,7 @@
            than switching tabs directly so App.vue can record the proxy panel as
            the return origin — Back (Android hardware / edge swipe) then lands
            here instead of on whatever tab preceded the jump. -->
-      <button class="header-btn" data-action="proxy-open-settings" :title="t('proxy.openSettings')" @click="handleOpenSettings">
+      <button data-action="proxy-open-settings" :title="t('proxy.openSettings')" @click="handleOpenSettings">
         <SettingsIcon :size="14" />
       </button>
     </ActionBar>
@@ -254,7 +253,7 @@
             :desc="t('proxy.bridgesAutoHint')"
           >
             <template #action>
-              <button class="fbtn fbtn-primary" data-action="bridge-empty-add" @click="openPairModal">
+              <button class="fbtn fbtn--lg fbtn-primary" data-action="bridge-empty-add" @click="openPairModal">
                 <Plus :size="14" />
                 <span>{{ t('proxy.addBridge') }}</span>
               </button>
@@ -271,20 +270,20 @@
       <div v-if="activeTab === 'maps'" class="proxy-footer">
         <button
           type="button"
-          class="fbtn fbtn-danger"
+          class="fbtn fbtn--lg fbtn-danger"
           data-action="maps-clear-all"
           :disabled="clearingAll || ports.length === 0"
           @click="handleClearAll"
         >{{ t('proxy.clearAll') }}</button>
-        <button type="button" class="fbtn fbtn-primary" data-action="maps-add" @click="openAddForm">
+        <button type="button" class="fbtn fbtn--lg fbtn-primary" data-action="maps-add" @click="openAddForm">
           {{ t('proxy.addMapping') }}
         </button>
       </div>
       <div v-else-if="activeTab === 'bridges'" class="proxy-footer">
-        <button type="button" class="fbtn" data-action="bridge-download" @click="openBridgeDownloadPage">
+        <button type="button" class="fbtn fbtn--lg" data-action="bridge-download" @click="openBridgeDownloadPage">
           {{ t('proxy.bridgeDownloadPage') }}
         </button>
-        <button type="button" class="fbtn fbtn-primary" data-action="bridge-add" @click="openPairModal">
+        <button type="button" class="fbtn fbtn--lg fbtn-primary" data-action="bridge-add" @click="openPairModal">
           {{ t('proxy.addBridge') }}
         </button>
       </div>
@@ -1139,24 +1138,6 @@ onMounted(() => {
   font-weight: var(--font-weight-medium);
   line-height: 1;
   white-space: nowrap;
-}
-
-.create-btn,
-.header-btn {
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  transition: background var(--duration-base) ease, color var(--duration-base) ease;
-  position: relative;
-}
-
-.header-btn:disabled {
-  opacity: var(--opacity-muted);
-  cursor: not-allowed;
 }
 
 /* Tunnel tip banner (android background tip / web app recommendation) */

@@ -52,3 +52,25 @@ func TestSettleWorkflowTaskRun_PinsLastAssistantMessage(t *testing.T) {
 	require.NoError(t, store.ReadDB().QueryRow(`SELECT content FROM chat_history WHERE id = ?`, msgID).Scan(&content))
 	require.Contains(t, content, "final")
 }
+
+// A timed-out (cancelled) workflow run settles its execution row to failed,
+// and can later be resumed to completion. The second settle must NOT rewrite
+// that verdict or notify again.
+func TestSettleWorkflowTaskRun_DoesNotRewriteSettledExecution(t *testing.T) {
+	setupSchedulerExecDB(t)
+	_, err := store.WriteExec(`ALTER TABLE task_executions ADD COLUMN workflow_run_id TEXT NOT NULL DEFAULT ''`)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO scheduled_tasks (project_id, name, cron_expr, agent_id, prompt, repeat_mode, status)
+		VALUES (0, 'wf task', '* * * * *', '', '', 'unlimited', 'active')`)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO task_executions (task_id, session_id, trigger_type, status, workflow_run_id)
+		VALUES (1, 'run-sess', 'auto', 'failed', 'wfr_settled')`)
+	require.NoError(t, err)
+
+	SettleWorkflowTaskRun("wfr_settled", "completed", "")
+
+	var status string
+	require.NoError(t, store.ReadDB().QueryRow(
+		`SELECT status FROM task_executions WHERE workflow_run_id = 'wfr_settled'`).Scan(&status))
+	require.Equal(t, "failed", status, "an already-settled execution keeps its verdict")
+}

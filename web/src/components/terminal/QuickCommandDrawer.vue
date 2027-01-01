@@ -5,17 +5,17 @@
       <span class="bs-header-title">{{ t('terminal.quickCommands') }}</span>
       <span class="bs-header-actions">
         <template v-if="activeTab === 'saved'">
-          <button class="create-btn" @click.stop="addNewCommand" :title="t('terminal.addCommand')">
+          <button class="icon-btn icon-btn--primary" @click.stop="addNewCommand" :title="t('terminal.addCommand')">
             <PlusIcon :size="16" />
           </button>
-          <button ref="moreBtnRef" class="create-btn" @click.stop="showMoreMenu = !showMoreMenu" :title="t('terminal.moreActions')">
+          <button ref="moreBtnRef" class="icon-btn icon-btn--primary" @click.stop="showMoreMenu = !showMoreMenu" :title="t('terminal.moreActions')">
             <MoreVerticalIcon :size="16" />
           </button>
         </template>
         <button
           v-else
-          class="create-btn"
-          :class="{ danger: clearArmed }"
+          class="icon-btn icon-btn--primary"
+          :class="{ 'icon-btn--danger': clearArmed }"
           @click.stop="handleClearHistory"
           :title="t('terminal.historyClear')"
         >
@@ -65,10 +65,10 @@
                   {{ cmd.label }}
                 </span>
                 <span class="item-list-shell__cmd" :title="cmd.command">{{ cmd.command }}</span>
-                <button class="item-list-shell__action" @click="editCommand(cmd)" :title="t('terminal.editCommand')">
+                <button class="icon-btn" @click="editCommand(cmd)" :title="t('terminal.editCommand')">
                   <PencilIcon :size="14" />
                 </button>
-                <button class="item-list-shell__action danger" @click="toggleDeleteConfirm(cmd.id)" :title="t('terminal.deleteCommand')">
+                <button class="icon-btn icon-btn--danger" @click="toggleDeleteConfirm(cmd.id)" :title="t('terminal.deleteCommand')">
                   <Trash2Icon :size="14" />
                 </button>
               </div>
@@ -104,14 +104,14 @@
               </span>
               <button
                 v-if="!isPinned(cmd.command)"
-                class="item-list-shell__action"
+                class="icon-btn"
                 @click.stop="pinCommand(cmd.command)"
                 :title="t('terminal.historyPin')"
               >
                 <PinIcon :size="14" />
               </button>
               <span v-else class="qc-pinned">{{ t('terminal.historyPinned') }}</span>
-              <button class="item-list-shell__action danger" @click.stop="removeHistory(cmd.id)" :title="t('terminal.historyDelete')">
+              <button class="icon-btn icon-btn--danger" @click.stop="removeHistory(cmd.id)" :title="t('terminal.historyDelete')">
                 <Trash2Icon :size="14" />
               </button>
             </div>

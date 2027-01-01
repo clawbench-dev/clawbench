@@ -480,6 +480,7 @@ CREATE TABLE IF NOT EXISTS providers (
 	kind TEXT NOT NULL DEFAULT 'custom',
 	model_windows TEXT NOT NULL DEFAULT '{}',
 	context_windows TEXT NOT NULL DEFAULT '{}',
+	vision_overrides TEXT NOT NULL DEFAULT '{}',
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
@@ -583,6 +584,7 @@ CREATE TABLE IF NOT EXISTS agents (
 	skill_allow TEXT NOT NULL DEFAULT '[]',  -- per-agent skill checklist: names the user ticked (canonical)
 	skill_unpicked TEXT NOT NULL DEFAULT '[]',  -- per-agent skill checklist: names the user unticked
 	kb_collections TEXT NOT NULL DEFAULT '{"picked":[],"unpicked":[]}',  -- per-agent knowledge-base checklist (collection ids)
+	delegation_models TEXT NOT NULL DEFAULT '[]',  -- delegation models for sub-tasks: [{model, prompt}] (see model.DelegationModel)
 	skip_project_context INTEGER NOT NULL DEFAULT 0,  -- 1 = do not inject AGENTS.md/CLAUDE.md (built-in backend only)
 	source_app TEXT NOT NULL DEFAULT '',  -- installed app id; empty = ordinary agent
 	source_key TEXT NOT NULL DEFAULT '',  -- agent id inside that app's manifest
@@ -850,7 +852,6 @@ CREATE TABLE IF NOT EXISTS workflow_run_nodes (
     agent_id     TEXT NOT NULL DEFAULT '',
     model        TEXT NOT NULL DEFAULT '',
     iteration    INTEGER NOT NULL DEFAULT 0,
-    attempt      INTEGER NOT NULL DEFAULT 0,
     exec_seq     INTEGER NOT NULL DEFAULT 0,
     status       TEXT NOT NULL,
     session_id   TEXT NOT NULL DEFAULT '',
@@ -858,10 +859,8 @@ CREATE TABLE IF NOT EXISTS workflow_run_nodes (
     input_prompt TEXT NOT NULL DEFAULT '',
     output       TEXT NOT NULL DEFAULT '',
     error        TEXT NOT NULL DEFAULT '',
-    failure_kind TEXT NOT NULL DEFAULT '',
     started_at   DATETIME NOT NULL DEFAULT '',
-    finished_at  DATETIME NOT NULL DEFAULT '',
-    origin       TEXT NOT NULL DEFAULT ''
+    finished_at  DATETIME NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_wf_run_nodes_run ON workflow_run_nodes(run_id, node_id, iteration);
 CREATE INDEX IF NOT EXISTS idx_wf_run_nodes_session ON workflow_run_nodes(session_id);

@@ -193,7 +193,7 @@ describe('MailPanel compose view', () => {
     await flushPromises()
 
     await openCompose(wrapper)
-    await wrapper.find('.mail-compose__head .mail-icon-btn').trigger('click')
+    await wrapper.find('.mail-compose__head .icon-btn').trigger('click')
     await flushPromises()
 
     expect(wrapper.find('.mail-compose').exists()).toBe(false)
@@ -219,7 +219,7 @@ describe('MailPanel compose view', () => {
     const toInput = wrapper.find('.mail-compose__input').element as HTMLInputElement
     expect(toInput.value).toBe('you@example.com')
 
-    await wrapper.find('.mail-compose__head .mail-icon-btn').trigger('click')
+    await wrapper.find('.mail-compose__head .icon-btn').trigger('click')
     await flushPromises()
 
     expect(wrapper.find('.mail-compose').exists()).toBe(false)
@@ -235,7 +235,7 @@ describe('MailPanel compose view', () => {
 
     await openCompose(wrapper)
     await wrapper.find('.mail-compose__input').setValue('someone@example.com')
-    await wrapper.find('.mail-compose__head .mail-icon-btn').trigger('click')
+    await wrapper.find('.mail-compose__head .icon-btn').trigger('click')
     await flushPromises()
 
     expect(apiPost).toHaveBeenCalledWith('/api/mail/drafts', expect.objectContaining({

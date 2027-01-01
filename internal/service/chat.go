@@ -1647,6 +1647,122 @@ func GetWorkflowAgentsForSessions(sessionIDs []string) map[string][]string {
 	return out
 }
 
+// GetWorkflowRunBriefsForSessions returns, for each workflow run session, the
+// state of its latest run: status, round, and the nodes currently running or
+// waiting for the user. Used by the session list endpoints (project list and
+// global list alike) so a run row renders its state from the row itself.
+// Non-workflow / unknown sessions are absent from the map.
+func GetWorkflowRunBriefsForSessions(sessionIDs []string) map[string]*model.WorkflowRunBrief { //nolint:gocognit // 批量查询 + 节点台账拼接，顺序分支多
+	out := map[string]*model.WorkflowRunBrief{}
+	if len(sessionIDs) == 0 {
+		return out
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(sessionIDs)), ",")
+	args := make([]any, len(sessionIDs))
+	for i, id := range sessionIDs {
+		args[i] = id
+	}
+	// Latest run per session: ORDER BY started_at ASC, so the last row seen
+	// for a session wins. A session normally has exactly one run.
+	rows, err := store.ReadDB().Query(
+		"SELECT id, session_id, workflow_id, status, wait_reason, round, state_json FROM workflow_runs WHERE session_id IN ("+placeholders+") ORDER BY started_at ASC, id ASC",
+		args...,
+	)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	runIDs := make([]string, 0, len(sessionIDs))
+	ledgers := map[string]map[string]string{}
+	for rows.Next() {
+		var id, sid, wfID, status, waitReason, stateJSON string
+		var round int
+		if scanErr := rows.Scan(&id, &sid, &wfID, &status, &waitReason, &round, &stateJSON); scanErr != nil {
+			continue
+		}
+		out[sid] = &model.WorkflowRunBrief{ID: id, WorkflowID: wfID, Status: status, Phase: status, WaitReason: waitReason, Round: round}
+		runIDs = append(runIDs, id)
+		if m := workflowLedgerNodeStatuses(stateJSON); m != nil {
+			ledgers[id] = m
+		}
+	}
+	_ = rows.Err()
+	if len(runIDs) == 0 {
+		return out
+	}
+
+	nodePH := strings.TrimSuffix(strings.Repeat("?,", len(runIDs)), ",")
+	nodeArgs := make([]any, 0, len(runIDs))
+	for _, id := range runIDs {
+		nodeArgs = append(nodeArgs, id)
+	}
+	nodeRows, err := store.ReadDB().Query(
+		"SELECT id, run_id, node_id, node_name, status, agent_id, error, session_id FROM workflow_run_nodes WHERE run_id IN ("+nodePH+") AND status IN ('running','paused') ORDER BY started_at ASC, rowid ASC, iteration ASC, exec_seq ASC, node_id ASC",
+		nodeArgs...,
+	)
+	if err != nil {
+		return out
+	}
+	defer nodeRows.Close()
+	byRunID := map[string]*model.WorkflowRunBrief{}
+	for _, b := range out {
+		byRunID[b.ID] = b
+	}
+	for nodeRows.Next() {
+		var n model.WorkflowRunNodeBrief
+		var runID string
+		if err := nodeRows.Scan(&n.ID, &runID, &n.NodeID, &n.NodeName, &n.Status, &n.AgentID, &n.Error, &n.SessionID); err != nil {
+			continue
+		}
+		b := byRunID[runID]
+		if b == nil {
+			continue
+		}
+		// 节点行是历史（同一步每次执行一行）：同一步被后续轮次跑成功后，早先那条
+		// paused 的记录还留着。以账本 nodeStatuses 为准，只有账本说这一步现在停在
+		// paused 才算「等你处理」（老数据没账本时退回看行自己的状态）。
+		if ledger := ledgers[runID]; ledger != nil {
+			if st, has := ledger[n.NodeID]; has && st != "paused" {
+				continue
+			}
+		}
+		// 已取消的运行不显示「等你处理」：它停着但不再催你（能点「继续」接着跑）。
+		if b.Status == "cancelled" {
+			continue
+		}
+		b.Nodes = append(b.Nodes, n)
+		if n.Status == "paused" {
+			b.PausedCount++
+		}
+	}
+	// Phase：running 且有节点停住等你处理 → waiting（「部分暂停 · 等你处理」）。
+	for _, b := range out {
+		if b.Status == "running" && b.PausedCount > 0 {
+			b.Phase = "waiting"
+		}
+	}
+	_ = nodeRows.Err()
+	return out
+}
+
+// workflowLedgerNodeStatuses 解析运行账本 state_json 里的 nodeStatuses
+// （节点 id → 状态）。解析不了 / 没有这个键返回 nil。
+//
+// 账本才是「每个节点现在什么状态」的权威：workflow_run_nodes 是历史记录，
+// 同一步每次执行一行，早先那条 paused 的行不会因为后续轮次成功而改掉。
+func workflowLedgerNodeStatuses(stateJSON string) map[string]string {
+	if strings.TrimSpace(stateJSON) == "" {
+		return nil
+	}
+	var state struct {
+		NodeStatuses map[string]string `json:"nodeStatuses"`
+	}
+	if err := json.Unmarshal([]byte(stateJSON), &state); err != nil || state.NodeStatuses == nil {
+		return nil
+	}
+	return state.NodeStatuses
+}
+
 // FilterSessionsByTag narrows an in-memory session slice to those carrying a
 // tag of the given name visible in projectPath. Only used by the unpaginated
 // path (limit <= 0); the paged path pushes the same predicate into SQL.

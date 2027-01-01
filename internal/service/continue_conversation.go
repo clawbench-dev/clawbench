@@ -20,6 +20,9 @@ import (
 	"clawbench/internal/model"
 )
 
+// taskExecutionRunning is the task_executions.status value of an in-flight run.
+const taskExecutionRunning = "running"
+
 // restoreArchivedSession restores an archived session by setting archived=0.
 // Messages in chat_history are not affected — only the session record needs restoring
 // since session-level archival controls visibility.
@@ -110,7 +113,7 @@ func ContinueFromExecution(execID int64, projectPath string) (sessionID string, 
 	}
 
 	// 2. Check execution status
-	if execStatus == "running" {
+	if execStatus == taskExecutionRunning {
 		return "", false, fmt.Errorf("execution %d is still running", execID)
 	}
 

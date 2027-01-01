@@ -18,27 +18,31 @@
           class="settings-harnesses-index__row"
           :data-harness="h.id"
         >
-          <div class="settings-harnesses-index__left" @click="openDetail(h)">
-            <span class="settings-harnesses-index__icon">
-              <AgentIcon :backend="h.vendor" :name="h.name" size="md" />
-            </span>
-            <div class="settings-harnesses-index__text">
-              <div class="settings-harnesses-index__name-row">
-                <span class="settings-harnesses-index__name">{{ h.name }}</span>
-                <span
-                  class="settings-harnesses-index__status"
-                  :class="{ 'settings-harnesses-index__status--missing': !h.detected }"
-                >
-                  {{ h.detected ? t('settings.items.harnessDetected') : t('settings.items.harnessNotDetected') }}
-                </span>
+          <!-- 第一行：图标 + 名称（+ 未找到 CLI 的警示）与「N 个专家在用」共享这一行，
+               空间挤时名字先省略；厂商内部名与「已扫描到」不显示——整个分组就是已扫描到。 -->
+          <div class="settings-harnesses-index__top">
+            <div class="settings-harnesses-index__left" @click="openDetail(h)">
+              <span class="settings-harnesses-index__icon">
+                <AgentIcon :backend="h.vendor" :name="h.name" size="md" />
+              </span>
+              <div class="settings-harnesses-index__text">
+                <div class="settings-harnesses-index__name-row">
+                  <span class="settings-harnesses-index__name">{{ h.name }}</span>
+                  <span
+                    v-if="!h.detected"
+                    class="settings-harnesses-index__status settings-harnesses-index__status--missing"
+                  >
+                    {{ t('settings.items.harnessNotDetected') }}
+                  </span>
+                </div>
               </div>
-              <span class="settings-harnesses-index__vendor">{{ vendorName(h.vendor) }}</span>
             </div>
-          </div>
-          <div class="settings-harnesses-index__right">
             <span class="settings-harnesses-index__usage">
               {{ t('settings.items.harnessAgentCount', { count: h.agentCount ?? 0 }) }}
             </span>
+          </div>
+          <!-- 第二行：只有两个动作按钮，靠右。 -->
+          <div class="settings-harnesses-index__actions-row">
             <!-- 装/重装厂商 CLI：参数是厂商 id（与实例无关）。扫不到 CLI 的实例
                  按钮是「安装」，扫到的实例是「重装/升级」——装坏了也在这里修。 -->
             <button
@@ -100,28 +104,31 @@
       </div>
     </SettingsCard>
 
-    <div class="settings-harnesses-index__actions">
-      <button
-        class="fbtn settings-harnesses-index__action-btn"
-        type="button"
-        data-action="harness-rescan"
-        :class="{ 'refresh-spin--active': rescanning }"
-        :disabled="rescanning"
-        @click="handleRescan"
-      >
-        <RefreshCw :size="14" class="settings-harnesses-index__action-icon" />
-        <span>{{ rescanning ? t('settings.items.agentRescanning') : t('settings.items.harnessRescan') }}</span>
-      </button>
-      <button
-        class="fbtn settings-harnesses-index__action-btn"
-        type="button"
-        data-action="harness-add"
-        @click="openAdd"
-      >
-        <Plus :size="14" class="settings-harnesses-index__action-icon" />
-        <span>{{ t('settings.items.harnessAdd') }}</span>
-      </button>
-    </div>
+    <!-- 页面操作行：Teleport 到设置页的常驻页脚（没有页脚时留在原地）。 -->
+    <Teleport :to="panelFooterTarget || 'body'" :disabled="!panelFooterTarget">
+      <div class="settings-harnesses-index__actions">
+        <button
+          class="fbtn fbtn--lg settings-harnesses-index__action-btn"
+          type="button"
+          data-action="harness-rescan"
+          :class="{ 'refresh-spin--active': rescanning }"
+          :disabled="rescanning"
+          @click="handleRescan"
+        >
+          <RefreshCw :size="14" class="settings-harnesses-index__action-icon" />
+          <span>{{ rescanning ? t('settings.items.agentRescanning') : t('settings.items.harnessRescan') }}</span>
+        </button>
+        <button
+          class="fbtn fbtn--lg settings-harnesses-index__action-btn"
+          type="button"
+          data-action="harness-add"
+          @click="openAdd"
+        >
+          <Plus :size="14" class="settings-harnesses-index__action-icon" />
+          <span>{{ t('settings.items.harnessAdd') }}</span>
+        </button>
+      </div>
+    </Teleport>
 
     <!-- 智能体运行框架的环境变量：全局一个开关（shell_env.inherit），与具体哪个
          框架无关，所以放在列表页最底部的一张卡片里，而不是每个框架详情各一份。 -->
@@ -180,8 +187,8 @@
         <div v-if="addError" class="form-error">{{ addError }}</div>
       </div>
       <template #footer>
-        <button class="fbtn" type="button" @click="addOpen = false">{{ t('common.cancel') }}</button>
-        <button class="fbtn fbtn-primary" type="button" data-action="harness-add-confirm" @click="handleAdd">
+        <button class="fbtn fbtn--lg" type="button" @click="addOpen = false">{{ t('common.cancel') }}</button>
+        <button class="fbtn fbtn--lg fbtn-primary" type="button" data-action="harness-add-confirm" @click="handleAdd">
           {{ t('settings.items.harnessAddConfirm') }}
         </button>
       </template>
@@ -211,6 +218,7 @@ import BottomSheet from '@/components/common/BottomSheet.vue'
 import SettingsCard from './SettingsCard.vue'
 import SettingsItem from './SettingsItem.vue'
 import SettingsSearchFilter from './SettingsSearchFilter.vue'
+import { useSettingsPanelFooter } from '@/composables/useSettingsPanelFooter'
 import SearchInput from '@/components/common/SearchInput.vue'
 import { categoryItems, type ItemSpec } from './settingsFieldMap'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
@@ -239,6 +247,7 @@ watch(() => props.searchKeys, (keys) => {
 }, { immediate: true })
 
 const { t } = useI18n()
+const { target: panelFooterTarget } = useSettingsPanelFooter()
 const toast = useToast()
 const { getServerValueWithDefault, setServerValue } = useSettingsConfig()
 
@@ -332,7 +341,7 @@ function vendorName(vendor: string): string {
   return catalogBackends.value.find(b => b.id === vendor)?.name || vendor
 }
 
-const listTitle = computed(() => `${t('settings.items.harnessListTitle')} · ${filteredHarnesses.value.length}`)
+const listTitle = computed(() => `${t('settings.items.harnessDetected')} · ${filteredHarnesses.value.length}`)
 
 /** Vendors that already have a harness row: they are not repeated in the
  *  installable card — their install/reinstall button lives on the row itself. */
@@ -425,12 +434,20 @@ defineExpose({ vendorName })
    owns the surface, so hover has to mix against --bg-secondary. */
 .settings-harnesses-index__row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  justify-content: center;
   min-height: calc(38 * var(--dp));
   padding: var(--space-4) var(--space-7);
-  gap: var(--space-6);
+  gap: var(--space-3);
   position: relative;
+}
+
+/* 第一行：名称与使用数共享这一行，挤的时候按内容自由收缩。 */
+.settings-harnesses-index__top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
 }
 
 /* Inset to the text start: row padding + icon + gap. */
@@ -478,10 +495,8 @@ defineExpose({ vendorName })
   min-width: 0;
 }
 
-/* 0 宽是真实出过的 bug：同一行里的「已检测到」状态、使用数与两个按钮都是
-   flex-shrink: 0 的固定项，名字是唯一可收缩的——窄面板（左栏默认宽）下它被
-   挤成 0px，只剩省略号（CodeBuddy → C…）。给一个保底宽度，优先压缩的是那
-   些非文字项。 */
+/* 名字与「N 个专家在用」共享第一行、按空间自由收缩：使用数是 flex-shrink: 1
+   的短项，名字给一个保底宽度，避免被挤成只剩省略号（CodeBuddy → C…）。 */
 .settings-harnesses-index__name {
   font-size: var(--font-size-md);
   color: var(--text-primary);
@@ -503,14 +518,15 @@ defineExpose({ vendorName })
 }
 
 .settings-harnesses-index__vendor,
-/* 已检测到/未检测到 状态与使用数：窄面板下比名字先收缩——它们短，且不是
-   打开详情页的唯一线索。 */
+/* 未找到 CLI 的警示与使用数：窄面板下比名字先收缩。 */
 .settings-harnesses-index__status {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .settings-harnesses-index__usage {
+  margin-left: auto;
+  flex: 0 1 auto;
   font-size: var(--font-size-sm);
   color: var(--text-secondary);
   white-space: nowrap;
@@ -519,11 +535,12 @@ defineExpose({ vendorName })
   min-width: 0;
 }
 
-.settings-harnesses-index__right {
+/* 第二行：只有两个动作按钮，靠右。 */
+.settings-harnesses-index__actions-row {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--space-4);
-  flex-shrink: 0;
 }
 
 .settings-harnesses-index__empty {

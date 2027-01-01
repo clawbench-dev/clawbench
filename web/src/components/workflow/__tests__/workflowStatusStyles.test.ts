@@ -35,7 +35,7 @@ function rowRun(status: string) {
     id: 'r1',
     workflowId: 'wf',
     workflowName: '测试',
-    status: 'failed',
+    status: 'paused',
     trigger: 'manual',
     input: '',
     doneNodes: 1,
@@ -53,7 +53,6 @@ function rowRun(status: string) {
         agentId: 'ag',
         status,
         iteration: 0,
-        attempt: 0,
         durationMs: 0,
         output: '',
         error: '',
@@ -78,14 +77,7 @@ describe('executed node status styling', () => {
     expect(css).not.toMatch(/background:\s*color-mix\(in srgb, var\(--color-success[^;]*transparent/)
   })
 
-  // 失败态跟成功同一配方（淡红底 + 淡红描边），不铺整张红底，也不再加左侧红竖条。
-  it('marks a failed node with a tinted danger fill instead of a left bar', () => {
-    expect(css).toMatch(/\.wf-node\.is-failed\.is-failed,\s*\.wf-structure-row\.wf-structure-row\[data-status='failed'\]\s*\{[\s\S]*?background:\s*color-mix\(in srgb, var\(--color-danger[^)]*\)\s*8%,\s*var\(--bg-secondary\)\)/)
-    expect(css).toMatch(/\.wf-node\.is-failed\.is-failed,\s*\.wf-structure-row\.wf-structure-row\[data-status='failed'\]\s*\{[\s\S]*?border-color:\s*color-mix\(in srgb, var\(--color-danger[^)]*\)\s*28%,\s*var\(--border-color\)\)/)
-    expect(css).not.toMatch(/\.wf-node\.is-failed\.is-failed[\s\S]*?border-left:/)
-  })
-
-  it('keeps the failure error text in the ordinary text colour', () => {
+  it('keeps the error text in the ordinary text colour', () => {
     const style = structureSfc.match(/<style[^>]*>[\s\S]*<\/style>/)?.[0] ?? ''
     const rowError = style.match(/\.wf-structure-row-error\s*\{[^}]*\}/)?.[0] ?? ''
     expect(rowError).toContain('color: var(--text-secondary)')
@@ -107,7 +99,6 @@ describe('executed node status styling', () => {
 
   it('shows a matching status icon in the graph node', () => {
     expect(nodeSfc).toMatch(/CheckCircle2[\s\S]*?status === 'succeeded'[\s\S]*?wf-status-icon/)
-    expect(nodeSfc).toMatch(/XCircle[\s\S]*?status === 'failed'[\s\S]*?wf-status-icon/)
   })
 
   it('shows the same status icon in the list row', () => {
@@ -115,8 +106,10 @@ describe('executed node status styling', () => {
     expect(done.find('.wf-structure-row .wf-status-icon').exists()).toBe(true)
     expect(done.find('.wf-structure-row [data-tone="ok"]').exists()).toBe(true)
 
-    const failed = mountRow('failed')
-    expect(failed.find('.wf-structure-row [data-tone="bad"]').exists()).toBe(true)
+    // 已暂停是琥珀色（waiting 档），不是红色 bad。
+    const paused = mountRow('paused')
+    expect(paused.find('.wf-structure-row [data-tone="waiting"]').exists()).toBe(true)
+    expect(paused.find('.wf-structure-row [data-tone="bad"]').exists()).toBe(false)
 
     // 待执行 / 运行中不挂完成图标
     for (const status of ['pending', 'running']) {

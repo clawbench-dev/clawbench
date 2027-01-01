@@ -62,24 +62,11 @@ describe('RunStructure progress', () => {
     expect(wrapper.find('[data-action="workflow-run-resume"]').exists()).toBe(false)
   })
 
-  // 查看快照看的是内容，放在时间轴顶部一行工具行（不占底部命令栏）。
-  it('puts the "view snapshot" entry in a tool row above the timeline', () => {
+  // 查看快照已搬到面板底部的命令栏（跟会话列表、无人值守一排），时间轴顶部不再有它。
+  it('no longer renders a "view snapshot" tool row above the timeline', () => {
     const wrapper = mountStructure('running')
-    const btn = wrapper.find('[data-action="workflow-view-snapshot"]')
-    expect(btn.exists()).toBe(true)
-    expect(btn.text()).toContain('workflow.run.viewSnapshot')
-    expect(wrapper.find('.wf-structure-tools').exists()).toBe(true)
-    expect(wrapper.find('.wf-structure-tools .wf-structure-tool-btn').exists()).toBe(true)
-    // 工具行在时间轴列表前面
-    const tools = wrapper.find('.wf-structure-tools').element
-    const list = wrapper.find('.wf-structure-list').element
-    expect(tools.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  })
-
-  it('emits open-snapshot with the run and workflow ids', async () => {
-    const wrapper = mountStructure('running')
-    await wrapper.find('[data-action="workflow-view-snapshot"]').trigger('click')
-    expect(wrapper.emitted('open-snapshot')).toEqual([[{ runId: 'r1', workflowId: 'wf' }]])
+    expect(wrapper.find('[data-action="workflow-view-snapshot"]').exists()).toBe(false)
+    expect(wrapper.find('.wf-structure-tools').exists()).toBe(false)
   })
 })
 
@@ -273,6 +260,16 @@ describe('RunStructure output rendering', () => {
     expect(sfc).toContain('max-height: none')
     expect(sfc).not.toMatch(/\.wf-output-box\.is-collapsed \{/)
   })
+
+  // 卡片里的输出正文把 .markdown-body 自带的 overflow-x: hidden 改成了
+  // overflow: visible，必须自己补长词折行兜底，否则一个长路径 / 长 URL
+  // 会把整条时间轴撑宽，概览页出现横向滚动条。
+  it('wraps long unbreakable tokens inside the output card', () => {
+    const sfc = readWebFile('src/components/workflow/RunStructure.vue')
+    expect(sfc).toMatch(
+      /\.wf-structure-row-output \.wf-output-md \{[\s\S]*?overflow-wrap:\s*anywhere[\s\S]*?\}/,
+    )
+  })
 })
 
 describe('RunStructure initial prompt card', () => {
@@ -430,100 +427,57 @@ describe('RunStructure lists every execution in time order', () => {
   })
 })
 
-describe('RunStructure handoff parse failure', () => {
-  it('offers "regenerate handoff card" only for a failed handoff_parse row on a failed run', async () => {
-    const run = runWith('failed') as ReturnType<typeof runWith> & { nodes: Array<Record<string, unknown>> }
-    run.nodes[0].failureKind = 'handoff_parse'
-    run.nodes[0].error = '交接卡解析失败：不是合法的 JSON'
-    run.nodes[0].output = '```cb-card\n{"card":"handoff"\n```'
+describe('RunStructure paused row', () => {
+  it('shows the pause reason inline and a "go handle" button that opens the node chat', async () => {
+    const run = runWith('paused') as any
+    run.nodes[0].status = 'paused'
+    run.nodes[0].error = 'no_handoff'
     const wrapper = mount(RunStructure, { props: { run } })
-    const btn = wrapper.find('[data-action="workflow-retry-handoff"]')
+    const btn = wrapper.find('[data-action="workflow-go-handle"]')
     expect(btn.exists()).toBe(true)
-    expect(btn.text()).toContain('workflow.run.retryHandoff')
-    expect(wrapper.find('.wf-fold-bar').exists()).toBe(true)
+    expect(btn.text()).toContain('workflow.run.goHandle')
+    // 原因不折叠（短文本）。
+    expect(wrapper.find('.wf-structure-row-error').text()).toContain('no_handoff')
+    expect(wrapper.find('.wf-fold-bar').exists()).toBe(false)
     await btn.trigger('click')
-    expect(wrapper.emitted('retry-handoff')).toEqual([[{ nodeId: 'a', execId: 'exec-1' }]])
+    expect(wrapper.emitted('open-node')).toBeTruthy()
   })
 
-  it('does not offer the retry entry for business failures or while the run is running', () => {
-    const business = runWith('failed') as ReturnType<typeof runWith> & { nodes: Array<Record<string, unknown>> }
-    business.nodes[0].failureKind = 'business'
-    expect(mount(RunStructure, { props: { run: business } }).find('[data-action="workflow-retry-handoff"]').exists()).toBe(false)
-
-    const parseFailure = runWith('failed') as ReturnType<typeof runWith> & { nodes: Array<Record<string, unknown>>; unattended?: boolean }
-    parseFailure.nodes[0].failureKind = 'handoff_parse'
-    parseFailure.status = 'running'
-    expect(mount(RunStructure, { props: { run: parseFailure } }).find('[data-action="workflow-retry-handoff"]').exists()).toBe(false)
-
-    parseFailure.status = 'failed'
-    parseFailure.unattended = true
-    expect(mount(RunStructure, { props: { run: parseFailure } }).find('[data-action="workflow-retry-handoff"]').exists()).toBe(false)
+  it('has no "regenerate handoff card" button any more', () => {
+    const run = runWith('paused') as any
+    run.nodes[0].status = 'paused'
+    run.nodes[0].error = 'handoff_parse:bad_attribute'
+    expect(mount(RunStructure, { props: { run } }).find('[data-action="workflow-retry-handoff"]').exists()).toBe(false)
   })
 
-  it('shows the retry entry only on the latest failed execution of a node', () => {
-    const run = runWith('failed') as ReturnType<typeof runWith> & { nodes: Array<Record<string, unknown>> }
-    run.nodes[0].failureKind = 'handoff_parse'
-    run.nodes[0].error = '交接卡解析失败：旧'
-    run.nodes.push({
-      ...run.nodes[0],
-      id: 'exec-2',
-      execSeq: 1,
-      error: '交接卡解析失败：新',
-    })
+  // 同一步的历史 paused 行（后来跑成功了）不能挂「去处理」、也不能呼吸闪烁：
+  // 只有账本 nodeStatuses 说它还在 paused 的那一次最新执行才算「现在停在这」。
+  it('does not offer "go handle" on a stale paused row the ledger moved past', () => {
+    const run = runWith('succeeded') as any
+    run.nodeStatuses = { a: 'succeeded' }
+    run.nodes = [
+      { ...run.nodes[0], id: 'exec-0', iteration: 0, status: 'paused', error: '这一步不在暂停状态，不能提交交接卡' },
+      { ...run.nodes[0], id: 'exec-1', iteration: 1, status: 'succeeded', error: '' },
+    ]
     const wrapper = mount(RunStructure, { props: { run } })
-    const buttons = wrapper.findAll('[data-action="workflow-retry-handoff"]')
-    expect(buttons.length).toBe(1)
-    expect(buttons[0].element.closest('[data-exec-id]')?.getAttribute('data-exec-id')).toBe('exec-2')
-  })
-})
-
-describe('RunStructure handoff-retry', () => {
-  // 「重新生成交接卡」只在「交接卡解析失败」的那一行出现，而且运行本身得是
-  // 失败态、交互式（无人值守会自动催卡）、且那一行是该节点最新一次执行。
-  function failedRun(overrides: Record<string, unknown> = {}) {
-    const run = runWith('failed') as any
-    run.nodes[0].failureKind = 'handoff_parse'
-    return { ...run, ...overrides }
-  }
-
-  it('shows the retry button on a failed handoff_parse row and emits retry-handoff', async () => {
-    const wrapper = mount(RunStructure, { props: { run: failedRun() } })
-    const btn = wrapper.find('[data-action="workflow-retry-handoff"]')
-    expect(btn.exists()).toBe(true)
-    await btn.trigger('click')
-    expect(wrapper.emitted('retry-handoff')).toBeTruthy()
-    expect(wrapper.emitted('retry-handoff')![0][0]).toEqual({ nodeId: 'a', execId: 'exec-1' })
+    expect(wrapper.find('[data-action="workflow-go-handle"]').exists()).toBe(false)
+    expect(wrapper.find('.wf-waiting-surface').exists()).toBe(false)
+    wrapper.unmount()
   })
 
-  it('hides the retry button for any other failure kind', () => {
-    const run = failedRun()
-    run.nodes[0].failureKind = 'business'
+  // 账本说在 paused：只有它最新那次执行挂「去处理」，历史行不挂。
+  it('marks only the latest execution of a waiting node as waiting', () => {
+    const run = runWith('paused') as any
+    run.nodeStatuses = { a: 'paused' }
+    run.nodes = [
+      { ...run.nodes[0], id: 'exec-0', iteration: 0, status: 'succeeded', error: '' },
+      { ...run.nodes[0], id: 'exec-1', iteration: 1, status: 'paused', error: 'no_handoff' },
+    ]
     const wrapper = mount(RunStructure, { props: { run } })
-    expect(wrapper.find('[data-action="workflow-retry-handoff"]').exists()).toBe(false)
-  })
-
-  it('hides the retry button when the run is not failed', () => {
-    const wrapper = mount(RunStructure, { props: { run: failedRun({ status: 'succeeded' }) } })
-    expect(wrapper.find('[data-action="workflow-retry-handoff"]').exists()).toBe(false)
-  })
-
-  it('hides the retry button for an unattended run (it retries the card itself)', () => {
-    const wrapper = mount(RunStructure, { props: { run: failedRun({ unattended: true }) } })
-    expect(wrapper.find('[data-action="workflow-retry-handoff"]').exists()).toBe(false)
-  })
-
-  it('hides the retry button on a superseded execution row', () => {
-    const run = failedRun()
-    // 同一节点更晚的一次执行（execSeq 更大）已经存在 → 旧行不能重试。
-    run.nodes.push({
-      ...run.nodes[0],
-      id: 'exec-2',
-      execSeq: 1,
-      status: 'succeeded',
-    })
-    const wrapper = mount(RunStructure, { props: { run } })
-    const buttons = wrapper.findAll('[data-action="workflow-retry-handoff"]')
-    // 只剩新行（它状态是 succeeded，本来也没有按钮）→ 一个都没有。
-    expect(buttons.length).toBe(0)
+    const btns = wrapper.findAll('[data-action="workflow-go-handle"]')
+    expect(btns).toHaveLength(1)
+    expect(wrapper.find('.wf-structure-row[data-exec-id="exec-1"]').classes()).toContain('wf-waiting-surface')
+    expect(wrapper.find('.wf-structure-row[data-exec-id="exec-0"]').classes()).not.toContain('wf-waiting-surface')
+    wrapper.unmount()
   })
 })

@@ -8,7 +8,6 @@
       </div>
       <RefreshButton
         :size="16"
-        class="header-btn"
         :loading="loading"
         :disabled="loading"
         :title="t('notifications.refresh')"
@@ -16,7 +15,6 @@
       >
       </RefreshButton>
       <button
-        class="header-btn"
         :disabled="items.length === 0 || loading"
         :title="t('notifications.clear')"
         data-action="clear"
@@ -562,18 +560,6 @@ function jumpTo(event: string, detail: Record<string, unknown>) {
   white-space: nowrap;
   overflow: hidden;
 }
-/* Header buttons take their size, radius, colour and hover from the shared
-   ActionBar rules (size="header"); only what is genuinely theirs lives here. */
-.header-btn {
-  border: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background var(--duration-base) ease, color var(--duration-base) ease;
-}
-.header-btn:disabled { opacity: var(--opacity-muted); cursor: not-allowed; }
-
 /* Filter row — three dropdowns + the count.
  *
  * Must survive the left panel's 320px minimum width (the splitter can be

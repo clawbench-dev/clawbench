@@ -52,7 +52,7 @@
       :desc="t('terminal.noSessionsDesc')"
     >
       <template #action>
-        <button class="fbtn fbtn-primary" data-action="create-first-tab" @click="handleCreateTab">
+        <button class="fbtn fbtn--lg fbtn-primary" data-action="create-first-tab" @click="handleCreateTab">
           <PlusIcon :size="16" />
           <span>{{ t('terminal.createSession') }}</span>
         </button>
@@ -235,7 +235,7 @@
           :desc="getTabErrorMessage(tab)"
         >
           <template v-if="isTabCanReconnect(tab)" #action>
-            <button class="fbtn fbtn-primary" data-action="terminal-reconnect" @click="handleReconnect(tab)">
+            <button class="fbtn fbtn--lg fbtn-primary" data-action="terminal-reconnect" @click="handleReconnect(tab)">
               <RefreshCwIcon :size="14" />
               <span>{{ t('terminal.reconnect') }}</span>
             </button>
@@ -2973,10 +2973,6 @@ defineExpose({ activate: () => {}, deactivate: () => {} })
   padding: calc(3 * var(--dp)) calc(5 * var(--dp));
 }
 .shift-tab-label { font-size: var(--font-size-2xs); font-weight: var(--font-weight-bold); line-height: 1.3; }
-
-@media (max-width: 768px) {
-  .main-toolbar-row { padding-bottom:max(var(--space-2), env(safe-area-inset-bottom)); }
-}
 
 @media (hover: none) {
   .toolbar-btn:hover { background: transparent; }

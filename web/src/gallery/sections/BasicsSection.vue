@@ -1,14 +1,16 @@
 <template>
   <div class="basics">
     <DemoCard
-      title="药丸按钮 .fbtn"
+      title="按钮 .fbtn"
       file="web/src/assets/modal-footer-btn.css"
-      desc="弹窗 / 抽屉页脚与设置页动作按钮的唯一按钮语言：24dp 高、圆角 12dp。变体：.fbtn-primary 主操作、.fbtn-danger 危险、.fbtn-warn、.fbtn-success、.fbtn-icon 纯图标。正文动作行里不要另造按钮类。"
+      desc="圆角矩形按钮，两档：小档 .fbtn（24dp，设置行 / 列表行 / 卡片里跟别的控件并排）与大档 .fbtn--lg（28dp，弹窗与抽屉页脚、页面底部动作栏、空状态主按钮）。变体：.fbtn-primary 主操作、.fbtn-danger 危险、.fbtn-warn、.fbtn-success。纯图标按钮用 .icon-btn（见下一段）。"
       code="<button class=&quot;fbtn&quot;>取消</button>
 <button class=&quot;fbtn fbtn-primary&quot;>确认</button>
 <button class=&quot;fbtn fbtn-danger&quot;>删除</button>
-<button class=&quot;fbtn fbtn-icon&quot; title=&quot;分享&quot;><Share2 :size=&quot;14&quot; /></button>"
+<button class=&quot;fbtn fbtn--lg&quot;>取消（大档）</button>
+<button class=&quot;fbtn fbtn--lg fbtn-primary&quot;>确认（大档）</button>"
     >
+      <!-- 小档与大档分两行展示：同一个容器里不混用两档。 -->
       <div class="fbtn-row">
         <button class="fbtn">次要</button>
         <button class="fbtn fbtn-primary">主操作</button>
@@ -16,16 +18,22 @@
         <button class="fbtn fbtn-warn">警告</button>
         <button class="fbtn fbtn-success">成功</button>
         <button class="fbtn" disabled>禁用</button>
-        <button class="fbtn fbtn-icon" title="图标药丸"><Share2 :size="14" /></button>
+      </div>
+      <div class="fbtn-row">
+        <button class="fbtn fbtn--lg">大档普通</button>
+        <button class="fbtn fbtn--lg fbtn-primary">大档主操作</button>
+        <button class="fbtn fbtn--lg fbtn-danger">大档危险</button>
+        <button class="fbtn fbtn--lg" disabled>大档禁用</button>
       </div>
     </DemoCard>
 
     <DemoCard
       title="行内图标按钮 / 分段控件"
       file="web/css/components.css"
-      desc="列表行里的小动作统一 .icon-btn（24dp 见方，悬停才出底，破坏性加 .icon-btn--danger）。二选一 / 三选一用 .seg + .seg-btn，需要平分宽度加 .seg--fill。"
+      desc="图标按钮只有两档：行内动作用 .icon-btn（24dp 见方），不在 ActionBar 里的独立按钮（页头、工具条、卡片底行）加 .icon-btn--lg（28dp）。悬停才出底，破坏性加 .icon-btn--danger。二选一 / 三选一用 .seg + .seg-btn，需要平分宽度加 .seg--fill。"
       code="<button class=&quot;icon-btn&quot; title=&quot;编辑&quot;><Pencil :size=&quot;14&quot; /></button>
 <button class=&quot;icon-btn icon-btn--danger&quot; title=&quot;删除&quot;><Trash2 :size=&quot;14&quot; /></button>
+<button class=&quot;icon-btn icon-btn--lg&quot; title=&quot;返回&quot;><ArrowLeft :size=&quot;14&quot; /></button>
 <div class=&quot;seg&quot;>
   <button class=&quot;seg-btn active&quot;>全部</button>
   <button class=&quot;seg-btn&quot;>仅运行</button>
@@ -36,11 +44,32 @@
         <button class="icon-btn" title="复制"><Copy :size="14" /></button>
         <button class="icon-btn icon-btn--danger" title="删除"><Trash2 :size="14" /></button>
         <button class="icon-btn" disabled title="禁用"><Pencil :size="14" /></button>
+      </div>
+      <div class="fbtn-row">
+        <button class="icon-btn icon-btn--lg" title="返回（28dp 独立按钮）"><ArrowLeft :size="14" /></button>
+        <button class="icon-btn icon-btn--lg icon-btn--danger" title="删除（28dp）"><Trash2 :size="14" /></button>
         <div class="seg" role="group" aria-label="分段控件示例">
           <button class="seg-btn" :class="{ active: seg === 'all' }" @click="seg = 'all'">全部</button>
           <button class="seg-btn" :class="{ active: seg === 'running' }" @click="seg = 'running'">仅运行</button>
           <button class="seg-btn" :class="{ active: seg === 'done' }" @click="seg = 'done'">已完成</button>
         </div>
+      </div>
+    </DemoCard>
+
+    <DemoCard
+      title="纯文字动作 .text-btn / .link-btn"
+      file="web/css/components.css"
+      desc="没有边框和底色的文字按钮，两种：.text-btn 是一行状态条里的词级动作（26dp 高、主题色字），--secondary 是灰字款；.link-btn 是设置行 / 列表行里的内联动作（下划线文字 + 可选图标）。药丸会喊的地方用它。"
+      code="<button class=&quot;text-btn&quot;>重新识别</button>
+<button class=&quot;text-btn text-btn--secondary&quot;>加载外部会话</button>
+<button class=&quot;link-btn link-btn--primary&quot;>+ 添加</button>"
+    >
+      <div class="fbtn-row">
+        <button class="text-btn">重新识别</button>
+        <button class="text-btn" disabled>禁用</button>
+        <button class="text-btn text-btn--secondary">加载外部会话</button>
+        <button class="link-btn">移除</button>
+        <button class="link-btn link-btn--primary">+ 添加</button>
       </div>
     </DemoCard>
 
@@ -436,7 +465,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import {
-  Share2, Pencil, Copy, Trash2, RefreshCw, Download, Settings, Inbox, BarChart3,
+  Pencil, Copy, Trash2, RefreshCw, Download, Settings, Inbox, BarChart3, ArrowLeft,
 } from 'lucide-vue-next'
 import DemoCard from '../DemoCard.vue'
 import ActionBar from '@/components/common/ActionBar.vue'

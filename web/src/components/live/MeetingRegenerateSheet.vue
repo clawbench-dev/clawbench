@@ -49,11 +49,11 @@
     </div>
 
     <template #footer>
-      <button class="fbtn" type="button" data-action="regen-cancel" @click="emit('close')">
+      <button class="fbtn fbtn--lg" type="button" data-action="regen-cancel" @click="emit('close')">
         {{ t('meeting.detail.artifact.cancel') }}
       </button>
       <button
-        class="fbtn fbtn-primary"
+        class="fbtn fbtn--lg fbtn-primary"
         type="button"
         data-action="regen-start"
         :disabled="startDisabled"

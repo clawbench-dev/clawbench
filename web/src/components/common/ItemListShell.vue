@@ -107,29 +107,6 @@ void props
   white-space: nowrap;
 }
 
-.item-list-shell__action {
-  background: none;
-  border: none;
-  color: var(--text-muted, #999);
-  cursor: pointer;
-  padding: var(--space-2);
-  display: flex;
-  align-items: center;
-  border-radius: var(--radius-xs);
-  transition: background var(--duration-base), color var(--duration-base);
-}
-
-@media (hover: hover) {
-  .item-list-shell__action:hover {
-    background: var(--bg-tertiary, #f0f0f0);
-    color: var(--text-primary);
-  }
-
-  .item-list-shell__action.danger:hover {
-    color: #e53e3e;
-  }
-}
-
 .item-list-shell__delete-confirm {
   display: flex;
   align-items: center;
@@ -165,34 +142,6 @@ void props
   display: flex;
   align-items: center;
   gap: var(--space-2);
-}
-
-.create-btn {
-  width: calc(24 * var(--dp));
-  height: calc(24 * var(--dp));
-  border: none;
-  background: none;
-  color: var(--accent-color, #0066cc);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-xs);
-  transition: background var(--duration-base), color var(--duration-base);
-}
-
-.create-btn.danger {
-  color: #e53e3e;
-}
-
-@media (hover: hover) {
-  .create-btn:hover {
-    background: rgba(0, 102, 204, 0.1);
-  }
-
-  .create-btn.danger:hover {
-    background: color-mix(in srgb, #e53e3e 12%, transparent);
-  }
 }
 
 .item-list-shell__empty {

@@ -158,6 +158,27 @@ describe('composer primary pills: session list + create session', () => {
     }
   })
 
+  it('matches the .fbtn--lg geometry when the bottom bar asks for the large pill', () => {
+    // 底栏里会话列表胶囊与「查看快照」「无人值守」并排，那两颗是 `.fbtn--lg`
+    // （28dp / 13dp 字 / 12dp 左右内边距）。尺寸要对齐，填充仍是自己的中性款。
+    const lg = pillCss.match(/\.chat-primary-pill--lg\s*\{([^}]*)\}/)
+    expect(lg, '.chat-primary-pill--lg must be declared').not.toBeNull()
+    expect(lg![1]).toMatch(/height:\s*calc\(28 \* var\(--dp\)\)/)
+    expect(lg![1]).toMatch(/padding:\s*0 var\(--space-6\)/)
+    expect(lg![1]).toMatch(/font-size:\s*var\(--font-size-md\)/)
+    // 填充色不在这里重声明：风格照旧（中性款那条规则管着）。
+    expect(lg![1]).not.toMatch(/background:/)
+
+    const fbtn = readWebFile('src/assets/modal-footer-btn.css').match(/\.fbtn--lg\s*\{([^}]*)\}/)
+    expect(fbtn, '.fbtn--lg must exist').not.toBeNull()
+    for (const decl of ['height: calc(28 * var(--dp));', 'padding: 0 var(--space-6);', 'font-size: var(--font-size-md);']) {
+      expect(fbtn![1].replace(/\s+/g, ' ')).toContain(decl)
+      expect(lg![1].replace(/\s+/g, ' ')).toContain(decl)
+    }
+    // 模板里按 size 切类，只有大档才有这颗类。
+    expect(pillTemplate).toContain("'chat-primary-pill--lg': size === 'lg'")
+  })
+
   it('declares the pill fill AFTER the base .chat-action-btn rule', () => {
     // The pills carry `.chat-action-btn` for the row's geometry; an equally
     // specific fill rule placed before it would lose on source order and the
@@ -178,7 +199,8 @@ describe('composer primary pills: session list + create session', () => {
     expect(session).toContain('@click="emit(\'open\')"')
     expect(template).toContain('@open="$emit(\'open-session-tab\', \'sessions\')"')
     // The unread dot / running sweep states ride the same button.
-    expect(session).toContain("'has-unread': chatUnreadCount > 0, 'has-running': chatRunning")
+    expect(session).toMatch(/'has-unread':\s*chatUnreadCount > 0/)
+    expect(session).toMatch(/'has-running':\s*chatRunning/)
 
     const create = pillBlock(template, 'data-action="create-session"')
     expect(create).toContain(":title=\"t('chat.actions.actionCreate')\"")

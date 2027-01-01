@@ -4,7 +4,8 @@
  * All popup-style surfaces (ModalDialog footer, BottomSheet footer, custom
  * teleport dialogs) previously each re-declared their own button CSS. This
  * file is the single source for the "pill" footer-button language used across
- * those surfaces (24px tall, radius 12). Loaded by the base components
+ * those surfaces (24px tall, radius 6 — a rounded rectangle, not a pill).
+ * Loaded by the base components
  * (ModalDialog / BottomSheet); individual consumers just use `.fbtn`.
  *
  * Colour families:
@@ -25,7 +26,7 @@
   gap: var(--space-3);
   height: calc(24 * var(--dp));
   padding: 0 var(--space-5);
-  border-radius: calc(12 * var(--dp));
+  border-radius: var(--radius-sm);
   border: 1px solid color-mix(in srgb, var(--text-secondary, #4b5563) 40%, transparent);
   background: var(--bg-tertiary, #f1f3f5);
   color: var(--text-secondary, #4b5563);
@@ -69,15 +70,14 @@
   cursor: not-allowed;
 }
 
-/* Icon-only variant of the same pill: a single-action button that carries just
-   a glyph (the share centre's open-source / direct-link / share-to). It keeps
-   EVERYTHING from `.fbtn` — height 24, radius 12, border, fill, hover — so it
-   sits level and reads as the same family as its labelled neighbours; only the
-   width collapses around the 14px icon: square 24dp, so the 12px radius turns
-   it into the round end of the pill family rather than a second, boxy shape. */
-.fbtn-icon {
-  width: calc(24 * var(--dp));
-  padding: 0;
+/* Large size (28dp): a footer / bottom-bar button — the row that ends a
+   dialog or a page, where pressing it is a decision. The 24dp base stays for
+   in-row actions (settings rows, list rows, cards, chat cards). Two sizes
+   only, named like `.icon-btn` / `.icon-btn--lg`. */
+.fbtn--lg {
+  height: calc(28 * var(--dp));
+  padding: 0 var(--space-6);
+  font-size: var(--font-size-md);
 }
 
 /* Primary: solid accent pill. The border is a darker shade of the accent so

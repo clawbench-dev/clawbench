@@ -18,7 +18,7 @@
                button the chat title bar shows while this sidebar is collapsed.
                A bare X reads as "close the app", not "collapse the panel". -->
           <template #actions-end>
-            <button class="header-action-btn sidebar-close-btn" @click.stop="$emit('close')" :title="t('session.closeSidebar')">
+            <button class="sidebar-close-btn" @click.stop="$emit('close')" :title="t('session.closeSidebar')">
               <PanelLeftClose :size="16" />
             </button>
           </template>

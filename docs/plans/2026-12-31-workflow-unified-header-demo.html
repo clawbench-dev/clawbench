@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>工作流运行：概览页与节点页统一头部（示意）</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --bg-soft: #f6f7f9;
+    --bg-hover: #f1f2f5;
+    --border: #e4e6eb;
+    --border-strong: #c9cdd4;
+    --text: #1f2329;
+    --text-muted: #8a9099;
+    --accent: #458588;
+    --accent-soft: rgba(69, 133, 136, 0.12);
+    --ok: #2f9e44;
+    --ok-soft: rgba(47, 158, 68, 0.1);
+    --warn: #e08a00;
+    --warn-soft: rgba(224, 138, 0, 0.12);
+    --danger: #d33;
+    --danger-soft: rgba(221, 51, 51, 0.1);
+    --radius: 10px;
+    font-size: 14px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1d2021;
+      --bg-soft: #282828;
+      --bg-hover: #32302f;
+      --border: #3c3836;
+      --border-strong: #504945;
+      --text: #ebdbb2;
+      --text-muted: #a89984;
+      --accent: #83a598;
+      --accent-soft: rgba(131, 165, 152, 0.18);
+      --ok: #b8bb26;
+      --ok-soft: rgba(184, 187, 38, 0.14);
+      --warn: #fabd2f;
+      --warn-soft: rgba(250, 189, 47, 0.16);
+      --danger: #fb4934;
+      --danger-soft: rgba(251, 73, 52, 0.16);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 28px 20px 56px;
+    background: var(--bg-soft);
+    color: var(--text);
+    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  main { max-width: 1060px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  .sub { color: var(--text-muted); font-size: 13px; margin: 0 0 22px; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+
+  .legend { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 22px; }
+  .legend .item {
+    display: flex; align-items: center; gap: 8px;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 999px;
+    padding: 4px 12px 4px 6px; font-size: 12.5px;
+  }
+  .legend .num {
+    width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
+    font-size: 11px; font-weight: 600; color: #fff;
+  }
+  .n1 { background: var(--text-muted); }
+  .n2 { background: var(--warn); }
+  .n3 { background: var(--accent); }
+  .n4 { background: var(--danger); }
+
+  .board {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    overflow: hidden;
+    margin-bottom: 22px;
+    box-shadow: 0 1px 2px rgba(0,0,0,.04);
+  }
+  .board-title {
+    display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+    padding: 12px 16px 10px; border-bottom: 1px solid var(--border);
+  }
+  .board-title b { font-size: 14px; }
+  .board-title span { color: var(--text-muted); font-size: 12.5px; }
+  .tag {
+    display: inline-block; font-size: 11px; font-weight: 500;
+    border-radius: 999px; padding: 1px 8px;
+    background: var(--bg-soft); color: var(--text-muted); border: 1px solid var(--border);
+  }
+  .tag.warn { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); }
+  .tag.ok { color: var(--ok); border-color: var(--ok); background: var(--ok-soft); }
+  .tag.danger { color: var(--danger); border-color: var(--danger); background: var(--danger-soft); }
+  .tag.accent { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+
+  /* ── 面板骨架 ── */
+  .panel { display: flex; flex-direction: column; min-height: 260px; }
+
+  /* ── 统一头部（两种视图同一套） ── */
+  .head {
+    display: flex; flex-direction: column; gap: 8px;
+    padding: 10px 18px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+  }
+  .head-nav { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .back-btn {
+    flex: none; width: 24px; height: 24px; border-radius: 50%;
+    border: 1px solid var(--border); background: var(--bg); color: var(--text-muted);
+    display: grid; place-items: center; font-size: 12px; cursor: pointer;
+  }
+  .back-btn.placeholder { visibility: hidden; }
+
+  .stepper {
+    flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px;
+    overflow-x: auto; scrollbar-width: none; padding: 2px 0;
+  }
+  .stepper::-webkit-scrollbar { display: none; }
+  .col { flex: none; display: flex; align-items: center; gap: 2px; padding: 0 2px; }
+  .col + .col::before {
+    content: ''; width: 14px; height: 1px; margin-right: 2px;
+    background: var(--border-strong); flex: none;
+  }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 22px; padding: 0 10px; border-radius: 999px;
+    border: 1px solid transparent; background: transparent;
+    color: var(--text-muted); font-size: 12.5px; white-space: nowrap; cursor: pointer;
+  }
+  .chip:hover { background: var(--bg-hover); }
+  .chip .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--border-strong); }
+  .chip[data-status="succeeded"] { color: var(--text); }
+  .chip[data-status="succeeded"] .dot { background: var(--ok); }
+  .chip[data-status="running"],
+  .chip[data-status="paused"] {
+    color: var(--warn); font-weight: 500;
+    background: color-mix(in srgb, var(--warn) 12%, var(--bg));
+  }
+  .chip[data-status="running"] .dot,
+  .chip[data-status="paused"] .dot { background: var(--warn); }
+  .chip[data-status="running"] { animation: breathe 1.6s ease-in-out infinite; }
+  @keyframes breathe {
+    0%, 100% { background-color: color-mix(in srgb, var(--warn) 12%, var(--bg)); border-color: transparent; }
+    50% { background-color: color-mix(in srgb, var(--warn) 32%, var(--bg)); border-color: color-mix(in srgb, var(--warn) 60%, transparent); }
+  }
+  .chip[data-status="pending"] { opacity: .55; }
+  .chip[data-status="pending"] .dot { background: transparent; border: 1px solid var(--border-strong); }
+  .chip.is-viewed { outline: 1.5px solid var(--accent); }
+  .chip .round {
+    font-size: 10.5px; font-weight: normal; padding: 0 6px; line-height: 14px;
+    border: 1px solid var(--border-strong); border-radius: 999px; color: var(--text-muted);
+  }
+  .loop { font-size: 11.5px; color: var(--text-muted); white-space: nowrap; padding: 0 8px; flex: none; }
+  .loop .arr { color: var(--accent); }
+
+  /* 头部右侧动作按钮 */
+  .head-actions { flex: none; display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+  .fbtn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    height: 24px; padding: 0 12px; border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--text-muted) 40%, transparent);
+    background: var(--bg-soft); color: var(--text); font-size: 12.5px; font-weight: 500;
+    white-space: nowrap; flex-shrink: 0; cursor: pointer;
+  }
+  .fbtn.primary { border-color: var(--accent); background: var(--accent); color: #fff; }
+  .fbtn.warn { border-color: var(--warn); background: var(--warn-soft); color: var(--warn); }
+  .fbtn.danger { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
+  .fbtn.ghost { border-color: var(--border-strong); background: var(--bg); color: var(--text-muted); }
+  .fbtn:disabled { opacity: .45; cursor: not-allowed; }
+
+  /* 第二行：运行状态 + 提示 */
+  .head-status {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 5px;
+    padding-left: 36px; font-size: 12px; color: var(--text-muted); min-width: 0;
+  }
+  .head-status .sdot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); flex: none; }
+  .head-status .st { font-weight: 500; color: var(--text); }
+  .head-status[data-tone="running"] .sdot { background: var(--warn); }
+  .head-status[data-tone="running"] .st { color: var(--warn); }
+  .head-status[data-tone="waiting"] .sdot { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
+  .head-status[data-tone="waiting"] .st { color: var(--warn); }
+  .head-status[data-tone="ok"] .sdot { background: var(--ok); }
+  .head-status[data-tone="ok"] .st { color: var(--ok); }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .head-status .sep { color: var(--border-strong); }
+
+  /* 提示横幅（暂停原因 / 正在看别的节点）：占满第二行下方 */
+  .head-hint {
+    display: flex; align-items: flex-start; gap: 8px;
+    margin-left: 36px; padding: 6px 10px; border-radius: 6px;
+    background: var(--bg-soft); color: var(--text-muted);
+    font-size: 12px; line-height: 1.5;
+  }
+  .head-hint.waiting { background: var(--warn-soft); color: var(--text); }
+  .head-hint .ico { flex: none; margin-top: 1px; }
+  .head-hint.waiting .ico { color: var(--warn); }
+  .head-hint .txt { flex: 1; min-width: 0; }
+
+  .content { flex: 1; padding: 12px 18px; overflow: hidden; }
+
+  /* ── 时间轴（概览内容，略写） ── */
+  .tl { display: flex; flex-direction: column; }
+  .tl-item { display: flex; gap: 10px; }
+  .tl-axis { width: 14px; flex: none; display: flex; flex-direction: column; align-items: center; }
+  .tl-line { width: 2px; flex: 1; min-height: 10px; background: var(--border-strong); }
+  .tl-line.ok { background: var(--ok); }
+  .tl-line.empty { background: transparent; }
+  .tl-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--text-muted); flex: none; }
+  .tl-dot.ok { background: var(--ok); }
+  .tl-dot.warn { background: var(--warn); }
+  .tl-card {
+    flex: 1; min-width: 0; margin-bottom: 10px;
+    border: 1px solid var(--border); border-radius: var(--radius);
+    background: var(--bg-soft); padding: 10px 12px;
+  }
+  .tl-card.ok { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 8%, var(--bg-soft)); }
+  .tl-card.running { border-color: var(--warn); }
+  .tl-head { display: flex; align-items: center; gap: 8px; }
+  .tl-name { font-weight: 600; font-size: 13px; }
+  .tl-status { font-size: 11px; color: var(--text-muted); }
+  .tl-status.ok { color: var(--ok); }
+  .tl-status.warn { color: var(--warn); }
+  .tl-open {
+    margin-left: auto; flex: none; height: 26px; padding: 0 10px;
+    border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
+    font-size: 12px; color: var(--text); cursor: pointer;
+  }
+  .tl-body { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
+
+  /* ── 节点会话消息（节点视图内容，略写） ── */
+  .msg { display: flex; gap: 10px; margin-bottom: 12px; }
+  .msg .who { flex: none; font-size: 12px; color: var(--text-muted); width: 46px; }
+  .msg .bubble {
+    flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius);
+    background: var(--bg-soft); padding: 9px 12px; font-size: 12.5px;
+  }
+  .msg.me .bubble { background: var(--accent-soft); border-color: transparent; }
+
+  /* ── 底部条（只剩三样） ── */
+  .footer {
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 18px; border-top: 1px solid var(--border); background: var(--bg);
+    flex: none;
+  }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 28px; padding: 0 12px; border-radius: 999px;
+    border: 1px solid var(--border-strong); background: var(--bg);
+    color: var(--text); font-size: 12.5px; cursor: pointer;
+  }
+  .pill svg { width: 13px; height: 13px; }
+  .pill.ghost { color: var(--text-muted); }
+  .pill.on { border-color: var(--warn); color: var(--warn); background: var(--warn-soft); }
+  .footer .spacer { flex: 1; }
+  .composer {
+    border-top: 1px solid var(--border); padding: 10px 18px; background: var(--bg);
+  }
+  .composer .box {
+    display: flex; align-items: center; gap: 8px;
+    border: 1px solid var(--border-strong); border-radius: 12px;
+    padding: 6px 8px 6px 12px; color: var(--text-muted); font-size: 12.5px;
+  }
+  .composer .send {
+    margin-left: auto; width: 28px; height: 28px; border-radius: 50%;
+    background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 13px;
+  }
+
+  /* ── 窄栏对照 ── */
+  .narrow { max-width: 420px; margin: 0 auto; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .narrow .mbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
+  .narrow .mprog {
+    flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px;
+    height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 999px;
+    background: var(--bg); font-size: 12.5px;
+  }
+  .narrow .mprog .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); flex: none; }
+  .narrow .mprog .sub { color: var(--warn); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .narrow .mcmds { display: flex; gap: 6px; padding: 0 12px 8px; flex-wrap: wrap; }
+  .narrow .mstatus { padding: 0 12px 8px; font-size: 11.5px; color: var(--text-muted); }
+
+  .classify { padding: 0 16px 16px; }
+  .classify table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .classify th, .classify td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .classify th { color: var(--text-muted); font-weight: 500; font-size: 12px; }
+  .classify td:first-child { white-space: nowrap; }
+</style>
+</head>
+<body>
+<main>
+  <h1>工作流运行：概览页与节点页统一成一个头部</h1>
+  <p class="sub">示意原型 · 头部照「当前节点页」那套（返回 + 阶段条）来做，两种视图共用同一个头部；动作按钮搬到头部，底栏只剩会话列表 / 查看快照 / 无人值守</p>
+
+  <div class="legend">
+    <div class="item"><span class="num n1">1</span>返回 + 阶段条（原节点页头部）→ 两种视图共用</div>
+    <div class="item"><span class="num n2">2</span>运行状态 + 提示（原概览状态条）→ 收到头部第二行</div>
+    <div class="item"><span class="num n3">3</span>动作命令（暂停/继续/取消/现在交接）→ 头部右侧</div>
+    <div class="item"><span class="num n4">4</span>底栏 → 只留会话列表、查看快照、无人值守</div>
+  </div>
+
+  <!-- ── 1. 概览 · 运行中 ── -->
+  <section class="board">
+    <div class="board-title">
+      <b>① 概览 · 运行中</b>
+      <span>返回箭头在概览页是占位（灰掉不可点），阶段条、状态行与节点页完全一致</span>
+      <span class="tag accent">统一头部</span>
+      <span class="tag danger">命令在头部</span>
+    </div>
+    <div class="panel">
+      <div class="head">
+        <div class="head-nav">
+          <span class="back-btn placeholder" aria-hidden="true">←</span>
+          <div class="stepper">
+            <div class="col">
+              <span class="chip" data-status="succeeded"><span class="dot"></span>甲</span>
+            </div>
+            <div class="col">
+              <span class="chip is-viewed" data-status="running"><span class="dot"></span>乙</span>
+            </div>
+            <div class="col">
+              <span class="chip" data-status="pending"><span class="dot"></span>丙</span>
+            </div>
+            <span class="loop"><span class="arr">↻</span>不通过 → 回到「甲」</span>
+          </div>
+          <div class="head-actions">
+            <button class="fbtn warn">暂停</button>
+            <button class="fbtn danger">取消运行</button>
+          </div>
+        </div>
+        <div class="head-status" data-tone="running">
+          <span class="sdot"></span><span class="st">运行中</span>
+          <span>· 第 1 轮</span>
+          <span>· 当前「乙」</span>
+          <span>· 成功 1 · 跳过 0 · 已暂停 0 · 待执行 1</span>
+        </div>
+      </div>
+      <div class="content">
+        <div class="tl">
+          <div class="tl-item">
+            <div class="tl-axis"><span class="tl-line empty"></span><span class="tl-dot ok"></span><span class="tl-line ok"></span></div>
+            <div class="tl-card ok">
+              <div class="tl-head"><span class="tl-name">甲</span><span class="tl-status ok">✓ 成功 · 1.2s</span><button class="tl-open">进入会话</button></div>
+              <div class="tl-body">- 本周接口联调已完成…</div>
+            </div>
+          </div>
+          <div class="tl-item">
+            <div class="tl-axis"><span class="tl-line ok"></span><span class="tl-dot warn"></span><span class="tl-line empty"></span></div>
+            <div class="tl-card running">
+              <div class="tl-head"><span class="tl-name">乙</span><span class="tl-status warn">运行中…</span></div>
+              <div class="tl-body">正在整理要点…</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="footer">
+        <button class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>会话列表</button>
+        <button class="pill ghost"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>查看快照</button>
+        <span class="spacer"></span>
+        <button class="pill ghost"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4"/><circle cx="9" cy="14" r="1"/><circle cx="15" cy="14" r="1"/></svg>交互式</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── 2. 概览 · 已暂停 ── -->
+  <section class="board">
+    <div class="board-title">
+      <b>② 概览 · 已暂停（等你处理）</b>
+      <span>提示横幅还是头部第二行下方那条；「继续」在头部右侧</span>
+      <span class="tag warn">已暂停</span>
+    </div>
+    <div class="panel">
+      <div class="head">
+        <div class="head-nav">
+          <span class="back-btn placeholder" aria-hidden="true">←</span>
+          <div class="stepper">
+            <div class="col">
+              <span class="chip" data-status="succeeded"><span class="dot"></span>甲</span>
+            </div>
+            <div class="col">
+              <span class="chip is-viewed" data-status="paused"><span class="dot"></span>乙</span>
+            </div>
+            <div class="col">
+              <span class="chip" data-status="pending"><span class="dot"></span>丙</span>
+            </div>
+          </div>
+          <div class="head-actions">
+            <button class="fbtn primary">继续</button>
+            <button class="fbtn danger">取消运行</button>
+          </div>
+        </div>
+        <div class="head-status" data-tone="waiting">
+          <span class="sdot"></span><span class="st">已暂停</span>
+          <span>· 第 1 轮</span>
+          <span>· 成功 1 · 跳过 0 · 已暂停 1 · 待执行 1</span>
+        </div>
+        <div class="head-hint waiting">
+          <span class="ico">ⓘ</span>
+          <span class="txt">已暂停 · 等你处理「乙」：超时</span>
+        </div>
+      </div>
+      <div class="content">
+        <div class="tl">
+          <div class="tl-item">
+            <div class="tl-axis"><span class="tl-line empty"></span><span class="tl-dot ok"></span><span class="tl-line ok"></span></div>
+            <div class="tl-card ok">
+              <div class="tl-head"><span class="tl-name">甲</span><span class="tl-status ok">✓ 成功 · 1.2s</span><button class="tl-open">进入会话</button></div>
+              <div class="tl-body">- 本周接口联调已完成…</div>
+            </div>
+          </div>
+          <div class="tl-item">
+            <div class="tl-axis"><span class="tl-line ok"></span><span class="tl-dot warn"></span><span class="tl-line empty"></span></div>
+            <div class="tl-card running">
+              <div class="tl-head"><span class="tl-name">乙</span><span class="tl-status warn">已暂停</span><button class="tl-open">去处理</button></div>
+              <div class="tl-body">超时</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="footer">
+        <button class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>会话列表</button>
+        <button class="pill ghost"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>查看快照</button>
+        <span class="spacer"></span>
+        <button class="pill ghost"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4"/><circle cx="9" cy="14" r="1"/><circle cx="15" cy="14" r="1"/></svg>交互式</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── 3. 节点视图 · 已暂停 ── -->
+  <section class="board">
+    <div class="board-title">
+      <b>③ 节点视图 · 已暂停（正在看「乙」）</b>
+      <span>就是原来那个头部，只多了：右侧命令按钮 + 第二行的运行状态。「现在交接」也并进右侧命令组</span>
+      <span class="tag warn">节点页</span>
+    </div>
+    <div class="panel">
+      <div class="head">
+        <div class="head-nav">
+          <button class="back-btn" title="返回全景">←</button>
+          <div class="stepper">
+            <div class="col">
+              <span class="chip" data-status="succeeded"><span class="dot"></span>甲</span>
+            </div>
+            <div class="col">
+              <span class="chip is-viewed" data-status="paused"><span class="dot"></span>乙</span>
+            </div>
+            <div class="col">
+              <span class="chip" data-status="pending"><span class="dot"></span>丙</span>
+            </div>
+          </div>
+          <div class="head-actions">
+            <button class="fbtn ghost">现在交接</button>
+            <button class="fbtn primary">继续</button>
+            <button class="fbtn danger">取消运行</button>
+          </div>
+        </div>
+        <div class="head-status" data-tone="waiting">
+          <span class="sdot"></span><span class="st">已暂停</span>
+          <span>· 第 1 轮</span>
+          <span>· 成功 1 · 跳过 0 · 已暂停 1 · 待执行 1</span>
+        </div>
+        <div class="head-hint waiting">
+          <span class="ico">ⓘ</span>
+          <span class="txt">这一步暂停了：超时。在下面输入框里回复它，或点「现在交接」</span>
+        </div>
+      </div>
+      <div class="content">
+        <div class="msg"><span class="who">乙</span><div class="bubble">这一页要点我按「接口联调 / 发布计划 / 风险点」三块排，可以吗？</div></div>
+        <div class="msg me"><span class="who">你</span><div class="bubble">可以，按这个来。</div></div>
+      </div>
+      <div class="composer">
+        <div class="box"><span>和这一步的专家说点什么…</span><span class="send">↑</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── 4. 节点视图 · 运行中 ── -->
+  <section class="board">
+    <div class="board-title">
+      <b>④ 节点视图 · 运行中（正在看「甲」，引擎停在「乙」）</b>
+      <span>提示横幅换成「你正在看这一步的会话；引擎现在停在「乙」」；命令仍是整条运行的</span>
+      <span class="tag">节点页</span>
+    </div>
+    <div class="panel">
+      <div class="head">
+        <div class="head-nav">
+          <button class="back-btn" title="返回全景">←</button>
+          <div class="stepper">
+            <div class="col">
+              <span class="chip is-viewed" data-status="succeeded"><span class="dot"></span>甲</span>
+            </div>
+            <div class="col">
+              <span class="chip" data-status="running"><span class="dot"></span>乙</span>
+            </div>
+            <div class="col">
+              <span class="chip" data-status="pending"><span class="dot"></span>丙</span>
+            </div>
+          </div>
+          <div class="head-actions">
+            <button class="fbtn warn">暂停</button>
+            <button class="fbtn danger">取消运行</button>
+          </div>
+        </div>
+        <div class="head-status" data-tone="running">
+          <span class="sdot"></span><span class="st">运行中</span>
+          <span>· 第 1 轮</span>
+          <span>· 当前「乙」</span>
+          <span>· 成功 1 · 跳过 0 · 已暂停 0 · 待执行 1</span>
+        </div>
+        <div class="head-hint">
+          <span class="ico">ⓘ</span>
+          <span class="txt">你正在看这一步的会话；引擎现在停在「乙」</span>
+        </div>
+      </div>
+      <div class="content">
+        <div class="msg"><span class="who">甲</span><div class="bubble">本周接口联调已完成，交接卡已提交到下一步。</div></div>
+      </div>
+      <div class="composer">
+        <div class="box"><span>这一步已经交接，要改请重新运行</span><span class="send" style="background:var(--border-strong)">↑</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── 5. 窄栏 ── -->
+  <section class="board">
+    <div class="board-title">
+      <b>⑤ 窄栏 / 手机</b>
+      <span>阶段条收成一行胶囊（同现在），命令按钮另起一行；状态行缩成一行</span>
+      <span class="tag">窄屏</span>
+    </div>
+    <div class="content" style="background:var(--bg-soft)">
+      <div class="narrow" style="background:var(--bg)">
+        <div class="mbar">
+          <button class="back-btn" title="返回全景">←</button>
+          <button class="mprog"><span class="dot"></span><b>第 2 / 3 阶段</b><span class="sub">乙</span><span style="margin-left:auto;color:var(--text-muted)">▾</span></button>
+        </div>
+        <div class="mcmds">
+          <button class="fbtn ghost">现在交接</button>
+          <button class="fbtn primary">继续</button>
+          <button class="fbtn danger">取消运行</button>
+        </div>
+        <div class="mstatus">● 已暂停 · 成功 1 · 跳过 0 · 已暂停 1 · 待执行 1</div>
+        <div class="content">
+          <div class="msg"><span class="who">乙</span><div class="bubble">这一页要点我按三块排，可以吗？</div></div>
+        </div>
+        <div class="composer"><div class="box"><span>和这一步的专家说点什么…</span><span class="send">↑</span></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── 6. 待开始 / 终态（只列差异） ── -->
+  <section class="board">
+    <div class="board-title"><b>⑥ 其它状态（差异只在右侧命令组）</b><span>头部结构完全不变</span></div>
+    <div class="classify">
+      <table>
+        <thead><tr><th>运行状态</th><th>头部右侧命令</th><th>第二行提示</th><th>底栏</th></tr></thead>
+        <tbody>
+          <tr><td>待开始 pending</td><td>取消运行</td><td>「这次要做什么？在下面的卡片里写好再点「开始运行」」</td><td>会话列表 · 查看快照 · 无人值守</td></tr>
+          <tr><td>运行中 running</td><td>暂停 · 取消运行</td><td>无（或「你正在看别的节点」）</td><td>同上</td></tr>
+          <tr><td>已暂停 paused</td><td>（节点页）现在交接 · 继续 · 取消运行<br>（概览）继续 · 取消运行</td><td>暂停原因横幅</td><td>同上</td></tr>
+          <tr><td>终态 succeeded / cancelled</td><td>无（按钮组不渲染）</td><td>无</td><td>会话列表 · 查看快照 · 无人值守（禁用）</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ── 7. 改动对照 ── -->
+  <section class="board">
+    <div class="board-title"><b>为什么这么改</b><span>两种视图的头部本来就是同一层信息，合成一个组件</span></div>
+    <div class="classify">
+      <table>
+        <thead><tr><th>东西</th><th>现在</th><th>改成</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>头部</td>
+            <td>概览 = 一条小字状态条（<code>.wf-run-statusbar</code>）；节点页 = 返回 + 阶段条 + 提示横幅（<code>WorkflowStageHeader</code>），两套长得不一样</td>
+            <td><b>一个头部组件</b>：第一行「返回 + 阶段条 + 右侧命令」，第二行「运行状态（状态点 + 状态 + 轮次 + 当前节点 + 进度明细）」，下面按需一条提示横幅。概览页没有「返回」——箭头位置留空/灰掉，布局不跳</td>
+          </tr>
+          <tr>
+            <td>命令按钮</td>
+            <td>在底栏（<code>WorkflowRunFooter</code>）最右：继续 / 暂停 / 取消运行；「现在交接」单独在提示横幅右端</td>
+            <td>全部搬到头部第一行右侧，按「轻→重」排：现在交接（ghost）→ 继续（primary）/ 暂停（warn）→ 取消运行（danger）。同一时间只会出现其中一个主命令</td>
+          </tr>
+          <tr>
+            <td>运行状态信息</td>
+            <td>只在概览页的状态条里有；进了节点页就看不到整条运行的状态了</td>
+            <td>头部第二行，两种视图都有；节点页顺带能看出整条运行在跑还是停了</td>
+          </tr>
+          <tr>
+            <td>底栏</td>
+            <td>会话列表 + 查看快照 + 无人值守 + 继续/暂停/取消（挤一排）</td>
+            <td>只留：会话列表 · 查看快照 · 无人值守（模式 chip 靠右）。概览页才有底栏；节点页的底部是聊天输入栏（自带会话列表胶囊）</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+</body>
+</html>

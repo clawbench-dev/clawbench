@@ -22,7 +22,7 @@
              published. Disabled while no directory is shared — the endpoint
              answers 403 and the click would look broken. -->
         <button
-          class="webdav-icon-btn"
+          class="icon-btn"
           type="button"
           data-webdav-open
           :disabled="!sharedRoot"
@@ -33,7 +33,7 @@
           <ExternalLink :size="14" />
         </button>
         <button
-          class="webdav-icon-btn"
+          class="icon-btn"
           type="button"
           :title="t('common.copy')"
           :aria-label="t('settings.items.webdavCopyAddress')"
@@ -51,7 +51,7 @@
       <span class="webdav-chip webdav-chip--dashed">{{ t('settings.items.webdavFixed') }}</span>
       <div class="webdav-field-actions">
         <button
-          class="webdav-icon-btn"
+          class="icon-btn"
           type="button"
           :title="t('common.copy')"
           :aria-label="t('settings.items.webdavCopyUsername')"
@@ -83,7 +83,7 @@
       <div class="webdav-field-actions">
         <button
           v-if="hasPassword"
-          class="webdav-icon-btn"
+          class="icon-btn"
           type="button"
           :title="revealed ? t('settings.items.webdavHidePassword') : t('settings.items.webdavRevealPassword')"
           :aria-label="revealed ? t('settings.items.webdavHidePassword') : t('settings.items.webdavRevealPassword')"
@@ -95,7 +95,7 @@
         </button>
         <button
           v-if="hasPassword"
-          class="webdav-icon-btn"
+          class="icon-btn"
           type="button"
           :title="t('common.copy')"
           :aria-label="t('settings.items.webdavCopyPassword')"
@@ -105,7 +105,7 @@
           <Copy :size="14" />
         </button>
         <button
-          class="webdav-icon-btn"
+          class="icon-btn"
           type="button"
           data-webdav-edit
           :title="t('settings.items.webdavEditPassword')"
@@ -370,37 +370,6 @@ onMounted(loadStatus)
   font-size: var(--font-size-xs);
   line-height: 1.5;
   color: var(--text-hint);
-}
-
-/* Compact icon button used by 打开 and 修改: same footprint as the copy button
-   so the three value rows stay the same height. */
-.webdav-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(26 * var(--dp));
-  height: calc(26 * var(--dp));
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: background-color var(--duration-base), color var(--duration-base);
-}
-@media (hover: hover) {
-  .webdav-icon-btn:hover:not(:disabled) {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-}
-.webdav-icon-btn:disabled {
-  opacity: var(--opacity-muted);
-  cursor: not-allowed;
-}
-.webdav-icon-btn:focus-visible {
-  outline: 2px solid var(--accent-color);
-  outline-offset: 1px;
 }
 
 .webdav-chip {

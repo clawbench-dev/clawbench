@@ -79,13 +79,13 @@ describe('TaskFormPage email trigger', () => {
   it('offers three trigger modes and marks the active one', async () => {
     const wrapper = mountForm()
     await flushPromises()
-    const buttons = wrapper.findAll('.preset-btn')
+    const buttons = wrapper.findAll('[data-role="preset"]')
     const labels = buttons.map((b) => b.text())
     expect(labels).toContain('Schedule')
     expect(labels).toContain('Event')
     expect(labels).toContain('Email')
     const emailBtn = buttons.find((b) => b.text() === 'Email')!
-    expect(emailBtn.classes()).toContain('active')
+    expect(emailBtn.classes()).toContain('fbtn-primary')
   })
 
   it('loads mailboxes and renders the gate inputs', async () => {
@@ -123,7 +123,7 @@ describe('TaskFormPage email trigger', () => {
   it('switches back to the cron form when Schedule is clicked', async () => {
     const wrapper = mountForm()
     await flushPromises()
-    const schedule = wrapper.findAll('.preset-btn').find((b) => b.text() === 'Schedule')!
+    const schedule = wrapper.findAll('[data-role="preset"]').find((b) => b.text() === 'Schedule')!
     await schedule.trigger('click')
     expect(formRef.value.triggerMode).toBe('cron')
     await flushPromises()

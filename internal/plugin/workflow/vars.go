@@ -72,7 +72,8 @@ func resolvePrompt(tpl string, r varResolver) (string, error) {
 	out := resolvePromptTimeVars(tpl, r)
 	out = resolvePromptRunVars(out, r)
 	if bad := missingStepRefs(out, r); len(bad) > 0 {
-		return "", fmt.Errorf("提示词引用了不存在的节点：%s", strings.Join(bad, ", "))
+		// 只回节点 id：外面包成「原因代码:细节」，界面按语言翻成整句。
+		return "", fmt.Errorf("%s", strings.Join(bad, ", "))
 	}
 	out = replaceStepVars(out, r)
 	if strings.TrimSpace(r.manual) != "" && !strings.Contains(out, r.manual) {

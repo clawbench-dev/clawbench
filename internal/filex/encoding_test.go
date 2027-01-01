@@ -166,9 +166,8 @@ func TestDetectEncoding_WholeFileAndWindowAgree(t *testing.T) {
 	pre = append(pre, '\n')
 	gb, err := EncodeText("这是中文内容，用来测试窗口嗅探。\n", "GBK")
 	require.NoError(t, err)
-	full := make([]byte, 0, len(pre)+len(gb))
-	full = append(full, pre...)
-	full = append(full, gb...)
+	pre = append(pre, gb...)
+	full := pre
 	assert.Equal(t, DetectEncoding(full), DetectEncoding(full[:EncodingSniffSize]))
 }
 
@@ -202,6 +201,8 @@ func TestTrimIncompleteRune(t *testing.T) {
 	// sniff window is not mistaken for invalid UTF-8.
 	full := []byte("你好")
 	assert.Equal(t, []byte("你"), trimIncompleteRune(full[:len(full)-1]))
+	// Three trailing continuation bytes: no rune start in the tail, returned as is.
+	assert.Equal(t, []byte{0x80, 0x80, 0x80}, trimIncompleteRune([]byte{0x80, 0x80, 0x80}))
 }
 
 func TestUTF8LooksValid_EmptyIsValid(t *testing.T) {

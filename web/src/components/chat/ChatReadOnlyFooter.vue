@@ -15,6 +15,7 @@
       :chat-unread-count="chatUnreadCount"
       :chat-running="chatRunning"
       show-label
+      size="lg"
       @open="emit('open-session-list')"
     />
     <div class="chat-readonly-footer-actions">
@@ -25,7 +26,7 @@
         <span class="tip-anchor" v-tip="continueTip">
           <button
             type="button"
-            class="fbtn fbtn-primary"
+            class="fbtn fbtn--lg fbtn-primary"
             data-action="chat-readonly-continue"
             :disabled="!canContinue || continuing"
             @click="emit('continue')"
@@ -36,7 +37,7 @@
         <button
           v-if="taskId && !isWideScreen"
           type="button"
-          class="fbtn"
+          class="fbtn fbtn--lg"
           data-action="chat-readonly-back-to-task"
           @click="emit('back-to-task')"
         >
@@ -48,14 +49,14 @@
       <template v-else>
         <button
           type="button"
-          class="fbtn fbtn-primary"
+          class="fbtn fbtn--lg fbtn-primary"
           data-action="chat-readonly-resume"
           :disabled="resuming"
           @click="emit('resume')"
         >{{ resuming ? t('common.loading') : t('chat.readOnly.resume') }}</button>
         <button
           type="button"
-          class="fbtn fbtn-danger"
+          class="fbtn fbtn--lg fbtn-danger"
           data-action="chat-readonly-destroy"
           :disabled="destroying"
           @click="emit('destroy')"

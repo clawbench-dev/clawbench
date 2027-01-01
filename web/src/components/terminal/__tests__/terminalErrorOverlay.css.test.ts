@@ -71,7 +71,7 @@ describe('terminal error overlay shares the app-wide failure shape', () => {
     // `fbtn-primary` marks the one main action.
     expect(terminalPanel).not.toContain('terminal-reconnect-btn')
     expect(terminalPanel).toMatch(
-      /class="fbtn fbtn-primary" data-action="terminal-reconnect"/,
+      /class="fbtn fbtn--lg fbtn-primary" data-action="terminal-reconnect"/,
     )
     // The panel draws its own pills, so it loads their stylesheet instead of
     // leaning on some other panel happening to be mounted.

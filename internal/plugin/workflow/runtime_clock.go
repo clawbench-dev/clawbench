@@ -83,8 +83,13 @@ func activeElapsed(state *runState, now time.Time) time.Duration {
 }
 
 // runTimedOut 报告运行是否已超过总时长上限。
-func runTimedOut(state *runState, now time.Time) bool {
+//
+// 上限取流程级的 runTimeoutMin（graph 传进来，0 = 跟随全局设置）。
+func runTimedOut(state *runState, now time.Time, graph *Graph) bool {
 	limit := settings().RunTimeout
+	if graph != nil && graph.RunTimeoutMin > 0 {
+		limit = time.Duration(graph.RunTimeoutMin) * time.Minute
+	}
 	if limit <= 0 {
 		return false
 	}

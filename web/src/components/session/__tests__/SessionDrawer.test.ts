@@ -165,7 +165,7 @@ describe('SessionDrawer', () => {
     it('renders a pin button and emits pin on click', async () => {
       const wrapper = mountDrawer()
       await nextTick()
-      const pin = wrapper.find('.header-action-btn[data-action="pin"]')
+      const pin = wrapper.find('[data-action="pin"]')
       expect(pin.exists()).toBe(true)
       await pin.trigger('click')
       expect(wrapper.emitted('pin')).toBeTruthy()
@@ -175,7 +175,7 @@ describe('SessionDrawer', () => {
       wideScreen.isWideScreen.value = false
       const wrapper = mountDrawer()
       await nextTick()
-      expect(wrapper.find('.header-action-btn[data-action="pin"]').exists()).toBe(false)
+      expect(wrapper.find('[data-action="pin"]').exists()).toBe(false)
     })
   })
 

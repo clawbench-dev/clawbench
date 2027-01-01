@@ -108,7 +108,7 @@ describe('QuickSendDrawer', () => {
 
   it('opens edit modal when add button is triggered', async () => {
     const wrapper = mountDrawer()
-    const addBtn = wrapper.find('.create-btn[title="chat.quickSend.addItem"]')
+    const addBtn = wrapper.find('.bs-header-actions [title="chat.quickSend.addItem"]')
     expect(addBtn.exists()).toBe(true)
     await addBtn.trigger('click')
     expect(wrapper.find('.qs-edit-modal-stub').exists()).toBe(true)
@@ -116,7 +116,7 @@ describe('QuickSendDrawer', () => {
 
   it('renders add, more and clusters buttons in header', () => {
     const wrapper = mountDrawer()
-    const buttons = wrapper.findAll('.create-btn')
+    const buttons = wrapper.findAll('.bs-header-actions .icon-btn')
     expect(buttons.length).toBe(3)
   })
 

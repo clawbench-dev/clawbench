@@ -516,3 +516,57 @@ func TestOpenNoOwnerIgnoresRunningTurn(t *testing.T) {
 		t.Fatalf("card should still be pending, got %+v", got)
 	}
 }
+
+// A producer that passes a hidden connection-binding row (a workflow NODE row,
+// a group member row) must not leave the card on that row: the dialog only pops
+// in the session it was opened in, and the card_pending notification deep-links
+// to it. Open resolves it through the installed timeline mapping, and every
+// lookup accepts either id.
+func TestOpenMapsHiddenRowToTimelineSession(t *testing.T) {
+	r := NewRegistry()
+	SetTimelineSessionResolver(func(sid string) string {
+		if sid == "node-row" {
+			return "run-session"
+		}
+		return sid
+	})
+	t.Cleanup(func() { SetTimelineSessionResolver(nil) })
+
+	cardID, ch, err := r.Open(OpenRequest{
+		SessionID: "node-row",
+		CardID:    "c1",
+		Tag:       "confirm",
+		Title:     "删除任务",
+		Channel:   "waiter",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The card lives on the timeline session, and remembers the row that opened it.
+	got := r.PendingBySession("run-session")
+	if len(got) != 1 || got[0].CardID != cardID {
+		t.Fatalf("card must be listed under the timeline session, got %+v", got)
+	}
+	if got[0].SessionID != "run-session" || got[0].SourceSessionID != "node-row" {
+		t.Fatalf("card session = %q, source = %q", got[0].SessionID, got[0].SourceSessionID)
+	}
+	// Lookups accept the hidden row too (the answer endpoint may carry either):
+	// it resolves to the same timeline session, so it lists the same card.
+	if got := r.PendingBySession("node-row"); len(got) != 1 || got[0].CardID != cardID {
+		t.Fatalf("PendingBySession(node-row) must resolve to the timeline session, got %+v", got)
+	}
+	if _, ok := r.Pending("node-row", cardID); !ok {
+		t.Fatal("Pending(node-row) must find the card")
+	}
+	if err := r.Settle("node-row", cardID, []model.CardAnswer{{ID: "decision", Selected: []string{"allow"}}}); err != nil {
+		t.Fatalf("Settle via the hidden row must settle the card: %v", err)
+	}
+	select {
+	case out := <-ch:
+		if out.State != StateSettled {
+			t.Fatalf("outcome state = %q, want settled", out.State)
+		}
+	default:
+		t.Fatal("settling must deliver an outcome")
+	}
+}

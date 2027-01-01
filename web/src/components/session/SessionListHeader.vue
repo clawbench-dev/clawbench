@@ -20,14 +20,14 @@
       <!-- Create is the row's primary action, so it leads the row: the buttons
            stay in DOM order and ActionBar folds from the tail, which means the
            first button is the one that survives when the header gets narrow. -->
-      <button class="header-action-btn is-primary" data-action="create" @click.stop="$emit('create')" :title="t('session.newSession')">
+      <button class="is-primary" data-action="create" @click.stop="$emit('create')" :title="t('session.newSession')">
         <Plus :size="16" />
       </button>
-      <button class="header-action-btn" data-action="search" @click.stop="$emit('open-search')" :title="t('sessionSearch.title')">
+      <button data-action="search" @click.stop="$emit('open-search')" :title="t('sessionSearch.title')">
         <Search :size="16" />
       </button>
       <template v-if="pinned">
-        <RefreshButton :size="16" class="header-action-btn" data-action="refresh" :loading="refreshing" :disabled="refreshing" :title="t('session.refresh')" @click.stop="triggerRefresh">
+        <RefreshButton :size="16" data-action="refresh" :loading="refreshing" :disabled="refreshing" :title="t('session.refresh')" @click.stop="triggerRefresh">
         </RefreshButton>
       </template>
       <!-- Trailing slot: hosts put the sidebar pin/close toggle here so it is the
@@ -125,33 +125,3 @@ const { t } = useI18n()
 
 </style>
 
-<style>
-/* Shared session-list header action buttons — unscoped so the same styling
-   applies to buttons injected into the #actions slot by parents (e.g. the
-   sidebar's unpin/close buttons and the drawer's pin button), which are
-   rendered by the parent component, not by this one. */
-/* Size, radius, colour, hover AND the gap between buttons come from the shared
-   ActionBar row rules (size="bar"). The row is a utility row (search / create /
-   refresh / pin / close) and stays neutral, with one deliberate exception:
-     - `is-primary` marks the single create entry (the "+"), the one action the
-       row wants to stand out — the same marking the task and proxy headers use.
-   Painting any other button of the row in the accent is what this rule forbids:
-   the accent used to make one or two utilities read as a different kind of
-   control. The sidebar's pin/close button used to carry an accent tint as a
-   "toggled on" state; it is a plain utility action like refresh, so it stays
-   neutral now.
-
-   This block used to add `margin-left: var(--space-3)` as well, which stacked on
-   top of the bar's own 8px gap: the row measured 14px between buttons, and it
-   got worse when the labels appeared (each button also gained 8px of side
-   padding, so the visual gap read as even wider). The bar owns the spacing —
-   nothing here should repeat it. */
-.header-action-btn {
-  border: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-</style>

@@ -11,7 +11,7 @@
            record (the live row) leads straight back. The hardware back gesture
            already did this, which left desktop hosts with no way out at all. -->
       <button
-        class="live-panel__back"
+        class="icon-btn icon-btn--lg live-panel__back"
         type="button"
         :title="t('meeting.stage.back')"
         :aria-label="t('meeting.stage.back')"
@@ -41,7 +41,7 @@
            control — the same pair a chat message's quote button has. -->
       <button
         v-if="share.token.value"
-        class="live-panel__quote"
+        class="icon-btn icon-btn--lg live-panel__quote"
         type="button"
         :title="t('meeting.stage.quote')"
         :aria-label="t('meeting.stage.quote')"
@@ -336,7 +336,7 @@
             <span v-if="shots.lost.value > 0" class="live-shot-bar__lost">
               {{ t('meeting.shots.lost', { n: shots.lost.value }) }}
             </span>
-            <button class="meeting-text-btn live-shot-bar__toggle" type="button" data-role="shots-toggle"
+            <button class="text-btn live-shot-bar__toggle" type="button" data-role="shots-toggle"
               @click="onToggleShots(!shotsOn)">
               {{ shotsOn ? t('meeting.shots.pause') : t('meeting.shots.resume') }}
             </button>
@@ -429,7 +429,7 @@
          in — a host who is presenting should not have to open a setup tab to
          draw on the picture. -->
     <div v-if="share.state.value === 'publishing'" class="meeting-footer" data-role="stage-footer">
-      <button class="fbtn fbtn-danger" type="button" data-action="panel-end" @click="onStop">
+      <button class="fbtn fbtn--lg fbtn-danger" type="button" data-action="panel-end" @click="onStop">
         <PhoneOff :size="14" />{{ t('meeting.stage.end') }}
       </button>
       <span class="live-panel__spacer" />
@@ -439,7 +439,7 @@
            grab and the button could only upload a blank frame. -->
       <button
         v-if="shotsOn && shotSourceReady"
-        class="fbtn"
+        class="fbtn fbtn--lg"
         type="button"
         data-action="shot-now"
         @click="captureShot"
@@ -451,7 +451,7 @@
            current capture rather than a type chosen at creation. -->
       <button
         v-if="hasScreen"
-        class="fbtn"
+        class="fbtn fbtn--lg"
         :class="{ 'fbtn-primary': isAnnotating }"
         type="button"
         data-action="annotate"
@@ -467,7 +467,7 @@
            filled dot and the elapsed time while it runs. -->
       <button
         v-if="canRecord"
-        class="fbtn live-rec-btn"
+        class="fbtn fbtn--lg live-rec-btn"
         :class="{ 'fbtn-primary': recording }"
         type="button"
         data-action="record"
@@ -565,9 +565,6 @@ import '@/assets/meeting-panel.css'
 // The footer's pills: this panel is not inside ModalDialog, so it loads the
 // shared footer-button sheet itself.
 import '@/assets/modal-footer-btn.css'
-// The shot bar's toggle is the same word-level action as the post-meeting
-// artifact bar, so both wear the shared text button.
-import '@/assets/meeting-text-btn.css'
 
 const emit = defineEmits<{ ended: [token: string]; back: [] }>()
 /**
@@ -1966,53 +1963,20 @@ watch(
 }
 
 
-/* Same geometry as the record view's `.meeting-icon-btn`, so the two headers
-   read as one family. No negative margin: the section glyph now sits in the
-   header's own flow before this button, so the back button starts where the
-   header content starts. */
+/* Shape, size and hover come from `.icon-btn--lg` (the same 28dp square as
+   the record view's back button). No negative margin: the section glyph now
+   sits in the header's own flow before this button. */
 .live-panel__back {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(26 * var(--dp));
-  height: calc(26 * var(--dp));
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-sm, 4px);
-  background: transparent;
   color: var(--text-secondary, #666);
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background var(--duration-fast, 0.1s) ease, color var(--duration-fast, 0.1s) ease;
 }
-@media (hover: hover) {
-  .live-panel__back:hover { background: color-mix(in srgb, var(--text-primary) 12%, transparent); color: var(--text-primary); }
-}
-.live-panel__back:active { transform: scale(0.92); }
 
-/* Quote-into-chat, pinned to the header's right edge. Same 26px square as the
-   back button so the two ends of the bar match; `margin-left: auto` is what
-   pushes it past the live badge. */
+/* Quote-into-chat, pinned to the header's right edge. Shape/size/hover come
+   from `.icon-btn--lg`; `margin-left: auto` is what pushes it past the live
+   badge. */
 .live-panel__quote {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(26 * var(--dp));
-  height: calc(26 * var(--dp));
-  padding: 0;
   margin-left: auto;
-  border: none;
-  border-radius: var(--radius-sm, 4px);
-  background: transparent;
   color: var(--text-secondary, #666);
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background var(--duration-fast, 0.1s) ease, color var(--duration-fast, 0.1s) ease;
 }
-@media (hover: hover) {
-  .live-panel__quote:hover { background: color-mix(in srgb, var(--text-primary) 12%, transparent); color: var(--text-primary); }
-}
-.live-panel__quote:active { transform: scale(0.92); }
 
 .live-panel__title {
   font-size: var(--font-size-md);
@@ -2134,9 +2098,9 @@ watch(
 /*
  * The toggle used to carry `meeting-link`, a class scoped to MeetingDetail —
  * here nothing styled it, so the UA's filled gray rectangle sat in the corner
- * of a quiet 11px line and read as a foreign control. It now wears the same
- * text button as the post-meeting artifact bar (assets/meeting-text-btn.css);
- * this rule only pins it to the right edge.
+ * of a quiet 11px line and read as a foreign control. It now wears the shared
+ * `.text-btn` (css/components.css) like the post-meeting artifact bar; this
+ * rule only pins it to the right edge.
  */
 .live-shot-bar__toggle {
   margin-left: auto;

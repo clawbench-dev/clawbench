@@ -15,10 +15,10 @@
         <span v-if="collections.length" class="kb-count">{{ t('kb.count', { count: collections.length }) }}</span>
       </div>
       <ActionBar class="kb-header-actions" mode="menu" align="end" size="header" v-tip>
-        <button class="header-btn is-primary" type="button" data-action="kb-new" :title="t('kb.newCollection')" @click="openCreate">
+        <button class="is-primary" type="button" data-action="kb-new" :title="t('kb.newCollection')" @click="openCreate">
           <Plus :size="15" />
         </button>
-        <RefreshButton class="header-btn" :loading="loadingCollections" :disabled="loadingCollections" :title="t('kb.refresh')" @click="refresh(split)">
+        <RefreshButton :loading="loadingCollections" :disabled="loadingCollections" :title="t('kb.refresh')" @click="refresh(split)">
         </RefreshButton>
       </ActionBar>
     </div>
@@ -66,7 +66,7 @@
               <option value="hybrid">{{ t('kb.modeHybrid') }}</option>
               <option value="fts">{{ t('kb.modeFts') }}</option>
             </select>
-            <button class="header-btn" type="button" data-action="kb-search" :disabled="searching || !searchQuery.trim()" @click="onSearchEnter">
+            <button class="icon-btn" type="button" data-action="kb-search" :disabled="searching || !searchQuery.trim()" @click="onSearchEnter">
               <Search :size="14" />
             </button>
           </div>
@@ -104,7 +104,7 @@
               :desc="t('kb.emptyCollectionsDesc')"
             >
               <template #action>
-                <button class="fbtn fbtn-primary" type="button" @click="openCreate">
+                <button class="fbtn fbtn--lg fbtn-primary" type="button" @click="openCreate">
                   <Plus :size="15" />
                   <span>{{ t('kb.newCollection') }}</span>
                 </button>
@@ -235,35 +235,34 @@
                 </div>
 
                 <ActionBar v-if="!selectMode" class="kb-main-actions" mode="menu" align="start" size="bar" v-tip>
-                  <button class="header-btn is-primary" type="button" data-action="kb-add" :title="t('kb.addFile')" @click="openAdd">
+                  <button class="is-primary" type="button" data-action="kb-add" :title="t('kb.addFile')" @click="openAdd">
                     <Plus :size="15" />
                   </button>
-                  <button class="header-btn" type="button" data-action="kb-paste-text" :title="t('kb.pasteTitle')" @click="openText">
+                  <button type="button" data-action="kb-paste-text" :title="t('kb.pasteTitle')" @click="openText">
                     <ClipboardPaste :size="14" />
                   </button>
-                  <button class="header-btn" type="button" data-action="kb-add-url" :title="t('kb.urlTitle')" @click="addFromURL">
+                  <button type="button" data-action="kb-add-url" :title="t('kb.urlTitle')" @click="addFromURL">
                     <Link2 :size="14" />
                   </button>
-                  <button class="header-btn" type="button" data-action="kb-edit-collection" :title="t('kb.editCollection')" @click="openEdit">
+                  <button type="button" data-action="kb-edit-collection" :title="t('kb.editCollection')" @click="openEdit">
                     <Pencil :size="14" />
                   </button>
-                  <button class="header-btn" type="button" data-action="kb-select-mode" :title="t('kb.select')" @click="enterSelectMode">
+                  <button type="button" data-action="kb-select-mode" :title="t('kb.select')" @click="enterSelectMode">
                     <ListChecks :size="14" />
                   </button>
-                  <button class="header-btn" type="button" data-action="kb-reindex-collection" :title="t('kb.reindex')" @click="reindexCurrent">
+                  <button type="button" data-action="kb-reindex-collection" :title="t('kb.reindex')" @click="reindexCurrent">
                     <RotateCw :size="14" />
                   </button>
-                  <button class="header-btn is-danger" type="button" data-action="kb-delete-collection" :title="t('kb.deleteCollection')" @click="removeCurrent">
+                  <button class="is-danger" type="button" data-action="kb-delete-collection" :title="t('kb.deleteCollection')" @click="removeCurrent">
                     <Trash2 :size="14" />
                   </button>
                 </ActionBar>
 
                 <ActionBar v-else class="kb-main-actions" mode="menu" align="start" size="bar" v-tip>
-                  <button class="header-btn" type="button" data-action="kb-select-all" :title="t('kb.selectAll')" @click="toggleSelectAll">
+                  <button type="button" data-action="kb-select-all" :title="t('kb.selectAll')" @click="toggleSelectAll">
                     <ListChecks :size="14" />
                   </button>
                   <button
-                    class="header-btn"
                     type="button"
                     data-action="kb-select-move"
                     :title="t('kb.move')"
@@ -273,7 +272,6 @@
                     <FolderInput :size="14" />
                   </button>
                   <button
-                    class="header-btn"
                     type="button"
                     data-action="kb-select-reindex"
                     :title="t('kb.reindex')"
@@ -283,7 +281,7 @@
                     <RotateCw :size="14" />
                   </button>
                   <button
-                    class="header-btn is-danger"
+                    class="is-danger"
                     type="button"
                     data-action="kb-select-delete"
                     :title="t('common.delete')"
@@ -292,7 +290,7 @@
                   >
                     <Trash2 :size="14" />
                   </button>
-                  <button class="header-btn" type="button" data-action="kb-select-cancel" :title="t('common.cancel')" @click="exitSelectMode">
+                  <button type="button" data-action="kb-select-cancel" :title="t('common.cancel')" @click="exitSelectMode">
                     <X :size="14" />
                   </button>
                 </ActionBar>
@@ -360,7 +358,7 @@
                   :desc="t('kb.emptyDocumentsDesc')"
                 >
                   <template #action>
-                    <button class="fbtn fbtn-primary" type="button" @click="openAdd">
+                    <button class="fbtn fbtn--lg fbtn-primary" type="button" @click="openAdd">
                       <Plus :size="15" />
                       <span>{{ t('kb.addFile') }}</span>
                     </button>
@@ -512,8 +510,8 @@
       </div>
 
       <template #footer>
-        <button class="fbtn" type="button" @click="formOpen = false">{{ t('common.cancel') }}</button>
-        <button class="fbtn fbtn-primary" type="button" :disabled="formSaving" @click="submitForm">
+        <button class="fbtn fbtn--lg" type="button" @click="formOpen = false">{{ t('common.cancel') }}</button>
+        <button class="fbtn fbtn--lg fbtn-primary" type="button" :disabled="formSaving" @click="submitForm">
           {{ formSaving ? t('common.loading') : formMode === 'create' ? t('kb.create') : t('kb.save') }}
         </button>
       </template>
@@ -551,8 +549,8 @@
         <div v-if="textError" class="form-error kb-form-error" role="alert">{{ textError }}</div>
       </div>
       <template #footer>
-        <button class="fbtn" type="button" @click="textOpen = false">{{ t('common.cancel') }}</button>
-        <button class="fbtn fbtn-primary" type="button" :disabled="textSaving" @click="submitText">
+        <button class="fbtn fbtn--lg" type="button" @click="textOpen = false">{{ t('common.cancel') }}</button>
+        <button class="fbtn fbtn--lg fbtn-primary" type="button" :disabled="textSaving" @click="submitText">
           {{ textSaving ? t('common.loading') : t('kb.pasteConfirm') }}
         </button>
       </template>
@@ -1857,18 +1855,6 @@ defineExpose({
 
 .kb-header-actions {
   flex: 1 1 auto;
-}
-
-/* Only what the shared ActionBar row rules do NOT set. `display: flex` is one
-   of them and it is not optional: a <button> defaults to inline-block, so the
-   icon and the label line up on the text baseline and the icon sits visibly
-   high next to the word once the bar is wide enough to show labels. */
-.header-btn {
-  border: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .kb-body {

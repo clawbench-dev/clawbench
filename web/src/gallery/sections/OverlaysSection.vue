@@ -27,8 +27,8 @@
           <p v-if="modal === 'wide'">这一档用于 diff、代码、表格等需要更多横向空间的内容。</p>
         </div>
         <template #footer>
-          <button class="fbtn" @click="modal = ''">取消</button>
-          <button class="fbtn fbtn-primary" @click="modal = ''">确认</button>
+          <button class="fbtn fbtn--lg" @click="modal = ''">取消</button>
+          <button class="fbtn fbtn--lg fbtn-primary" @click="modal = ''">确认</button>
         </template>
       </ModalDialog>
     </DemoCard>
@@ -53,8 +53,8 @@
           <p>抽屉内容区同样不带内边距。</p>
         </div>
         <template #footer>
-          <button class="fbtn" @click="sheet = false">取消</button>
-          <button class="fbtn fbtn-primary" @click="sheet = false">完成</button>
+          <button class="fbtn fbtn--lg" @click="sheet = false">取消</button>
+          <button class="fbtn fbtn--lg fbtn-primary" @click="sheet = false">完成</button>
         </template>
       </BottomSheet>
       <BottomSheet :open="sheetWide" title="宽抽屉" size="wide" auto @close="sheetWide = false">

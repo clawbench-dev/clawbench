@@ -2,7 +2,7 @@
   <div class="meeting-panel">
     <div class="meeting-header">
       <span class="panel-header-icon" aria-hidden="true"><component :is="MEETING_ICON" :size="16" /></span>
-      <button class="meeting-icon-btn" type="button" :title="t('common.back')" data-action="meeting-create-back" @click="emit('back')">
+      <button class="icon-btn icon-btn--lg" type="button" :title="t('common.back')" data-action="meeting-create-back" @click="emit('back')">
         <ArrowLeft :size="14" />
       </button>
       <span class="meeting-header__title">{{ t('meeting.create.title') }}</span>
@@ -242,7 +242,7 @@
             <div class="meeting-more__row" data-role="meeting-relay-section">
               <span class="meeting-subsection">{{ t('meeting.create.relay') }}</span>
               <button
-                class="meeting-text-btn"
+                class="text-btn"
                 type="button"
                 data-action="meeting-relay-settings"
                 @click="emit('relaySettings')"
@@ -346,9 +346,9 @@
     </div>
 
     <div class="meeting-footer">
-      <button class="fbtn" type="button" @click="emit('back')">{{ t('common.cancel') }}</button>
+      <button class="fbtn fbtn--lg" type="button" @click="emit('back')">{{ t('common.cancel') }}</button>
       <button
-        class="fbtn fbtn-primary"
+        class="fbtn fbtn--lg fbtn-primary"
         type="button"
         data-action="meeting-start"
         :disabled="!canStart"
@@ -412,9 +412,6 @@ import '@/assets/meeting-panel.css'
 // The section / field / hint / checkbox primitives, shared with the running
 // meeting's 会议管理 tab so one form has one look.
 import '@/assets/meeting-form.css'
-// The relay heading's word-level action (配置媒体转发服务) — the meeting views'
-// shared inline text button.
-import '@/assets/meeting-text-btn.css'
 
 const props = defineProps<{ active?: boolean }>()
 const emit = defineEmits<{ back: []; started: []; relaySettings: [] }>()
@@ -860,7 +857,7 @@ watch(
 <style scoped>
 .meeting-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; background: var(--panel-page-bg); }
 
-/* .meeting-header / __title / __spacer / .meeting-icon-btn / .meeting-body /
+/* .meeting-header / __title / __spacer / .meeting-body /
    .meeting-footer live in assets/meeting-panel.css (shared by all five meeting
    screens). This form page only widens the body via `.meeting-body--form`. */
 /* .meeting-section / .meeting-input / .meeting-hint / .meeting-check /

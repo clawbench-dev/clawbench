@@ -60,10 +60,9 @@ func deliverScheduledToNodeSession(sessionID, content string, files []model.File
 	if err != nil {
 		return service.ScheduledReasonSessionMissing
 	}
-	// 那次执行已经结束（成功 / 失败 / 跳过 / 中断）就不再复活它；
-	// 整条运行已终态时同理（节点行可能残留 running）。
-	if NodeStatus(status).IsFinished() || NodeStatus(status) == NodeInterrupted ||
-		RunStatus(runStatus).IsTerminal() {
+	// 那次执行已经结束（成功 / 跳过）就不再复活它；整条运行已终态时同理
+	// （节点行可能残留 running）。已暂停（paused）的那一步还能聊，所以放行。
+	if NodeStatus(status).IsFinished() || RunStatus(runStatus).IsClosed() {
 		return service.ScheduledReasonNodeExecutionEnded
 	}
 	// 真正跑那一轮 AI 是阻塞的（节点超时默认 1800s）：异步做，别卡住调度
@@ -138,7 +137,7 @@ func startTaskRun(req service.WorkflowTaskRequest) (service.WorkflowTaskStart, e
 	}, nil
 }
 
-// findWaitingNodeForSession 找这条节点会话对应的、正在等回答的那次节点执行。
+// findWaitingNodeForSession 找这条节点会话对应的、停在已暂停的那次节点执行。
 func findWaitingNodeForSession(sessionID string) (runID, nodeID string, ok bool) {
 	if !dbReady() {
 		return "", "", false
@@ -148,8 +147,8 @@ func findWaitingNodeForSession(sessionID string) (runID, nodeID string, ok bool)
 		   FROM workflow_run_nodes n
 		   JOIN workflow_runs r ON r.id = n.run_id
 		  WHERE n.session_id = ?
-		    AND n.status = 'waiting_input'
-		    AND r.status = 'waiting_input'
+		    AND n.status = 'paused'
+		    AND r.status IN ('paused','cancelled')
 		  ORDER BY n.started_at DESC LIMIT 1`,
 		sessionID,
 	).Scan(&runID, &nodeID)

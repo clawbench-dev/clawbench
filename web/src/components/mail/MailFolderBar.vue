@@ -96,11 +96,10 @@
         <!-- `is-primary`: composing is this row's one stand-out action, the same
              marking the task / session / proxy headers give their create entry.
              Everything else here stays neutral. -->
-        <button class="mail-icon-btn is-primary" :title="t('mail.bar.compose')" @click="emit('compose')">
+        <button class="is-primary" :title="t('mail.bar.compose')" @click="emit('compose')">
           <PenLine />
         </button>
         <button
-          class="mail-icon-btn"
           data-action="search"
           :title="t('mail.bar.search')"
           :aria-label="t('mail.bar.search')"
@@ -108,10 +107,9 @@
         >
           <Search />
         </button>
-        <RefreshButton class="mail-icon-btn" :loading="refreshing" :title="t('mail.bar.refresh')" @click="emit('refresh')">
+        <RefreshButton  :loading="refreshing" :title="t('mail.bar.refresh')" @click="emit('refresh')">
         </RefreshButton>
         <button
-          class="mail-icon-btn"
           data-action="mark-all-read"
           :disabled="marking || currentUnread === 0"
           :title="t('mail.bar.markAllRead')"
@@ -120,7 +118,7 @@
         >
           <MailCheck />
         </button>
-        <button class="mail-icon-btn" :title="t('mail.bar.manage')" @click="emit('setup')">
+        <button  :title="t('mail.bar.manage')" @click="emit('setup')">
           <Settings />
         </button>
       </ActionBar>
@@ -645,20 +643,5 @@ function onSearchInput(value: string): void {
 }
 .mail-bar__search-cancel:hover {
   background: color-mix(in srgb, var(--accent-color) 12%, transparent);
-}
-/* Size, radius, colour, hover and icon size come from the shared ActionBar row
-   rules (size="bar"); this block keeps only what is specific to the bar. */
-.mail-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  background: none;
-  cursor: pointer;
-  flex: none;
-}
-.mail-icon-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 </style>

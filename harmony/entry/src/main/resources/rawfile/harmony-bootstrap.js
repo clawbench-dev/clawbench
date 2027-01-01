@@ -108,7 +108,8 @@
         queue.delete(id);
         reject(new Error('HarmonyOS bridge timed out: ' + method));
       }, ['downloadBlob', 'shareFile', 'shareFiles', 'shareText', 'readClipboardText',
-        'showSelectionMenu', 'setNativePushEnabled', 'reconnectTunnel', 'reconnectTunnelAsync',
+        'readClipboardImage', 'writeClipboardImage', 'showSelectionMenu', 'setNativePushEnabled',
+        'reconnectTunnel', 'reconnectTunnelAsync',
         'addForwardedPort', 'addReverseForwardedPort', 'openExternalUrl', 'openInBrowser',
         'openInSandbox', 'scanLanDevices', 'devicePair'].includes(method) ? 300000 : 20000);
       pending.set(id, { resolve, reject, timer });
@@ -193,6 +194,8 @@
       lanScan: true,
       backgroundDelivery: 'while-process-running'
     }),
+    // The workbench reads this synchronously when it claims the browser for this device.
+    getDeviceName: () => config.deviceName || '',
     getLanguage: () => config.language,
     getTheme: () => config.theme,
     setSystemBarAppearance: (top, bottom) => invoke('setSystemBarAppearance', top, bottom),
@@ -280,6 +283,7 @@
     'setKeepScreenOn', 'reloadApp', 'getPendingNavigation',
     'getNativePushStatus', 'cancelDownload', 'downloadFile', 'downloadUrl', 'downloadBlob',
     'shareText', 'shareFile', 'shareFiles', 'readClipboardText', 'writeClipboardText',
+    'readClipboardImage',
     'openInBrowser', 'openInSandbox', 'startLogCapture', 'stopLogCapture',
     'getForwardedPorts', 'isTunnelConnected', 'testPortReachable', 'getTunnelError', 'getTunnelErrorType',
     'getTunnelTransport', 'getActiveTunnelTransport', 'getTunnelTransportH2Enabled',
@@ -289,6 +293,16 @@
     'deviceReconnect']) {
     bridge[method] = (...args) => invoke(method, ...args);
   }
+  // Matches ClipboardService.MAX_IMAGE_BASE64 and the native message cap.
+  // Checked here so an oversized image rejects at once instead of being
+  // dropped by the native side and waiting for the bridge timeout.
+  const MAX_CLIPBOARD_IMAGE_BASE64 = 12 * 1024 * 1024 - 1024;
+  bridge.writeClipboardImage = base64 => {
+    if (typeof base64 === 'string' && base64.length > MAX_CLIPBOARD_IMAGE_BASE64) {
+      return Promise.reject(new Error('Clipboard image is too large'));
+    }
+    return invoke('writeClipboardImage', base64);
+  };
   // Report every external-app/browser failure once, including rejected links;
   // shared callers may only log a rejected Promise, leaving no visible feedback.
   for (const method of ['openExternalUrl', 'openInBrowser', 'openInSandbox']) {
@@ -314,13 +328,16 @@
     port?.close();
   }, { once: true });
   Object.defineProperty(window, 'ClawBenchHarmony', { value: bridge, configurable: false });
-  // The v0.156.0 browser plugin checks this name directly, even though the
-  // panel itself uses getNative(). Keep server management on the real bridge.
+  // Released browser plugins check this name directly, even though the panel
+  // itself uses getNative(). v0.156.0 needs it to offer the browser at all;
+  // v0.157.0 and v0.158.0 take any mobile host found here for Android and swap
+  // the tab for a native page HarmonyOS does not have. Answering "desktop" on
+  // this probe alone satisfies all of them. Keep everything else on the real bridge.
   if (!('ClawBenchNative' in window)) {
     Object.defineProperty(window, 'ClawBenchNative', {
       value: Object.freeze({
         isNativeApp: bridge.isNativeApp,
-        isDesktopApp: bridge.isDesktopApp,
+        isDesktopApp: () => true,
         getHostPlatform: bridge.getHostPlatform,
         browserShow: bridge.browserShow
       })

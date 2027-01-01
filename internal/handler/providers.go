@@ -36,24 +36,25 @@ const (
 )
 
 type providerResponse struct {
-	ID             int64          `json:"id"`
-	Name           string         `json:"name"`
-	Protocol       string         `json:"protocol"`
-	BaseURL        string         `json:"baseUrl"`
-	AuthMode       string         `json:"authMode"`
-	PresetID       string         `json:"presetId,omitempty"`
-	Models         []string       `json:"models"`
-	DefaultModel   string         `json:"defaultModel,omitempty"`
-	ContextWindows map[string]int `json:"contextWindows,omitempty"`
-	WireAPI        string         `json:"wireApi"`
-	Deployment     string         `json:"deployment,omitempty"`
-	Backend        string         `json:"backend,omitempty"`
-	Kind           string         `json:"kind,omitempty"`
-	HasKey         bool           `json:"hasKey"`
-	AgentCount     int            `json:"agentCount"`
-	Agents         []string       `json:"agents,omitempty"`
-	CreatedAt      string         `json:"createdAt,omitempty"`
-	UpdatedAt      string         `json:"updatedAt,omitempty"`
+	ID              int64           `json:"id"`
+	Name            string          `json:"name"`
+	Protocol        string          `json:"protocol"`
+	BaseURL         string          `json:"baseUrl"`
+	AuthMode        string          `json:"authMode"`
+	PresetID        string          `json:"presetId,omitempty"`
+	Models          []string        `json:"models"`
+	DefaultModel    string          `json:"defaultModel,omitempty"`
+	ContextWindows  map[string]int  `json:"contextWindows,omitempty"`
+	VisionOverrides map[string]bool `json:"visionOverrides,omitempty"`
+	WireAPI         string          `json:"wireApi"`
+	Deployment      string          `json:"deployment,omitempty"`
+	Backend         string          `json:"backend,omitempty"`
+	Kind            string          `json:"kind,omitempty"`
+	HasKey          bool            `json:"hasKey"`
+	AgentCount      int             `json:"agentCount"`
+	Agents          []string        `json:"agents,omitempty"`
+	CreatedAt       string          `json:"createdAt,omitempty"`
+	UpdatedAt       string          `json:"updatedAt,omitempty"`
 }
 
 // providerRevealResponse is the one reply that carries the stored key, and only
@@ -66,25 +67,39 @@ type providerRevealResponse struct {
 
 func toProviderResponse(p *model.Provider, usage map[int64]int, agents []string) providerResponse {
 	return providerResponse{
-		ID:             p.ID,
-		Name:           p.Name,
-		Protocol:       p.Protocol,
-		BaseURL:        p.BaseURL,
-		AuthMode:       p.AuthMode,
-		PresetID:       p.PresetID,
-		Models:         append([]string{}, p.Models...),
-		DefaultModel:   p.DefaultModel,
-		ContextWindows: cloneIntMap(p.ContextWindows),
-		WireAPI:        p.WireAPI,
-		Deployment:     p.Deployment,
-		Backend:        p.Backend,
-		Kind:           p.Kind,
-		HasKey:         p.APIKey != "",
-		AgentCount:     usage[p.ID],
-		Agents:         agents,
-		CreatedAt:      p.CreatedAt,
-		UpdatedAt:      p.UpdatedAt,
+		ID:              p.ID,
+		Name:            p.Name,
+		Protocol:        p.Protocol,
+		BaseURL:         p.BaseURL,
+		AuthMode:        p.AuthMode,
+		PresetID:        p.PresetID,
+		Models:          append([]string{}, p.Models...),
+		DefaultModel:    p.DefaultModel,
+		ContextWindows:  cloneIntMap(p.ContextWindows),
+		VisionOverrides: cloneBoolMap(p.VisionOverrides),
+		WireAPI:         p.WireAPI,
+		Deployment:      p.Deployment,
+		Backend:         p.Backend,
+		Kind:            p.Kind,
+		HasKey:          p.APIKey != "",
+		AgentCount:      usage[p.ID],
+		Agents:          agents,
+		CreatedAt:       p.CreatedAt,
+		UpdatedAt:       p.UpdatedAt,
 	}
+}
+
+// cloneBoolMap copies a per-model flag map so a response never aliases the
+// provider snapshot's own map.
+func cloneBoolMap(in map[string]bool) map[string]bool {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
 }
 
 // cloneIntMap copies a per-model token map so the response never aliases the
@@ -139,19 +154,20 @@ func serveProvidersList(w http.ResponseWriter, r *http.Request) {
 }
 
 type providerCreateRequest struct {
-	Name           string         `json:"name"`
-	Protocol       string         `json:"protocol"`
-	BaseURL        string         `json:"baseUrl"`
-	APIKey         string         `json:"apiKey"`
-	AuthMode       string         `json:"authMode"`
-	PresetID       string         `json:"presetId"`
-	Models         []string       `json:"models"`
-	DefaultModel   string         `json:"defaultModel"`
-	ContextWindows map[string]int `json:"contextWindows"`
-	WireAPI        string         `json:"wireApi"`
-	Deployment     string         `json:"deployment"`
-	Backend        string         `json:"backend"`
-	Kind           string         `json:"kind"`
+	Name            string          `json:"name"`
+	Protocol        string          `json:"protocol"`
+	BaseURL         string          `json:"baseUrl"`
+	APIKey          string          `json:"apiKey"`
+	AuthMode        string          `json:"authMode"`
+	PresetID        string          `json:"presetId"`
+	Models          []string        `json:"models"`
+	DefaultModel    string          `json:"defaultModel"`
+	ContextWindows  map[string]int  `json:"contextWindows"`
+	VisionOverrides map[string]bool `json:"visionOverrides"`
+	WireAPI         string          `json:"wireApi"`
+	Deployment      string          `json:"deployment"`
+	Backend         string          `json:"backend"`
+	Kind            string          `json:"kind"`
 }
 
 func serveProviderCreate(w http.ResponseWriter, r *http.Request) {
@@ -160,19 +176,20 @@ func serveProviderCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	created, err := service.CreateProvider(model.Provider{
-		Name:           req.Name,
-		Protocol:       req.Protocol,
-		BaseURL:        req.BaseURL,
-		APIKey:         req.APIKey,
-		AuthMode:       req.AuthMode,
-		PresetID:       req.PresetID,
-		Models:         req.Models,
-		DefaultModel:   req.DefaultModel,
-		ContextWindows: req.ContextWindows,
-		WireAPI:        req.WireAPI,
-		Deployment:     req.Deployment,
-		Backend:        req.Backend,
-		Kind:           req.Kind,
+		Name:            req.Name,
+		Protocol:        req.Protocol,
+		BaseURL:         req.BaseURL,
+		APIKey:          req.APIKey,
+		AuthMode:        req.AuthMode,
+		PresetID:        req.PresetID,
+		Models:          req.Models,
+		DefaultModel:    req.DefaultModel,
+		ContextWindows:  req.ContextWindows,
+		VisionOverrides: req.VisionOverrides,
+		WireAPI:         req.WireAPI,
+		Deployment:      req.Deployment,
+		Backend:         req.Backend,
+		Kind:            req.Kind,
 	})
 	if err != nil {
 		writeProviderError(w, r, err)
@@ -246,20 +263,21 @@ func ServeProviderSubRoutes(w http.ResponseWriter, r *http.Request) {
 }
 
 type providerUpdateRequest struct {
-	Name           *string         `json:"name"`
-	Protocol       *string         `json:"protocol"`
-	BaseURL        *string         `json:"baseUrl"`
-	APIKey         *string         `json:"apiKey"`
-	AuthMode       *string         `json:"authMode"`
-	PresetID       *string         `json:"presetId"`
-	Models         *[]string       `json:"models"`
-	DefaultModel   *string         `json:"defaultModel"`
-	ContextWindows *map[string]int `json:"contextWindows"`
-	WireAPI        *string         `json:"wireApi"`
-	Deployment     *string         `json:"deployment"`
-	Backend        *string         `json:"backend"`
-	Kind           *string         `json:"kind"`
-	ClearAPIKey    bool            `json:"clearApiKey"`
+	Name            *string          `json:"name"`
+	Protocol        *string          `json:"protocol"`
+	BaseURL         *string          `json:"baseUrl"`
+	APIKey          *string          `json:"apiKey"`
+	AuthMode        *string          `json:"authMode"`
+	PresetID        *string          `json:"presetId"`
+	Models          *[]string        `json:"models"`
+	DefaultModel    *string          `json:"defaultModel"`
+	ContextWindows  *map[string]int  `json:"contextWindows"`
+	VisionOverrides *map[string]bool `json:"visionOverrides"`
+	WireAPI         *string          `json:"wireApi"`
+	Deployment      *string          `json:"deployment"`
+	Backend         *string          `json:"backend"`
+	Kind            *string          `json:"kind"`
+	ClearAPIKey     bool             `json:"clearApiKey"`
 }
 
 func serveProviderUpdate(w http.ResponseWriter, r *http.Request, id int64) {
@@ -268,20 +286,21 @@ func serveProviderUpdate(w http.ResponseWriter, r *http.Request, id int64) {
 		return
 	}
 	updated, err := service.UpdateProvider(id, service.ProviderPatch{
-		Name:           req.Name,
-		Protocol:       req.Protocol,
-		BaseURL:        req.BaseURL,
-		APIKey:         req.APIKey,
-		AuthMode:       req.AuthMode,
-		PresetID:       req.PresetID,
-		Models:         req.Models,
-		DefaultModel:   req.DefaultModel,
-		ContextWindows: req.ContextWindows,
-		WireAPI:        req.WireAPI,
-		Deployment:     req.Deployment,
-		Backend:        req.Backend,
-		Kind:           req.Kind,
-		ClearAPIKey:    req.ClearAPIKey,
+		Name:            req.Name,
+		Protocol:        req.Protocol,
+		BaseURL:         req.BaseURL,
+		APIKey:          req.APIKey,
+		AuthMode:        req.AuthMode,
+		PresetID:        req.PresetID,
+		Models:          req.Models,
+		DefaultModel:    req.DefaultModel,
+		ContextWindows:  req.ContextWindows,
+		VisionOverrides: req.VisionOverrides,
+		WireAPI:         req.WireAPI,
+		Deployment:      req.Deployment,
+		Backend:         req.Backend,
+		Kind:            req.Kind,
+		ClearAPIKey:     req.ClearAPIKey,
 	})
 	if err != nil {
 		writeProviderError(w, r, err)
@@ -1014,6 +1033,7 @@ func serveProviderModels(w http.ResponseWriter, r *http.Request, id int64) {
 		// Nothing to probe, but the saved ids are still listed by the picker.
 		result["prices"] = model.PricesForIDs(curated)
 		result["catalogWindows"] = model.CatalogWindowsForProvider(p, curated)
+		result["catalogVision"] = model.CatalogVisionForIDs(p.Protocol, curated)
 		writeJSON(w, http.StatusOK, result)
 		return
 	}
@@ -1063,6 +1083,10 @@ func serveProviderModels(w http.ResponseWriter, r *http.Request, id int64) {
 	// configured nothing and the endpoint reported nothing — the same chain
 	// ModelTokenWindowForProvider uses for this endpoint.
 	result["catalogWindows"] = model.CatalogWindowsForProvider(p, append(append([]string{}, models...), curated...))
+	// What the catalog says about each id's image support — the default the
+	// picker shows on the vision checkbox when the user has configured nothing.
+	// The user's own visionOverrides outrank it on every path that decides.
+	result["catalogVision"] = model.CatalogVisionForIDs(p.Protocol, append(append([]string{}, models...), curated...))
 	if probeErr != nil && len(models) == 0 {
 		result[watchMsgError] = probeErr.Error()
 	}

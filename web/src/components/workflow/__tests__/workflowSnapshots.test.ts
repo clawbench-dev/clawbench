@@ -41,7 +41,7 @@ function snapshot(overrides: Record<string, unknown> = {}) {
     lastUsedAt: '2026-01-02T10:00:00Z',
     runs: [
       { id: 'r2', status: 'succeeded', trigger: 'manual', sessionId: 's2', startedAt: '2026-01-02T10:00:00Z', finishedAt: '' },
-      { id: 'r1', status: 'failed', trigger: 'cron', sessionId: 's1', startedAt: '2026-01-01T10:00:00Z', finishedAt: '' },
+      { id: 'r1', status: 'paused', trigger: 'cron', sessionId: 's1', startedAt: '2026-01-01T10:00:00Z', finishedAt: '' },
     ],
     ...overrides,
   }
@@ -107,19 +107,18 @@ describe('snapshot entry points and read-only page wiring (source contract)', ()
   const app = readWebFile('src/App.vue')
   const chat = readWebFile('src/components/chat/ChatPanelContent.vue')
 
-  it('the timeline tool row carries the "view snapshot" entry (RunStructure no longer draws the overview graph)', () => {
+  it('the bottom command bar carries the "view snapshot" entry (the timeline tool row is gone)', () => {
     expect(structure).not.toContain('RunGraph')
-    expect(structure).toContain('data-action="workflow-view-snapshot"')
-    expect(structure).toContain("emit('open-snapshot', { runId: run.id, workflowId: run.workflowId })")
-    // 底部命令栏只管命令：不再有查看快照。
+    // 时间轴顶部的工具行整个删掉，查看快照搬到面板底部的命令栏。
+    expect(structure).not.toContain('workflow-view-snapshot')
     const footer = readWebFile('src/components/workflow/WorkflowRunFooter.vue')
-    expect(footer).not.toContain('workflow-view-snapshot')
+    expect(footer).toContain('data-action="workflow-view-snapshot"')
+    expect(footer).toContain("emit('open-snapshot', { runId: props.run!.id, workflowId: props.run!.workflowId })")
   })
 
-  it('the run snapshot entry is forwarded from the timeline through the run panel and chat to App', () => {
+  it('the run snapshot entry is forwarded from the footer through chat to App', () => {
     const panel = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
-    expect(panel).toContain('@open-snapshot="(p) => emit(\'open-snapshot\', p)"')
-    expect(panel).toContain("'open-snapshot': [payload: { runId: string; workflowId: string }]")
+    expect(panel).not.toContain('open-snapshot')
     expect(chat).toContain('@open-snapshot="onOpenSnapshot"')
     expect(chat).toContain("emit('open-snapshot', payload)")
     expect(app).toContain('@open-snapshot="onOpenWorkflowSnapshot"')
@@ -157,7 +156,9 @@ describe('snapshot entry points and read-only page wiring (source contract)', ()
     expect(canvas).toMatch(/if \(snapshotMode\.value\) \{[\s\S]*?getRun\(props\.snapshotRunId/)
     // 头部在快照页里不出「保存 / 运行 / 检查 / 改名 / 作用域 / 快照面板」
     expect(canvas).toMatch(/v-if="!snapshotMode"\s+type="button"[\s\S]*?data-action="workflow-save"/)
-    expect(canvas).toContain("v-if=\"!appOwned && !snapshotMode\"\n            type=\"button\"\n            class=\"header-btn\"")
+    expect(canvas).toContain('v-if="!appOwned && !snapshotMode"')
+    // 流程设置齿轮在快照页里也不出现（:disabled 由 locked 挡，按钮本身 v-if="!snapshotMode"）
+    expect(canvas).toMatch(/v-if="!snapshotMode"[\s\S]{0,300}?data-action="workflow-flow-settings"/)
     // 快照列表按钮本身也只在编辑页出现（快照页里不显示）
     expect(canvas).toMatch(/v-if="!snapshotMode"[\s\S]{0,200}?data-action="workflow-snapshots"/)
     // 快照页返回不走未保存守卫
@@ -198,7 +199,9 @@ describe('snapshot page paints the state of the run that was opened (source cont
 
   it('writes nodeStatuses of the opened run onto the nodes (not of other runs on the same snapshot)', () => {
     // 状态来源只能是 props.snapshotRunId 这一次运行的 nodeStatuses
-    expect(canvas).toMatch(/runStatuses = run\.nodeStatuses/)
+    expect(canvas).toMatch(/runStatuses = run\n/)
+    // 状态经 displayNodeStatus 映射后再落到节点上（已取消的运行里残留 paused 显示成 cancelled）。
+    expect(canvas).toMatch(/function applyRunStatuses\(run[\s\S]*?displayNodeStatus/)
     expect(canvas).toMatch(/if \(snapshotMode\.value\) applyRunStatuses\(runStatuses\)/)
     expect(canvas).toMatch(/function applyRunStatuses[\s\S]*?data\.runStatus = s[\s\S]*?delete data\.runStatus/)
     // 同一张快照被多条运行用过：不按快照去拉别人的状态，也不合并
@@ -219,6 +222,6 @@ describe('snapshot page paints the state of the run that was opened (source cont
 
   it('the snapshot canvas node uses the shared waiting motion class', () => {
     expect(node).toContain(`'wf-waiting-surface': isWaiting`)
-    expect(node).toMatch(/const isWaiting = computed\(\(\) => status\.value === 'waiting_input'\)/)
+    expect(node).toMatch(/const isWaiting = computed\(\(\) => status\.value === 'paused'\)/)
   })
 })

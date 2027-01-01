@@ -147,7 +147,14 @@ function activate(): void {
         }))
     } else {
         window.dispatchEvent(new CustomEvent('clawbench-open-session', {
-            detail: { sessionId: item.sessionId, projectPath: item.projectPath },
+            detail: {
+                sessionId: item.sessionId,
+                projectPath: item.projectPath,
+                // A workflow node's waiting card: the session id is the run
+                // session (the card is shown there), and the node rides along
+                // so the click lands on that node's view.
+                workflowNode: item.workflowNode,
+            },
         }))
     }
     dismiss()

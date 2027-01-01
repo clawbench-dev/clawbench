@@ -18,9 +18,9 @@
     </div>
 
     <template #footer>
-      <button class="fbtn" @click="resolveUploadConflict('cancel')">{{ t('common.cancel') }}</button>
-      <button class="fbtn" @click="resolveUploadConflict('rename')">{{ t('upload.conflict.autoRename') }}</button>
-      <button class="fbtn fbtn-danger" @click="resolveUploadConflict('overwrite')">
+      <button class="fbtn fbtn--lg" @click="resolveUploadConflict('cancel')">{{ t('common.cancel') }}</button>
+      <button class="fbtn fbtn--lg" @click="resolveUploadConflict('rename')">{{ t('upload.conflict.autoRename') }}</button>
+      <button class="fbtn fbtn--lg fbtn-danger" @click="resolveUploadConflict('overwrite')">
         {{ t('upload.conflict.overwrite') }}
       </button>
     </template>

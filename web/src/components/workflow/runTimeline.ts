@@ -1,14 +1,14 @@
 /**
  * 运行总览的时间轴：只按**真实执行发生的先后**排，再算出相邻两次执行之间
- * 走的是哪条链路（成功 / 失败 / 打回 / 循环）。
+ * 走的是哪条链路（通过 / 已暂停 / 循环回边）。
  *
  * 这里不按图的结构排，也不按节点分组：同一节点循环跑几遍就出现几次，位置
  * 永远是当时发生的位置。图只用来给「相邻两步」查那条连线叫什么、是不是回边。
  */
 import type { NodeStatus, RunNode, WorkflowGraph } from './api'
 
-export type TimelineLinkKind = 'edge' | 'loop' | 'reject' | 'rerun' | 'next'
-export type TimelineLinkTone = 'ok' | 'bad' | 'warning' | 'accent' | 'muted'
+export type TimelineLinkKind = 'edge' | 'loop' | 'next'
+export type TimelineLinkTone = 'ok' | 'warning' | 'muted'
 
 export interface TimelineLink {
   kind: TimelineLinkKind
@@ -17,8 +17,6 @@ export interface TimelineLink {
   label: string
   /** 走的哪条边；图上没有直接连线时为空。 */
   edgeId: string
-  /** 从节点重跑时的起点节点名（kind='rerun' 用）。 */
-  nodeName?: string
 }
 
 /** 一次执行在时间轴上的位置：记录本身 + 它和上一步之间的链路（第一步为空）。 */
@@ -81,7 +79,9 @@ function isBackEdgeDrawn(
 }
 
 function edgeTone(status: string | undefined): TimelineLinkTone {
-  if (status === 'failed' || status === 'interrupted') return 'bad'
+  // 已取消的运行里残留的 paused 节点显示成 cancelled（见 runStages.displayNodeStatus），
+  // 链路色跟着变 muted，不再亮「等你处理」的琥珀。
+  if (status === 'paused' || status === 'cancelled') return 'warning'
   return 'ok'
 }
 
@@ -89,11 +89,9 @@ function edgeTone(status: string | undefined): TimelineLinkTone {
  * 相邻两次执行之间的链路。
  *
  * 判断顺序：
- *  1. 上一步被作废（stale）、这一步又正常跑了 → 打回（打回把旧记录标作废，
- *     从退回去的那一步重新往下跑）；
- *  2. 图上有 prev→next 这条边：这条边是画布上的回边、且这一步回到了前面跑过的
- *     节点 → 循环；失败边 → 失败；其余 → 成功；
- *  3. 图上没有直接连线（中间跳过 / 并行 / 旧数据）→ 看上一步的结局。
+ *  1. 图上有 prev→next 这条边：这条边是画布上的回边、且这一步回到了前面跑过的
+ *     节点 → 循环；其余 → 普通连线；
+ *  2. 图上没有直接连线（中间跳过 / 并行 / 旧数据）→ 看上一步的结局。
  *
  * `revisit` 表示 next 这个节点在时间轴上**前面已经跑过**，由 `buildRunTimeline`
  * 按真实先后算好传进来。
@@ -103,33 +101,25 @@ export function linkBetween(
   next: RunNode,
   graph: WorkflowGraph | undefined,
   revisit = false,
+  runStatus?: string,
 ): TimelineLink {
-  if (prev.status === 'stale' && next.status !== 'stale') {
-    return { kind: 'reject', tone: 'warning', label: '', edgeId: '' }
-  }
-  // 从节点重跑：这一行是引擎手工补的「重跑起点」（origin='rerun'）。不靠图结构猜——
-  // 重跑起点可能恰好和上一行有回边连线（从评审那步回起草改），也可能与并行的
-  // 兄弟节点没有连线，按图判会两头都错。
-  if (next.origin === 'rerun') {
-    const name = graph?.nodes.find((n) => n.id === next.nodeId)?.name || next.nodeName || next.nodeId
-    return { kind: 'rerun', tone: 'accent', label: '', edgeId: '', nodeName: name }
-  }
+  const prevStatus = runStatus === 'cancelled' && prev.status === 'paused' ? 'cancelled' : prev.status
   const edge = (graph?.edges ?? []).find((e) => e.from === prev.nodeId && e.to === next.nodeId)
   if (edge) {
     const label = (edge.label ?? '').trim()
     // 循环 = 这一步回到了前面已经跑过的节点，**并且**这条边是画布上的回边。
-    // 只看「跑过」不够：打回之后从上游重新往下走，顺向边也会命中「跑过」。
     if (revisit && isBackEdgeDrawn(graph, edge)) {
       return { kind: 'loop', tone: 'warning', label, edgeId: edge.id }
     }
-    const tone: TimelineLinkTone = edge.when === 'failure' ? 'bad' : 'ok'
-    return { kind: 'edge', tone, label, edgeId: edge.id }
+    return { kind: 'edge', tone: 'ok', label, edgeId: edge.id }
   }
-  return { kind: 'next', tone: edgeTone(prev.status as NodeStatus | undefined), label: '', edgeId: '' }
+  return { kind: 'next', tone: edgeTone(prevStatus as NodeStatus | undefined), label: '', edgeId: '' }
 }
 
 /** 把一次运行的全部执行记录排成时间轴（第一步的 link 为 null）。 */
-export function buildRunTimeline(run: { nodes?: RunNode[]; graph?: WorkflowGraph } | null | undefined): TimelineEntry[] {
+export function buildRunTimeline(
+  run: { nodes?: RunNode[]; graph?: WorkflowGraph; status?: string } | null | undefined,
+): TimelineEntry[] {
   const ordered = orderExecutions(run?.nodes ?? [])
   const seen = new Set<string>()
   return ordered.map((exec, i) => {
@@ -137,7 +127,7 @@ export function buildRunTimeline(run: { nodes?: RunNode[]; graph?: WorkflowGraph
     seen.add(exec.nodeId)
     return {
       exec,
-      link: i === 0 ? null : linkBetween(ordered[i - 1], exec, run?.graph, revisit),
+      link: i === 0 ? null : linkBetween(ordered[i - 1], exec, run?.graph, revisit, run?.status),
     }
   })
 }

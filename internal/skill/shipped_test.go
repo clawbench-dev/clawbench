@@ -261,3 +261,25 @@ func TestExtractShippedSkills_FastPathStillCleansLeftovers(t *testing.T) {
 	_, tmpErr := os.Stat(leftover)
 	assert.True(t, os.IsNotExist(tmpErr), "the fast path must still drop a stale staging dir")
 }
+
+// 嵌在二进制里的出厂技能必须能被解包、扫描成合法技能（name 等于目录名、
+// description 非空）。出厂技能是二进制内嵌的，没有别的测试会在它写坏时报错：
+// 写坏的症状是"设置页里看不到它"，而不是任何一条测试变红。
+func TestEmbeddedShippedSkillsAreScannable(t *testing.T) {
+	t.Cleanup(func() { SetShippedSkillsDir("") })
+
+	dir, err := ExtractShippedSkills(t.TempDir(), "v1")
+	require.NoError(t, err)
+
+	skills := ScanDir(dir, Source{Kind: SourceShipped, Dir: dir})
+	byName := make(map[string]Skill, len(skills))
+	for _, s := range skills {
+		assert.False(t, s.NameMismatch, "%s: frontmatter name must equal its directory name", s.Name)
+		assert.NotEmpty(t, s.Description, "%s: description is required", s.Name)
+		byName[s.Name] = s
+	}
+	for _, want := range []string{"workflow-authoring", "hosted-app-authoring"} {
+		_, ok := byName[want]
+		assert.True(t, ok, "embedded shipped skills must include %s; got %v", want, byName)
+	}
+}

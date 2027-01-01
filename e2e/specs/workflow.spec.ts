@@ -159,7 +159,7 @@ test.describe('Workflow P1 — scheduled task', () => {  test('a workflow task s
         const body = (await resp.json()) as { runs?: Array<{ status: string; trigger: string }> }
         return body.runs?.[0]?.status ?? ''
       }, { timeout: 40000 })
-      .toMatch(/succeeded|failed/)
+      .toMatch(/succeeded|paused/)
 
     // The run is a normal session row, tagged as a workflow.
     await page.goto('/')
@@ -254,7 +254,7 @@ test.describe('Workflow P4 — parallel fan-out and join', () => {
  * Workflow P5: a node that stops mid-run to ask the user a question.
  *
  * The run is interactive and the mock ends its turn on a
- * native AskUserQuestion card; the run parks in waiting_input, the answer goes
+ * native AskUserQuestion card; the node pauses (status paused, reason 等你回答), the answer goes
  * back through the run API, and the node reruns to completion.
  */
 const QUESTION_GRAPH: Graph = {
@@ -278,7 +278,7 @@ test.describe('Workflow P5 — mid-run question', () => {
 
     await expect(page.locator('.wf-run-panel')).toBeVisible({ timeout: 20000 })
     // Parked on the question: status text flips to waiting, card is on screen.
-    await expect(page.locator('.wf-run-status-text')).toHaveText(/等你回答|Waiting/i, { timeout: 40000 })
+    await expect(page.locator('.wf-run-status-text')).toHaveText(/已暂停|Paused/i, { timeout: 40000 })
     const card = page.locator('.ask-card')
     await expect(card.first()).toBeVisible({ timeout: 15000 })
     await expect(page.getByText('What should I do with this?').first()).toBeVisible()
@@ -299,7 +299,7 @@ test.describe('Workflow P5 — mid-run question', () => {
  * Every node hands over to the next with a handoff card (cb-card, tag
  * "handoff") the mock writes at the end of its reply. A node with
  * `confirmBeforeHandoff: true` (node-level switch, off by default) parks the run
- * in waiting_input until the user clicks 「提交到下一步」 on that card. Not
+ * paused (reason 等你确认交接) until the user clicks 「提交到下一步」 on that card. Not
  * clicking it and continuing the chat makes the step write a new card.
  */
 const HANDOFF_GRAPH: Graph = {
@@ -317,7 +317,7 @@ test.describe('Workflow P3 — handoff card', () => {
     await createFlow(name, HANDOFF_GRAPH)
     await startFlow(page, name)
 
-    await expect(page.locator('.wf-run-status-text')).toHaveText(/等你回答|Waiting for your answer/i, { timeout: 40000 })
+    await expect(page.locator('.wf-run-status-text')).toHaveText(/已暂停|Paused/i, { timeout: 40000 })
     const card = page.locator('[data-role="workflow-handoff-card"]').first()
     await expect(card).toBeVisible({ timeout: 15000 })
 
@@ -398,7 +398,7 @@ test.describe('Workflow P3 — loop cap', () => {
     await createFlow(name, LOOP_GRAPH)
     await startFlow(page, name)
 
-    await expect(page.locator('.wf-run-status-text')).toHaveText(/Failed|失败/, { timeout: 60000 })
+    await expect(page.locator('.wf-run-status-text')).toHaveText(/已暂停|Paused/i, { timeout: 60000 })
     await expect(page.getByText(/超过循环上限 1 次/).first()).toBeVisible({ timeout: 10000 })
   })
 })
@@ -425,7 +425,7 @@ test.describe('Workflow P6 — entry clarification', () => {
     await startFlow(page, name)
 
     // 它先开口问：运行停在等你回答，输入框放出来了。
-    await expect(page.locator('.wf-run-status-text')).toHaveText(/等你回答|Waiting for your answer/i, { timeout: 40000 })
+    await expect(page.locator('.wf-run-status-text')).toHaveText(/已暂停|Paused/i, { timeout: 40000 })
     // 用聊天输入框（提问卡片里也有一个 textarea，别抓错）。
     const composer = page.locator('.chat-textarea')
     await expect(composer).toBeVisible({ timeout: 10000 })

@@ -484,8 +484,17 @@ describe('formatDayLabel', () => {
   })
 
   it('falls back to a date after a week', () => {
-    const d = daysAgo(10)
-    expect(formatDayLabel(d)).toBe(`${d.getMonth() + 1}/${d.getDate()}`)
+    // Pin the clock: daysAgo(10) from early January lands in the previous year
+    // and legitimately takes the yearMonthDay branch, so the assertion below
+    // would fail every January. Mid-June keeps both dates in the same year.
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 5, 15, 12, 0))
+    try {
+      const d = daysAgo(10)
+      expect(formatDayLabel(d)).toBe(`${d.getMonth() + 1}/${d.getDate()}`)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('adds the year for a previous year', () => {

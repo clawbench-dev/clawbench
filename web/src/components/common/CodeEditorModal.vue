@@ -19,8 +19,8 @@
     </div>
 
     <template #footer>
-      <button type="button" class="fbtn" @click="cancel">{{ t('common.cancel') }}</button>
-      <button type="button" class="fbtn fbtn-primary" @click="confirm">{{ t('common.save') }}</button>
+      <button type="button" class="fbtn fbtn--lg" @click="cancel">{{ t('common.cancel') }}</button>
+      <button type="button" class="fbtn fbtn--lg fbtn-primary" @click="confirm">{{ t('common.save') }}</button>
     </template>
   </BottomSheet>
 </template>

@@ -15,7 +15,7 @@
       </div>
       <button
         v-if="mode === 'file'"
-        class="bs-header-btn"
+        class="icon-btn icon-btn--lg"
         :title="t('git.history.browseFiles')"
         @click="openBrowse"
       >

@@ -1,7 +1,7 @@
 <template>
-  <div class="session-row">
-    <span v-if="running" class="session-running-line" :class="{ 'is-blocked': blocked }">
-      <i v-if="blocked" class="session-running-band"></i>
+  <div class="session-row" :class="{ running: rowRunning, blocked: rowBlocked }">
+    <span v-if="rowRunning" class="session-running-line" :class="{ 'is-blocked': rowBlocked }">
+      <i v-if="rowBlocked" class="session-running-band"></i>
       <i v-else v-running-sweep class="session-running-band"></i>
     </span>
     <div class="session-row-main">
@@ -57,17 +57,19 @@
               />
             </span>
             <span
-              v-if="workflowTone || workflowStatusText || workflowRoundText"
+              v-if="workflowTone || wfStatusText || wfRoundText"
               class="session-item-workflow-meta"
               :data-tone="workflowTone"
+              v-tip
+              :title="wfMetaTip"
             >
-              <template v-if="workflowStatusText">
+              <template v-if="wfStatusText">
                 <span class="session-wf-dot"></span>
-                {{ workflowStatusText }}
+                {{ wfStatusText }}
               </template>
-              <template v-if="workflowRoundText">
-                <span v-if="workflowStatusText" class="session-wf-meta-sep">·</span>
-                {{ workflowRoundText }}
+              <template v-if="wfRoundText">
+                <span v-if="wfStatusText" class="session-wf-meta-sep">·</span>
+                {{ wfRoundText }}
               </template>
             </span>
             <span v-if="session.sessionType === 'group'" class="session-item-group">
@@ -126,6 +128,42 @@
         <MoreVertical :size="15" />
       </button>
     </div>
+    <!-- 工作流运行会话：正在执行的节点子行。只列「正在跑 / 等你回答
+         （含交接卡等你确认）」的节点，已结束与未开始的一律不列；并行
+         跑几个就列几行。点一行直接进那个节点那一次执行的会话页。
+         运行状态来自行上的 session.workflowRun（会话列表接口带的），
+         本项目列表与全局列表共用这一处渲染。 -->
+    <div
+      v-if="wfNodes.length"
+      class="session-wf-nodes"
+      data-role="workflow-active-nodes"
+    >
+      <button
+        v-for="node in wfNodes"
+        :key="node.id"
+        type="button"
+        class="session-wf-child"
+        :class="{ 'is-running': node.status === 'running', 'is-waiting': node.status === 'paused' }"
+        :data-node-id="node.nodeId"
+        v-tip
+        :title="nodeStatusTip(node)"
+        @click.stop="openWorkflowNode(node)"
+      >
+        <span class="session-wf-child-avatar">
+          <AgentIcon :backend="getAgentBackend(node.agentId)" :name="getAgentName(node.agentId)" :avatar="getAgentAvatar(node.agentId)" size="sm" />
+        </span>
+        <span class="session-wf-child-name">{{ node.nodeName || node.nodeId }}</span>
+        <span class="session-wf-child-status">
+          <Pause v-if="node.status === 'paused'" class="session-wf-child-pause" :size="11" aria-hidden="true" />
+          <span
+            v-else
+            class="li-spinner session-wf-child-ring"
+            aria-hidden="true"
+          ></span>
+          {{ nodeStatusText(node) }}
+        </span>
+      </button>
+    </div>
     <slot name="after" />
   </div>
 </template>
@@ -134,7 +172,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  ChevronDown, Split, Users, Crown, AtSign, ShieldAlert, MoreVertical, Network, Folder,
+  ChevronDown, Split, Users, Crown, AtSign, ShieldAlert, MoreVertical, Network, Folder, Pause,
 } from 'lucide-vue-next'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import AvatarStack from '@/components/common/AvatarStack.vue'
@@ -143,6 +181,10 @@ import { RunningSweepDirective } from '@/directives/runningSweep'
 import { useAgents } from '@/composables/useAgents'
 import { formatRelativeTime } from '@/utils/format.ts'
 import { tagAccentStyle } from '@/utils/tagColor.ts'
+import { runStatusKey, runStatusTone } from '@/components/workflow/api'
+import { requestOpenWorkflowNode } from '@/components/workflow/nodeRequest'
+import { activeWorkflowNodes, isWorkflowSessionType, workflowRowRunState, workflowRowStatusText } from '@/utils/workflowRow'
+import { pauseReasonText } from '@/utils/workflowPauseReason'
 
 const vRunningSweep = RunningSweepDirective
 
@@ -160,17 +202,73 @@ const props = defineProps({
   projectLabel: { type: String, default: '' },
   projectStyle: { type: Object, default: null },
   projectCurrent: { type: Boolean, default: false },
-  workflowStackMembers: { type: Array, default: () => [] },
-  workflowTone: { type: String, default: '' },
-  workflowStatusText: { type: String, default: '' },
-  workflowRoundText: { type: String, default: '' },
 })
 
-defineEmits(['select', 'menu', 'toggle-fork'])
+const emit = defineEmits(['select', 'menu', 'toggle-fork'])
 const { t } = useI18n()
 const { getAgentBackend, getAgentName, getAgentAvatar, getAgentModel } = useAgents()
 
-const isWorkflow = computed(() => props.session.sessionType === 'workflow' || props.session.sessionType === 'workflow_cron')
+const isWorkflow = computed(() => isWorkflowSessionType(props.session?.sessionType))
+const wfRun = computed(() => props.session?.workflowRun || null)
+
+/**
+ * 行底部的运行态：普通会话看 running 属性；工作流运行会话没有自己的回合
+ * （回合都记在隐藏的节点会话上），runningSessionIds 里永远没有它，得看
+ * run 自己的状态（running → 扫光，有节点 paused → 琥珀呼吸条）。
+ */
+const wfRunState = computed(() => (isWorkflow.value ? workflowRowRunState(wfRun.value) : { running: false, waiting: false }))
+const rowRunning = computed(() => props.running || wfRunState.value.running)
+const rowBlocked = computed(() => props.blocked || wfRunState.value.waiting)
+
+/** 运行行下面挂的「正在执行 / 已暂停」节点子行。 */
+const wfNodes = computed(() => (isWorkflow.value ? activeWorkflowNodes(wfRun.value) : []))
+
+/** 点节点子行：切到那条运行会话，并把「打开哪个节点」交给聊天面板。 */
+function openWorkflowNode(node) {
+  requestOpenWorkflowNode({
+    sessionId: props.session.id,
+    nodeId: node.nodeId,
+    name: node.nodeName || node.nodeId,
+    execId: node.id || '',
+  })
+  emit('select', props.session)
+}
+
+/**
+ * 行上的状态/轮次信息。有节点子行时不重复写「运行中」（子行自己写了），只留
+ * 轮次；没有子行时整体状态是唯一说明这条运行怎么了的信息，照常显示。
+ */
+const wfShowsStatus = computed(() => !wfNodes.value.length)
+const wfStatusText = computed(() => {
+  if (!wfRun.value || !wfShowsStatus.value) return ''
+  return workflowRowStatusText(wfRun.value, t)
+})
+
+/**
+ * 节点子行文案：「已暂停」/「运行中」。具体原因不写在行里（会把行撑长），
+ * 放悬停提示（见 nodeStatusTip）。
+ */
+function nodeStatusText(node) {
+  return t(`workflow.status.${runStatusKey(node.status)}`)
+}
+
+/** 节点子行的悬停提示：阶段名 + 状态，已暂停时带原因（按当前语言翻译）。 */
+function nodeStatusTip(node) {
+  const parts = [node.nodeName || node.nodeId, nodeStatusText(node)]
+  if (node.status === 'paused') {
+    const reason = pauseReasonText(node.error, t).text
+    if (reason) parts.push(reason)
+  }
+  return parts.join(' · ')
+}
+const wfRoundText = computed(() => {
+  if (!wfRun.value || !(wfRun.value.round > 0)) return ''
+  return t('workflow.run.round', { n: wfRun.value.round + 1 })
+})
+const wfMetaVisible = computed(() => wfShowsStatus.value || wfRun.value?.round > 0)
+/** 行状态文字的悬停详情（含被省略号截掉的完整内容）。 */
+const wfMetaTip = computed(() => [wfStatusText.value, wfRoundText.value].filter(Boolean).join(' · '))
+const workflowTone = computed(() => (wfRun.value && wfMetaVisible.value ? runStatusTone(wfRun.value.status) : ''))
 
 const agentName = computed(() => props.session?.agentName || getAgentName(props.session?.agentId) || '')
 const agentBackend = computed(() => getAgentBackend(props.session?.agentId) || props.session?.backend || '')
@@ -185,10 +283,8 @@ const modelLabel = computed(() => {
 const modelDisplay = computed(() => props.session?.modelName || modelLabel.value)
 
 const workflowMembers = computed(() => {
-  // Server-resolved stack (global list and now the project list) wins; the
-  // prop stays as a fallback for callers/tests that build members locally.
-  if (props.session?.workflowAgents?.length) return props.session.workflowAgents
-  return props.workflowStackMembers
+  // 服务端解析的头像堆叠（本项目列表与全局列表都带 workflowAgents）。
+  return props.session?.workflowAgents?.length ? props.session.workflowAgents : []
 })
 
 const groupMode = computed(() => {
@@ -442,20 +538,22 @@ const groupModeIcon = computed(() => (groupMode.value === 'host' ? Crown : AtSig
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  min-width: 0;
   font-size: var(--font-size-2xs);
   color: var(--text-muted, #999);
   white-space: nowrap;
-  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 1;
 }
-.session-item-workflow-meta[data-tone='running'],
+.session-item-workflow-meta[data-tone='running'] {
+  color: var(--accent-color, #4a90d9);
+}
 .session-item-workflow-meta[data-tone='waiting'] {
-  color: var(--color-warning, #e08a00);
+  color: var(--color-orange, #d9730d);
 }
 .session-item-workflow-meta[data-tone='ok'] {
   color: var(--color-success, #16a34a);
-}
-.session-item-workflow-meta[data-tone='bad'] {
-  color: var(--color-danger, #dc2626);
 }
 .session-wf-dot {
   width: 6px;
@@ -466,6 +564,81 @@ const groupModeIcon = computed(() => (groupMode.value === 'host' ? Crown : AtSig
 }
 .session-wf-meta-sep {
   color: var(--text-muted, #b6bdc9);
+  margin: 0 2px;
+}
+
+/* 工作流运行行下面的「正在执行的节点」子行（只在有节点在跑 / 等你回答时出现）。
+   作为 .session-row 的第二层挂在行内，不新增排序项——拖拽索引仍与
+   visibleRows 一一对应。 */
+.session-wf-nodes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  /* 缩进写在 padding 里（不是 margin）：外框要正好贴着行宽。 */
+  padding: 0 var(--space-4) var(--space-3) calc(var(--space-5) + var(--space-6) + var(--space-4));
+  border-left: 2px solid var(--border-color, #dee2e6);
+  box-sizing: border-box;
+}
+.session-wf-child {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--radius-xs);
+}
+@media (hover: hover) {
+  .session-wf-child:hover {
+    background-color: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  }
+}
+.session-wf-child-avatar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+.session-wf-child-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-primary, #1a1a1a);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.session-wf-child-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--font-size-2xs);
+  color: var(--text-muted, #999);
+  white-space: nowrap;
+}
+/* 两种状态用不同颜色（与列表行底边的口径一致）：运行中 = 主题强调色（跟底部
+   彗星同色），已暂停 = 等你处理的橙色（跟底边琥珀呼吸条同色）。 */
+.session-wf-child.is-running .session-wf-child-status {
+  color: var(--accent-color, #4a90d9);
+}
+.session-wf-child.is-waiting .session-wf-child-status {
+  color: var(--color-orange, #d9730d);
+}
+/* 子行的状态指示器：运行中 = 转动的环（.li-spinner，见 css/components.css），
+   已暂停 = 暂停图标（两条竖杠）；颜色跟各自的状态文字走。 */
+.session-wf-child-ring {
+  --li-size: calc(12 * var(--dp));
+  --li-color: var(--accent-color, #4a90d9);
+}
+.session-wf-child-pause {
+  flex: none;
+  color: currentColor;
 }
 .session-item-project {
   display: inline-flex;

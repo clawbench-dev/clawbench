@@ -9,6 +9,7 @@ import { _resetBrowserOpenForTest, takeBrowserRequest } from '@/composables/useB
 type NativeShape = {
   isDesktopApp?: () => boolean
   isNativeApp?: () => boolean
+  getHostPlatform?: () => string
   browserShow?: unknown
 }
 
@@ -120,6 +121,27 @@ describe('browser entry on Android points at the native page', () => {
     setNative({ isDesktopApp: () => true })
     const plugin = await browserPlugin()
     expect(plugin.externalSurface?.()).toBe(false)
+  })
+
+  it('does NOT declare one on HarmonyOS, whose browser lives in the tab', async () => {
+    // 鸿蒙同时提供完整桥和一个兼容旧前端的 ClawBenchNative；两者都有 browserShow，
+    // 但没有 openBrowserPage——当成安卓就会页签消失、入口点了没反应。
+    const harmony = {
+      isNativeApp: () => true,
+      isDesktopApp: () => false,
+      getHostPlatform: () => 'harmonyos',
+      browserShow: () => {},
+    }
+    const host = window as unknown as { ClawBenchHarmony?: NativeShape }
+    setNative(harmony)
+    host.ClawBenchHarmony = harmony
+    try {
+      const plugin = await browserPlugin()
+      expect(plugin.available()).toBe(true)
+      expect(plugin.externalSurface?.()).toBe(false)
+    } finally {
+      delete host.ClawBenchHarmony
+    }
   })
 
   it('does not declare one in a plain browser', async () => {

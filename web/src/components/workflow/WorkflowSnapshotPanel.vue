@@ -271,10 +271,6 @@ function triggerLabel(trigger: string): string {
   background: var(--color-success, #2f9e44);
 }
 
-.wf-snap-dot[data-tone='bad'] {
-  background: var(--color-danger, #d33);
-}
-
 .wf-snap-expand {
   border: none;
   background: none;

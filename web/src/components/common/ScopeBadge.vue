@@ -2,13 +2,13 @@
   <component
     :is="interactive ? 'button' : 'span'"
     class="scope-badge"
-    :class="{ 'is-global': scope === 'global', 'is-static': !interactive }"
+    :class="{ 'is-global': scope === 'global', 'is-static': !interactive, 'scope-badge--md': size === 'md' }"
     :type="interactive ? 'button' : undefined"
     :disabled="interactive ? disabled : undefined"
     :title="title"
   >
-    <Globe v-if="scope === 'global'" :size="11" />
-    <Folder v-else :size="11" />
+    <Globe v-if="scope === 'global'" :size="size === 'md' ? 12 : 11" />
+    <Folder v-else :size="size === 'md' ? 12 : 11" />
     <span>{{ label }}</span>
   </component>
 </template>
@@ -31,10 +31,13 @@ const props = withDefaults(defineProps<{
   /** 可点击切换：渲染成 <button>。 */
   interactive?: boolean
   disabled?: boolean
+  /** 尺寸：sm（卡片 / 列表里的胶囊）或 md（表单字段里，跟输入框同高）。 */
+  size?: 'sm' | 'md'
 }>(), {
   hint: '',
   interactive: false,
   disabled: false,
+  size: 'sm',
 })
 
 const { t } = useI18n()
@@ -64,6 +67,15 @@ const title = computed(() =>
   color: var(--text-muted);
   cursor: pointer;
   white-space: nowrap;
+}
+
+.scope-badge--md {
+  gap: var(--space-2);
+  height: var(--form-control-height-compact, calc(24 * var(--dp)));
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
 }
 
 .scope-badge.is-static {

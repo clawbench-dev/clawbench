@@ -3,22 +3,11 @@
     <div ref="rootRef" class="wf-structure" @scroll.passive="onScroll">
       <div v-if="run.error" class="wf-structure-error">
         <span class="wf-structure-error-mark" aria-hidden="true">✕</span>
-        <span>{{ run.error }}</span>
+        <span>{{ pauseReasonText(run.error, t).text }}</span>
       </div>
 
-      <!-- 查看快照：看这次运行冻结的整张图（只读画布页）。看的是内容，跟时间轴
-           同一个语境，所以放在时间轴顶部这一行，不占底部命令栏。 -->
-      <div v-if="run.graph" class="wf-structure-tools">
-        <button
-          type="button"
-          class="wf-structure-tool-btn"
-          data-action="workflow-view-snapshot"
-          @click="emit('open-snapshot', { runId: run.id, workflowId: run.workflowId })"
-        >
-          <Eye :size="12" />
-          {{ t('workflow.run.viewSnapshot') }}
-        </button>
-      </div>
+      <!-- 查看快照已搬到面板底部的命令栏（跟会话列表、无人值守一排），
+           时间轴顶部不再单独放一行工具行。 -->
 
       <div class="wf-structure-list">
         <!-- 用户输入：用户这次运行时自己输入的那段话，单独一张卡片排在时间轴最前面。
@@ -62,7 +51,7 @@
              这里再用 orderExecutions 兜一次底）。环路里同一个节点跑几遍就列几行，
              顺序就是当时发生的顺序，不按图的结构折回去。
              左边一条轴、圆点对着卡片垂直中央；两张卡片之间横着一条链路标签，说清这一步
-             是怎么走过来的（成功 / 失败 / 打回 / 循环），轴的那一段跟标签同色。
+             是怎么走过来的（通过 / 已暂停 / 循环回边），轴的那一段跟标签同色。
              展开 / 收起只看卡片底部那条「展开 / 收起」；进该次执行的会话走右上角那个图标按钮。 -->
         <div
           v-for="row in rows"
@@ -94,7 +83,7 @@
             </div>
             <div
               class="wf-structure-row"
-              :class="{ 'wf-running-surface': row.status === 'running', 'wf-waiting-surface': isWaiting(row.status) }"
+              :class="{ 'wf-running-surface': row.status === 'running', 'wf-waiting-surface': isWaiting(row) }"
               :data-status="row.status"
               :data-node-id="row.nodeId"
               :data-exec-id="row.execId"
@@ -113,12 +102,6 @@
                     :data-tone="runStatusTone(row.status)"
                     :size="12"
                   />
-                  <XCircle
-                    v-else-if="row.status === 'failed'"
-                    class="wf-status-icon"
-                    :data-tone="runStatusTone(row.status)"
-                    :size="12"
-                  />
                   <CircleMinus
                     v-else-if="row.status === 'skipped'"
                     class="wf-status-icon"
@@ -129,17 +112,13 @@
                 </span>
                 <div class="wf-structure-row-actions">
                   <button
-                    v-if="canRetryHandoff(row)"
+                    v-if="row.waiting"
                     type="button"
-                    class="wf-retry-handoff-btn"
-                    data-action="workflow-retry-handoff"
-                    :title="t('workflow.run.retryHandoff')"
-                    :aria-label="t('workflow.run.retryHandoff')"
-                    @click.stop="retryHandoff(row)"
-                  >
-                    <RefreshCw :size="12" />
-                    <span>{{ t('workflow.run.retryHandoff') }}</span>
-                  </button>
+                    class="wf-go-handle-btn"
+                    data-action="workflow-go-handle"
+                    :title="t('workflow.run.goHandle')"
+                    @click.stop="openNode(row)"
+                  >{{ t('workflow.run.goHandle') }}</button>
                   <button
                     v-if="row.sessionId"
                     type="button"
@@ -158,7 +137,6 @@
                 <div class="wf-structure-row-meta">
                   <span v-if="row.agentId">{{ row.agentId }}</span>
                   <span v-if="row.durationMs > 0">{{ formatDuration(row.durationMs) }}</span>
-                  <span v-if="row.attempt > 0">{{ t('workflow.run.attempt', { n: row.attempt }) }}</span>
                 </div>
                 <div v-if="row.output" class="wf-structure-row-output">
                   <div class="wf-output-box" :class="{ 'is-collapsed': isCollapsed(row) }">
@@ -169,7 +147,7 @@
                   v-if="row.error"
                   class="wf-structure-row-error"
                   :class="{ 'is-collapsed': isCollapsed(row) }"
-                >{{ row.error }}</div>
+                >{{ pauseReasonText(row.error, t).text }}</div>
               </div>
               <button
                 v-if="isFoldable(row)"
@@ -269,22 +247,22 @@ import {
   ChevronsDown,
   ChevronsUp,
   CircleMinus,
-  Eye,
   MessageSquareText,
-  RefreshCw,
-  XCircle,
 } from 'lucide-vue-next'
 import { formatDuration } from '@/utils/format'
+import { pauseReasonText } from '@/utils/workflowPauseReason'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
 import { useStickToBottom } from '@/composables/useStickToBottom'
 import { useTextSelectionActive } from '@/composables/useTextSelection.ts'
 import { flashElement } from '@/utils/domFlash'
 import { SCROLL_STOP_MS } from '@/utils/scrollState'
 import { buildRunTimeline, type TimelineLink } from './runTimeline'
+import { displayNodeStatus, isWaitingNode } from './runStages'
 import {
   runStatusKey,
   runStatusTone,
   type NodeStatus,
+  type RunNode,
   type WorkflowRun,
 } from './api'
 
@@ -295,10 +273,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** 进某一次执行的会话（execId 空 = 老数据没有执行记录，退回按节点进）。 */
   'open-node': [payload: { nodeId: string; name: string; execId?: string }]
-  /** 打开这次运行冻结的工作流快照（只读画布页）。 */
-  'open-snapshot': [payload: { runId: string; workflowId: string }]
-  /** 交接卡解析失败后，让引擎复用当前节点会话重新生成交接卡。 */
-  'retry-handoff': [payload: { nodeId: string; execId: string }]
 }>()
 
 const { t } = useI18n()
@@ -312,12 +286,12 @@ interface Row {
   name: string
   agentId: string
   status: NodeStatus
+  /** 这一步现在是不是停在「等你处理」（账本 nodeStatuses 说它是 paused）。 */
+  waiting: boolean
   iteration: number
-  attempt: number
   durationMs: number
   output: string
   error: string
-  failureKind: string
   sessionId: string
   /** 这个节点在本运行里跑了不止一次：行上带「第 N 轮」帮人认出是第几次。 */
   showRound: boolean
@@ -341,7 +315,7 @@ const runsPerNode = computed(() => {
  *
  * 环路里同一个节点跑几遍就列几行，顺序就是当时的先后（服务端按 started_at
  * 排好序，这里再用 orderExecutions 兜一次底），不按节点分组、不按图的结构
- * 折回去。每行还带「上一步 → 这一步」的链路（成功 / 失败 / 打回 / 循环），
+ * 折回去。每行还带「上一步 → 这一步」的链路（通过 / 已暂停 / 循环回边），
  * 在左侧时间轴上显示出来。
  *
  * 还没开始过的节点（图里有、一条记录都没有）不在这里列——详情列表只列实际
@@ -352,19 +326,34 @@ const rows = computed<Row[]>(() => {
   const graphName = new Map(graphNodes.map((gn) => [gn.id, gn.name || gn.id]))
   const graphAgent = new Map(graphNodes.map((gn) => [gn.id, gn.agentId || '']))
 
+  // 账本说在等你处理的那一步，只有它**最新**的那次执行才算「现在停在这」；
+  // 它早先的执行行（同一步复用会话时的上一轮）是历史，不能也挂「去处理」。
+  const latestExecOfNode = new Map<string, RunNode>()
+  for (const n of props.run.nodes ?? []) {
+    const prev = latestExecOfNode.get(n.nodeId)
+    if (!prev || n.iteration > prev.iteration || (n.iteration === prev.iteration && n.execSeq >= prev.execSeq)) {
+      latestExecOfNode.set(n.nodeId, n)
+    }
+  }
+  const waitingExec = new Set<string>()
+  for (const [nodeId, exec] of latestExecOfNode) {
+    if (isWaitingNode(props.run, nodeId)) waitingExec.add(exec.id)
+  }
+
   return buildRunTimeline(props.run).map(({ exec: n, link }, i, all) => ({
     key: n.id || `${n.nodeId}-${n.iteration}-${n.execSeq}`,
     nodeId: n.nodeId,
     execId: n.id || '',
     name: n.nodeName || graphName.get(n.nodeId) || n.nodeId,
     agentId: n.agentId || graphAgent.get(n.nodeId) || '',
-    status: n.status,
+    status: displayNodeStatus(props.run, n.status),
+    waiting: waitingExec.has(n.id),
     iteration: n.iteration,
-    attempt: n.attempt,
     durationMs: n.startedAt && n.finishedAt ? new Date(n.finishedAt).getTime() - new Date(n.startedAt).getTime() : 0,
     output: n.output || '',
-    error: n.error || '',
-    failureKind: n.failureKind || '',
+    // 已取消的运行：残留的 paused 行 error 是 "cancelled"，状态字已经是「已取消」，
+    // 再显示一遍同一句话是重复，清掉（其它原因原样保留）。
+    error: props.run.status === 'cancelled' && n.status === 'paused' ? '' : (n.error || ''),
     sessionId: n.sessionId || '',
     showRound: (runsPerNode.value.get(n.nodeId) ?? 0) > 1 && n.iteration > 0,
     link,
@@ -593,38 +582,9 @@ const isInputCollapsed = computed(() => isLongOutput(props.run.input ?? '') && !
 /** 节点之间那条链路的文字：边上写了名字就用名字，否则按流转类型说白话。 */
 function linkText(link: TimelineLink): string {
   if (link.label) return link.label
-  if (link.kind === 'reject') return t('workflow.run.linkReject')
   if (link.kind === 'loop') return t('workflow.run.linkLoop')
-  if (link.kind === 'rerun') return t('workflow.run.linkRerun', { name: link.nodeName || '' })
-  if (link.kind === 'next') {
-    return link.tone === 'bad'
-      ? t('workflow.run.linkAfterFail')
-      : t('workflow.run.linkNext')
-  }
-  return link.tone === 'bad'
-    ? t('workflow.run.linkFail')
-    : t('workflow.run.linkOk')
-}
-
-/** 这一步是不是「交接卡解析失败」、且整条运行正停在这个失败上：可重新生成交接卡。 */
-function isLatestRowOfNode(row: Row): boolean {
-  const same = rows.value.filter((r) => r.nodeId === row.nodeId)
-  return same.length === 0 || same[same.length - 1].key === row.key
-}
-
-function canRetryHandoff(row: Row): boolean {
-  return (
-    row.status === 'failed' &&
-    row.failureKind === 'handoff_parse' &&
-    props.run.status === 'failed' &&
-    !props.run.unattended &&
-    isLatestRowOfNode(row)
-  )
-}
-
-/** 重新生成交接卡（交给父组件调接口并刷新运行详情）。 */
-function retryHandoff(row: Row) {
-  emit('retry-handoff', { nodeId: row.nodeId, execId: row.execId })
+  if (link.kind === 'next') return t('workflow.run.linkNext')
+  return t('workflow.run.linkOk')
 }
 
 /** 进入某一次执行的会话（带上 execId，节点视图只显示这一次的对话与产出）。 */
@@ -633,9 +593,9 @@ function openNode(n: { nodeId: string; name: string; sessionId?: string; execId?
   emit('open-node', { nodeId: n.nodeId, name: n.name, execId: n.execId || '' })
 }
 
-/** 「等你回答」：整张卡片缓慢呼吸闪烁（.wf-waiting-surface）。 */
-function isWaiting(status: NodeStatus): boolean {
-  return status === 'waiting_input'
+/** 「已暂停」：整张卡片缓慢呼吸闪烁（.wf-waiting-surface）。 */
+function isWaiting(row: Row): boolean {
+  return row.waiting
 }
 
 // ── 节点产出：Markdown 渲染 + 长文折叠 ──
@@ -668,8 +628,7 @@ const expandedOutputs = ref(new Set<string>())
 
 /** 这一行有没有可折叠的长正文（输出或错误）。短内容不显示底部折叠条。 */
 function isFoldable(row: Row): boolean {
-  // 交接卡解析失败时原始回复里可能带一大段 cb-card 源码：默认折叠，点开再看。
-  if (row.failureKind === 'handoff_parse') return true
+  // 已暂停时行内的 error 就是原因：不折叠（除非过长），别让「为什么暂停」藏起来。
   return isLongOutput(row.output) || isLongOutput(row.error)
 }
 
@@ -780,57 +739,30 @@ function toggleOutput(key: string) {
   transform: translateY(calc(10 * var(--dp))) scale(0.9);
 }
 
-/* 时间轴顶部一行工具行：查看快照。轻量小按钮，不抢时间轴的视觉。 */
-.wf-structure-tools {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
+/* 时间轴顶部工具行已删除（查看快照搬到面板底部命令栏）。 */
 
-.wf-structure-tool-btn {
+.wf-go-handle-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: calc(24 * var(--dp));
-  padding: 0 var(--space-3);
-  border: 1px solid var(--border-color);
-  border-radius: 999px;
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
+  padding: 2px 8px;
+  border: 1px solid var(--color-warning, #e08a00);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-warning, #e08a00);
+  font: inherit;
   font-size: var(--font-size-xs);
   cursor: pointer;
-  flex: none;
-}
-
-.wf-structure-tool-btn:hover {
-  color: var(--text-primary);
-  border-color: var(--text-muted);
-}
-
-.wf-retry-handoff-btn {
-  height: calc(28 * var(--dp));
-  padding: 0 10px;
-  border: 1px solid var(--border-color);
-  border-radius: 999px;
-  background: var(--bg-primary);
-  color: var(--accent-color);
-  font-size: var(--font-size-xs);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-  transition: background var(--duration-base), border-color var(--duration-base);
 }
 
 @media (hover: hover) {
-  .wf-retry-handoff-btn:hover {
+  .wf-go-handle-btn:hover {
     border-color: var(--accent-color);
     background: color-mix(in srgb, var(--accent-color) 12%, var(--bg-primary));
   }
 }
 
-.wf-retry-handoff-btn:focus-visible {
+.wf-go-handle-btn:focus-visible {
   outline: 2px solid var(--accent-color);
   outline-offset: 1px;
 }
@@ -878,10 +810,6 @@ function toggleOutput(key: string) {
 
 .wf-status-dot[data-tone='ok'] {
   background: var(--color-success, #2f9e44);
-}
-
-.wf-status-dot[data-tone='bad'] {
-  background: var(--color-danger, #d33);
 }
 
 .wf-status-dot[data-tone='muted'] {
@@ -991,13 +919,17 @@ function toggleOutput(key: string) {
   justify-content: center;
 }
 
-/* 贯穿这一行的竖线：不留圆角、顶到行上下边缘，跟相邻两段的轴严丝合缝。 */
+/* 贯穿这一行的竖线：不留圆角、顶到行上下边缘，跟相邻两段的轴严丝合缝。
+   居中用 margin auto 而不是 left:50% + translateX(-50%)：布局阶段的居中会被
+   吸附到整像素，跟旁边 flex 居中的 .wf-timeline-line 粗细一致；transform 不
+   参与像素吸附，缩放后（2dp 算出小数）会摊到 4 个像素列上，看起来更粗更糊。 */
 .wf-timeline-gap-line {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 0;
+  right: 0;
+  margin: 0 auto;
   width: calc(2 * var(--dp));
   background: var(--border-strong, #999);
 }
@@ -1006,17 +938,8 @@ function toggleOutput(key: string) {
   background: var(--color-success, #2f9e44);
 }
 
-.wf-timeline-gap-line[data-tone='bad'] {
-  background: var(--color-danger, #d33);
-}
-
 .wf-timeline-gap-line[data-tone='warning'] {
   background: var(--color-warning, #e08a00);
-}
-
-/* 从节点重跑：强调色（蓝），跟「通过 / 失败 / 循环」区分开。 */
-.wf-timeline-gap-line[data-tone='accent'] {
-  background: var(--accent-color, #2563eb);
 }
 
 /* 流转节点本身：一颗空心小圆环（节点卡片是实心大圆点，两者一眼分得开）。
@@ -1035,14 +958,6 @@ function toggleOutput(key: string) {
 
 .wf-timeline-gap-dot[data-tone='ok'] {
   border-color: var(--color-success, #2f9e44);
-}
-
-.wf-timeline-gap-dot[data-tone='bad'] {
-  border-color: var(--color-danger, #d33);
-}
-
-.wf-timeline-gap-dot[data-tone='accent'] {
-  border-color: var(--accent-color, #2563eb);
 }
 
 .wf-timeline-gap-dot[data-tone='warning'] {
@@ -1077,14 +992,6 @@ function toggleOutput(key: string) {
   background: var(--color-success, #2f9e44);
 }
 
-.wf-timeline-line[data-tone='bad'] {
-  background: var(--color-danger, #d33);
-}
-
-.wf-timeline-line[data-tone='accent'] {
-  background: var(--accent-color, #2563eb);
-}
-
 .wf-timeline-line[data-tone='warning'] {
   background: var(--color-warning, #e08a00);
 }
@@ -1109,10 +1016,6 @@ function toggleOutput(key: string) {
 
 .wf-timeline-dot[data-tone='ok'] {
   background: var(--color-success, #2f9e44);
-}
-
-.wf-timeline-dot[data-tone='bad'] {
-  background: var(--color-danger, #d33);
 }
 
 .wf-timeline-dot[data-tone='muted'] {
@@ -1147,19 +1050,9 @@ function toggleOutput(key: string) {
   color: var(--color-success, #2f9e44);
 }
 
-.wf-timeline-link[data-tone='bad'] .wf-timeline-link-tag {
-  border-color: var(--color-danger, #d33);
-  color: var(--color-danger, #d33);
-}
-
 .wf-timeline-link[data-tone='warning'] .wf-timeline-link-tag {
   border-color: var(--color-warning, #e08a00);
   color: var(--color-warning, #e08a00);
-}
-
-.wf-timeline-link[data-tone='accent'] .wf-timeline-link-tag {
-  border-color: var(--accent-color, #2563eb);
-  color: var(--accent-color, #2563eb);
 }
 
 .wf-structure-row {
@@ -1176,10 +1069,6 @@ function toggleOutput(key: string) {
 
 .wf-structure-row[data-status='skipped'] {
   opacity: 0.65;
-}
-
-.wf-structure-row[data-status='stale'] {
-  opacity: 0.5;
 }
 
 /* 减少动画时的跳转高亮：全局 .line-flash 的 reduced-motion 规则只给
@@ -1266,6 +1155,10 @@ function toggleOutput(key: string) {
   margin: 0;
   padding: 0;
   overflow: visible;
+  /* 长路径 / 长 URL 这类没有空格的词必须在卡片里折行：这里把 .markdown-body
+     自带的 overflow-x: hidden 换成了 visible，又不继承聊天气泡的
+     overflow-wrap 兜底，否则一个长词会把整条时间轴撑宽、出现横向滚动条。 */
+  overflow-wrap: anywhere;
   min-height: 0;
   font-size: var(--font-size-xs);
   color: var(--text-secondary);

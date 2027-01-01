@@ -1476,6 +1476,51 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		ap.KBCollections = &policy
 	}
 
+	// Delegation models: models a sub-task may run on, each with the user's
+	// condition for using it. Built-in backend only in effect, accepted on any
+	// backend (same reasoning as tool_policy: configure before switching).
+	if v, exists := patch["delegation_models"]; exists {
+		encoded, err := json.Marshal(v)
+		if err != nil {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+			return
+		}
+		var list []model.DelegationModel
+		if err := json.Unmarshal(encoded, &list); err != nil {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+			return
+		}
+		// Validate BEFORE normalizing: normalization drops duplicates, and a
+		// duplicate is a mistake the user should be told about rather than
+		// silently merged.
+		trimmed := make([]model.DelegationModel, len(list))
+		for i, d := range list {
+			trimmed[i] = model.DelegationModel{
+				Model:          strings.TrimSpace(d.Model),
+				Prompt:         strings.TrimSpace(d.Prompt),
+				ThinkingEffort: strings.ToLower(strings.TrimSpace(d.ThinkingEffort)),
+			}
+		}
+		if err := model.ValidateDelegationModels(trimmed); err != nil {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+			return
+		}
+		list = model.NormalizeDelegationModels(list)
+		for _, d := range list {
+			if d.Model == "" {
+				continue
+			}
+			// Same rule as preferred_model: a bound provider makes the list
+			// advisory (the endpoint is user-chosen and may serve ids no
+			// catalog lists), otherwise the id must be one the agent offers.
+			if !agentOffersModel(agent, agentID, d.Model) && !providerBoundAfterPatch(agent, patch) {
+				writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidModelForAgent")
+				return
+			}
+		}
+		ap.DelegationModels = &list
+	}
+
 	// Tool grant (built-in backend only). Decoded from the same raw JSON the
 	// agent's own column uses, so the client sends one shape and the server
 	// stores it verbatim (after normalization).
@@ -1790,6 +1835,9 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 			policy.Picked = append([]int64(nil), policy.Picked...)
 			policy.Unpicked = append([]int64(nil), policy.Unpicked...)
 			agent.KBCollections = policy
+		}
+		if ap.DelegationModels != nil {
+			agent.DelegationModels = append([]model.DelegationModel(nil), (*ap.DelegationModels)...)
 		}
 		if ap.ClearProjectID {
 			agent.ProjectID = nil

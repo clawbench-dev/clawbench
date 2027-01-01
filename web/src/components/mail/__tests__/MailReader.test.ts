@@ -164,7 +164,7 @@ describe('MailReader', () => {
 
     expect(wrapper.emitted('reply')).toEqual([['reply'], ['replyAll'], ['forward']])
 
-    await wrapper.find('.mail-icon-btn').trigger('click')
+    await wrapper.find('.mail-reader__head .icon-btn').trigger('click')
     expect(wrapper.emitted('back')).toHaveLength(1)
   })
 
@@ -373,7 +373,7 @@ describe('MailReader', () => {
     const wrapper = mountReader()
     await flushPromises()
 
-    const translateBtn = wrapper.findAll('.mail-icon-btn').find((b) => b.attributes('title') === 'Translate')
+    const translateBtn = wrapper.findAll('.mail-reader__actions button').find((b) => b.attributes('title') === 'Translate')
     expect(translateBtn).toBeTruthy()
     await translateBtn!.trigger('click')
     await flushPromises()
@@ -399,7 +399,7 @@ describe('MailReader', () => {
 
     const wrapper = mountReader()
     await flushPromises()
-    const translateBtn = wrapper.findAll('.mail-icon-btn').find((b) => b.attributes('title') === 'Translate')
+    const translateBtn = wrapper.findAll('.mail-reader__actions button').find((b) => b.attributes('title') === 'Translate')
     await translateBtn!.trigger('click')
     await flushPromises()
 
@@ -463,7 +463,7 @@ describe('MailReader', () => {
     const wrapper = mountReader()
     await flushPromises()
 
-    const translateBtn = wrapper.findAll('.mail-icon-btn').find((b) => b.attributes('title') === 'Translate')
+    const translateBtn = wrapper.findAll('.mail-reader__actions button').find((b) => b.attributes('title') === 'Translate')
     await translateBtn!.trigger('click')
     await flushPromises()
     expect(wrapper.find('.mail-reader__translate-bar').exists()).toBe(true)

@@ -6,8 +6,8 @@
         <span class="panel-header-title">{{ t('nav.todos') }}</span>
       </div>
       <ActionBar class="list-header-actions" mode="menu" align="end" size="header" v-tip>
-        <RefreshButton :size="16" class="header-btn" :loading="loading" :disabled="loading" :title="t('todo.refresh')" @click="refresh" />
-        <button class="header-btn is-primary" :title="t('todo.new')" :aria-label="t('todo.new')" data-action="new" @click="openCreate">
+        <RefreshButton :size="16" :loading="loading" :disabled="loading" :title="t('todo.refresh')" @click="refresh" />
+        <button class="is-primary" :title="t('todo.new')" :aria-label="t('todo.new')" data-action="new" @click="openCreate">
           <Plus :size="16" />
         </button>
       </ActionBar>
@@ -51,7 +51,7 @@
         :desc="t('todo.emptyOpen')"
       >
         <template #action>
-          <button class="fbtn fbtn-primary" type="button" data-action="todo-empty-create" @click="openCreate">
+          <button class="fbtn fbtn--lg fbtn-primary" type="button" data-action="todo-empty-create" @click="openCreate">
             <Plus :size="14" />
             <span>{{ t('todo.new') }}</span>
           </button>
@@ -155,13 +155,14 @@
             :scope="form.scope"
             :hint="form.scope === 'global' ? t('todo.scopeGlobalHint') : t('todo.scopeProjectHint')"
             interactive
+            size="md"
             @click="form.scope = form.scope === 'global' ? 'project' : 'global'"
           />
         </div>
       </div>
       <template #footer>
-        <button type="button" class="fbtn" data-action="todo-cancel" @click="closeEditor">{{ t('common.cancel') }}</button>
-        <button type="button" class="fbtn fbtn-primary" data-action="todo-save" :disabled="saving || !form.title.trim()" @click="submitEditor">{{ editingId ? t('common.save') : t('todo.add') }}</button>
+        <button type="button" class="fbtn fbtn--lg" data-action="todo-cancel" @click="closeEditor">{{ t('common.cancel') }}</button>
+        <button type="button" class="fbtn fbtn--lg fbtn-primary" data-action="todo-save" :disabled="saving || !form.title.trim()" @click="submitEditor">{{ editingId ? t('common.save') : t('todo.add') }}</button>
       </template>
     </BottomSheet>
   </div>
@@ -463,19 +464,6 @@ onUnmounted(() => {
    header row the task / workflow / knowledge panels use (ActionBar's button
    size, colour and hover come from the shared row rules). */
 .list-header-actions { flex: 1 1 auto; }
-/* 尺寸、颜色、hover/active 来自共享的 ActionBar 行规则（css/components.css 的
-   `.ab--header button`）——这里不再声明几何（原先那份 28px 裸 px 的副本会随
-   缩放失效并压过共享规则）。只留 ActionBar 不管的居中（按钮是 <button>，默认
-   inline-block 会把图标顶到基线上）。 */
-.header-btn {
-  border: none;
-  background: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.header-btn:disabled { opacity: var(--opacity-muted); cursor: not-allowed; }
 .todo-filters { display: flex; align-items: center; gap: 10px; padding: 10px 14px 6px; flex-wrap: wrap; flex-shrink: 0; }
 .todo-search { flex: 0 1 260px; min-width: 150px; }
 .todo-search-hint { font-size: var(--font-size-sm); color: var(--text-muted); }

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
+  handoffIsFinal,
   handoffNextFor,
   handoffTargetsFor,
   setWorkflowHandoffTargets,
@@ -69,6 +70,11 @@ describe('handoffTargets', () => {
   it('a terminal node has no next step at all', () => {
     expect(handoffTargetsFor('s3')).toEqual([])
     expect(handoffNextFor('s3', undefined)).toEqual([])
+    expect(handoffIsFinal('s3')).toBe(true)
+    // 有下一步的不是终点；拿不到运行详情（表里没有这条会话）也不算终点。
+    expect(handoffIsFinal('s1')).toBe(false)
+    expect(handoffIsFinal('unknown')).toBe(false)
+    expect(handoffIsFinal(undefined)).toBe(false)
   })
 
   it('routes written in the card pick exactly those conditional edges', () => {

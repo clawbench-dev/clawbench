@@ -76,12 +76,10 @@ func TestEngine_RouteNoTagNoDefaultFailsWithLabels(t *testing.T) {
 	e := newFakeEngine(t, run, exec)
 
 	res := e.drive(context.Background(), run)
-	require.Equal(t, RunFailed, res.status)
-	require.Contains(t, res.errMsg, "没有命中任何出边")
-	require.Contains(t, res.errMsg, "带条件提示词的出边：e_pass, e_fix")
-	require.Equal(t, NodeFailed, run.State.NodeStatuses["a"], "没命中出边的成功节点改判失败")
-	errText := nodeErrorOf(t, "rr3", "a")
-	require.Contains(t, errText, "e_pass, e_fix")
+	require.Equal(t, RunPaused, res.status)
+	require.Equal(t, WaitReasonNode, res.waitReason)
+	require.Equal(t, NodePaused, run.State.NodeStatuses["a"], "没命中出边的成功节点落 paused")
+	require.Equal(t, reasonNoEdge, nodeErrorOf(t, "rr3", "a"))
 }
 
 func TestEngine_RouteNoMatchStillFails(t *testing.T) {
@@ -98,8 +96,9 @@ func TestEngine_RouteNoMatchStillFails(t *testing.T) {
 	e := newFakeEngine(t, run, exec)
 
 	res := e.drive(context.Background(), run)
-	require.Equal(t, RunFailed, res.status)
-	require.Contains(t, res.errMsg, "没有命中任何出边")
+	require.Equal(t, RunPaused, res.status)
+	require.Equal(t, WaitReasonNode, res.waitReason)
+	require.Equal(t, reasonNoEdge, nodeErrorOf(t, "rr4", "a"))
 }
 
 func TestBuildPrompt_InjectsRouteInstruction(t *testing.T) {
@@ -205,9 +204,9 @@ func (s *sleepExec) run(ctx context.Context, st nodeStart) nodeOutcome {
 	select {
 	case <-time.After(s.d):
 	case <-ctx.Done():
-		return nodeOutcome{Status: NodeFailed, Error: "cancelled"}
+		return nodeOutcome{Status: NodePaused, Error: "cancelled"}
 	}
-	return nodeOutcome{Status: NodeSucceeded, Output: "out-" + st.Node.ID}
+	return nodeOutcome{Status: NodeSucceeded, Output: "out-" + st.Node.ID, Handoff: &handoffInfo{Content: "out-" + st.Node.ID}}
 }
 
 // fanGraph：入口 a → b/c/d 三条并行分支 → 汇聚 e。
@@ -218,12 +217,12 @@ func fanGraph() Graph {
 	}}
 	// s → b、s → c、s → d，然后 b/c/d → e（三路并行后汇聚）。
 	g.Edges = []Edge{
-		{ID: "e1", From: "s", To: "b", When: WhenSuccess},
-		{ID: "e2", From: "s", To: "c", When: WhenSuccess},
-		{ID: "e3", From: "s", To: "d", When: WhenSuccess},
-		{ID: "e4", From: "b", To: "e", When: WhenSuccess},
-		{ID: "e5", From: "c", To: "e", When: WhenSuccess},
-		{ID: "e6", From: "d", To: "e", When: WhenSuccess},
+		{ID: "e1", From: "s", To: "b"},
+		{ID: "e2", From: "s", To: "c"},
+		{ID: "e3", From: "s", To: "d"},
+		{ID: "e4", From: "b", To: "e"},
+		{ID: "e5", From: "c", To: "e"},
+		{ID: "e6", From: "d", To: "e"},
 	}
 	return g.normalized()
 }
@@ -311,14 +310,14 @@ func (w *waitExec) run(ctx context.Context, st nodeStart) nodeOutcome {
 	w.calls = append(w.calls, st.Node.ID)
 	w.mu.Unlock()
 	if st.Node.ID == w.waitOn {
-		return nodeOutcome{Status: NodeWaitingInput}
+		return nodeOutcome{Status: NodePaused}
 	}
 	select {
 	case <-time.After(w.d):
 	case <-ctx.Done():
-		return nodeOutcome{Status: NodeFailed, Error: "cancelled"}
+		return nodeOutcome{Status: NodePaused, Error: "cancelled"}
 	}
-	return nodeOutcome{Status: NodeSucceeded, Output: "out-" + st.Node.ID}
+	return nodeOutcome{Status: NodeSucceeded, Output: "out-" + st.Node.ID, Handoff: &handoffInfo{Content: "out-" + st.Node.ID}}
 }
 
 func (w *waitExec) called() []string {
@@ -337,11 +336,11 @@ func TestEngine_WaitingStopsNewNodes(t *testing.T) {
 	e := spawnFake(t, run, exec.run, DefaultConcurrency)
 
 	res := e.drive(context.Background(), run)
-	require.Equal(t, RunWaitingInput, res.status)
-	require.Equal(t, NodeWaitingInput, run.State.NodeStatuses["b"])
-	require.NotContains(t, exec.called(), "e", "有节点在等待后不再启动新节点")
+	require.Equal(t, RunPaused, res.status)
+	require.Equal(t, NodePaused, run.State.NodeStatuses["b"])
+	require.NotContains(t, exec.called(), "e", "有节点暂停后汇聚节点不就绪（paused 的上游不算结束）")
 	require.Len(t, exec.called(), 4, "s 与 b/c/d 都跑过，在跑的 c/d 也收尾了")
-	require.Equal(t, NodeSucceeded, run.State.NodeStatuses["c"], "等待时在跑的节点仍要收尾落账")
+	require.Equal(t, NodeSucceeded, run.State.NodeStatuses["c"], "暂停时在跑的节点仍要收尾落账")
 	require.Equal(t, NodeSucceeded, run.State.NodeStatuses["d"])
 }
 
@@ -367,7 +366,7 @@ func TestEngine_CancelDrainsInFlight(t *testing.T) {
 	require.Empty(t, e.running, "取消时在跑的必须全部收尾")
 	// 取消后不再启动 e。
 	require.NotContains(t, exec.called(), "e")
-	require.Equal(t, NodeFailed, run.State.NodeStatuses["b"], "被取消的节点按失败落账")
+	require.Equal(t, NodePaused, run.State.NodeStatuses["b"], "被取消的节点落 paused")
 }
 
 // slowCancelExec 每个节点跑满 d（不理会 ctx；靠引擎自己的「等收尾」保证不丢）。
@@ -388,9 +387,9 @@ func (s *slowCancelExec) run(_ context.Context, st nodeStart) nodeOutcome {
 	}
 	time.Sleep(s.d)
 	if st.Node.ID == "s" {
-		return nodeOutcome{Status: NodeSucceeded, Output: "out-s"}
+		return nodeOutcome{Status: NodeSucceeded, Output: "out-s", Handoff: &handoffInfo{Content: "out-s"}}
 	}
-	return nodeOutcome{Status: NodeFailed, Error: "已取消"}
+	return nodeOutcome{Status: NodePaused, Error: "已取消"}
 }
 
 func (s *slowCancelExec) called() []string {
@@ -417,15 +416,15 @@ func TestEngine_ParallelBranchFailureSurfaces(t *testing.T) {
 	run := &Run{ID: "rp6", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
 	require.NoError(t, insertRun(run))
 	exec := &fakeExec{results: map[string]nodeOutcome{
-		"s": {Status: NodeSucceeded, Output: "out-s"},
-		"c": {Status: NodeFailed, Error: "boom"},
+		"s": {Status: NodeSucceeded, Output: "out-s", Handoff: &handoffInfo{Content: "out-s"}},
+		"c": {Status: NodePaused, Error: "boom"},
 	}}
 	e := newFakeEngineAt(t, run, exec, DefaultConcurrency)
 
 	res := e.drive(context.Background(), run)
-	require.Equal(t, RunFailed, res.status, "并行分支失败且没有失败出边 ⇒ 整体失败")
-	require.Contains(t, res.errMsg, "boom")
-	// 汇聚节点 e 因为 c 的入边没走到而跳过（仍有别的入边走通，但 c 失败不是 skipped，
-	// 所以 e 只按「没走的入边」算，不会因为失败被硬跳过——这里只要求运行有结论）。
-	require.NotEqual(t, NodePending, run.State.NodeStatuses["e"])
+	require.Equal(t, RunPaused, res.status, "并行时一条分支暂停 ⇒ 整体暂停等你处理")
+	require.Equal(t, WaitReasonNode, res.waitReason)
+	// 汇聚节点 e 只要有一条走通的入边且其余上游已结束就绪（c 暂停不算结束，但它
+	// 那条入边没走；这里只要求运行有结论、e 不是跳过）。
+	require.NotEqual(t, NodeSkipped, run.State.NodeStatuses["e"])
 }

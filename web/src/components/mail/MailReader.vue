@@ -2,7 +2,7 @@
   <div class="mail-reader">
     <div class="mail-reader__head">
       <span class="panel-header-icon" aria-hidden="true"><Mail :size="16" /></span>
-      <button class="mail-icon-btn" :title="t('mail.reader.back')" @click="emit('back')">
+      <button class="icon-btn icon-btn--lg" :title="t('mail.reader.back')" @click="emit('back')">
         <ArrowLeft />
       </button>
       <div class="mail-reader__title" :title="detail?.subject">{{ detail?.subject || t('mail.list.noSubject') }}</div>
@@ -16,22 +16,22 @@
       class="mail-reader__actions"
       mode="scroll"
       size="bar" v-tip>
-      <button class="mail-icon-btn" :title="t('mail.reader.reply')" :aria-label="t('mail.reader.reply')"
+      <button  :title="t('mail.reader.reply')" :aria-label="t('mail.reader.reply')"
         :disabled="busy" @click="emit('reply', 'reply')">
         <Reply />
       </button>
-      <button class="mail-icon-btn" :title="t('mail.reader.replyAll')" :aria-label="t('mail.reader.replyAll')"
+      <button  :title="t('mail.reader.replyAll')" :aria-label="t('mail.reader.replyAll')"
         :disabled="busy" @click="emit('reply', 'replyAll')">
         <ReplyAll />
       </button>
-      <button class="mail-icon-btn" :title="t('mail.reader.forward')" :aria-label="t('mail.reader.forward')"
+      <button  :title="t('mail.reader.forward')" :aria-label="t('mail.reader.forward')"
         :disabled="busy" @click="emit('reply', 'forward')">
         <Forward />
       </button>
       <!-- Quote this email into a conversation. It goes through the SAME quote
            bar as a commit / task / issue, so it can carry an annotation and be
            sent to another session; the card jumps back here via `mailId`. -->
-      <button class="mail-icon-btn" :title="t('mail.reader.quoteToChat')" :aria-label="t('mail.reader.quoteToChat')"
+      <button  :title="t('mail.reader.quoteToChat')" :aria-label="t('mail.reader.quoteToChat')"
         @click="quoteToChat">
         <MessageSquare />
       </button>
@@ -39,24 +39,24 @@
            interface language — the one the reader is already reading — so this
            is a plain button, not a language picker. The result is cached
            server-side per (mail, language). -->
-      <button ref="translateBtnRef" class="mail-icon-btn" :title="t('mail.reader.translate')"
+      <button ref="translateBtnRef"  :title="t('mail.reader.translate')"
         :aria-label="t('mail.reader.translate')" :disabled="busy || translating" @click="translateToUiLang()">
         <LoadingIndicator v-if="translating" size="sm" inline />
         <Languages v-else />
       </button>
       <span class="mail-reader__spacer" />
-      <button class="mail-icon-btn" :title="detail?.seen ? t('mail.reader.markUnread') : t('mail.reader.markRead')"
+      <button  :title="detail?.seen ? t('mail.reader.markUnread') : t('mail.reader.markRead')"
         :aria-label="detail?.seen ? t('mail.reader.markUnread') : t('mail.reader.markRead')"
         :disabled="busy" @click="toggleSeen">
         <MailCheck v-if="detail?.seen" />
         <MailX v-else />
       </button>
-      <button class="mail-icon-btn" :title="detail?.flagged ? t('mail.reader.unstar') : t('mail.reader.star')"
+      <button  :title="detail?.flagged ? t('mail.reader.unstar') : t('mail.reader.star')"
         :aria-label="detail?.flagged ? t('mail.reader.unstar') : t('mail.reader.star')"
         :disabled="busy" @click="toggleFlagged">
         <Star :class="{ 'is-on': detail?.flagged }" />
       </button>
-      <button class="mail-icon-btn is-danger" :title="t('mail.reader.delete')"
+      <button class="is-danger" :title="t('mail.reader.delete')"
         :aria-label="t('mail.reader.delete')" :disabled="busy" @click="remove">
         <Trash2 />
       </button>
@@ -832,30 +832,9 @@ async function remove(): Promise<void> {
   cursor: default;
   opacity: var(--opacity-muted, 0.6);
 }
-/* Size, radius, colour and hover come from the shared ActionBar row rules
-   (size="bar"); this block keeps only what is specific to the mail reader. */
-.mail-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  /* Needed by the back button in the head row, which is NOT inside an
-     ActionBar and so does not get the shared transparent background. */
-  background: none;
-  cursor: pointer;
-  flex: none;
-}
-.mail-icon-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-
-.mail-icon-btn :deep(svg) {
-  width: calc(15 * var(--dp));
-  height: calc(15 * var(--dp));
-}
-.mail-icon-btn :deep(svg.is-on) {
+/* Starred state only: the button shape/colour comes from `.icon-btn` (in a
+   bar) or `.icon-btn--lg` (the header's back button). */
+.mail-reader__actions :deep(svg.is-on) {
   color: var(--color-orange);
   fill: currentColor;
 }

@@ -31,7 +31,7 @@
     </div>
 
     <template #footer>
-      <button type="button" class="fbtn" @click="handleClose">{{ t('proxy.pairClose') }}</button>
+      <button type="button" class="fbtn fbtn--lg" @click="handleClose">{{ t('proxy.pairClose') }}</button>
     </template>
   </ModalDialog>
 </template>

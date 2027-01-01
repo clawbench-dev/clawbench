@@ -24,7 +24,7 @@ vi.mock('@/composables/useWideScreenLayout', async () => {
 })
 
 vi.mock('@/components/chat/SessionListPill.vue', () => ({
-  default: { name: 'SessionListPill', props: ['chatUnreadCount', 'chatRunning', 'showLabel'], emits: ['open'], template: '<button data-role="stub-session-list-pill" @click="$emit(\'open\')" />' },
+  default: { name: 'SessionListPill', props: ['chatUnreadCount', 'chatRunning', 'showLabel', 'size'], emits: ['open'], template: '<button data-role="stub-session-list-pill" @click="$emit(\'open\')" />' },
 }))
 
 describe('ChatReadOnlyFooter', () => {
@@ -149,6 +149,8 @@ describe('ChatReadOnlyFooter', () => {
     const wrapper = mount(ChatReadOnlyFooter, { props: { mode: 'scheduled', taskId: 7, canContinue: true } })
     const pill = wrapper.find('[data-role="stub-session-list-pill"]')
     expect(pill.exists()).toBe(true)
+    // 跟旁边那一排 `.fbtn--lg` 命令对齐尺寸（风格仍是胶囊自己的中性款）。
+    expect(wrapper.findComponent({ name: 'SessionListPill' }).props('size')).toBe('lg')
     await pill.trigger('click')
     expect(wrapper.emitted('open-session-list')).toBeTruthy()
   })

@@ -113,7 +113,7 @@
           <span v-else>{{ t('hostApps.notRunning') }}</span>
         </template>
         <template #action>
-          <button class="fbtn fbtn-primary" :disabled="busy" @click="onStart">
+          <button class="fbtn fbtn--lg fbtn-primary" :disabled="busy" @click="onStart">
             {{ t('hostApps.start') }}
           </button>
         </template>
@@ -166,7 +166,7 @@
           <WarningBanner :title="t('hostApps.loadFailed')" :text="mountError" />
         </template>
         <template #action>
-          <button class="fbtn" @click="retryFromError">{{ t('hostApps.retry') }}</button>
+          <button class="fbtn fbtn--lg" @click="retryFromError">{{ t('hostApps.retry') }}</button>
         </template>
       </EmptyState>
 

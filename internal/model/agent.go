@@ -424,6 +424,12 @@ type Agent struct {
 	// (work-dir restriction, budgets) are always user-owned and never affect
 	// this flag.
 	ToolPolicyCustom bool `json:"-"`
+
+	// DelegationModels is the agent's list of delegation models: models a
+	// sub-task may run on, each with the user's condition for using it (see
+	// model.DelegationModel). Built-in backend only; every other backend
+	// ignores it. Empty = no delegation model.
+	DelegationModels []DelegationModel `json:"delegationModels,omitempty"`
 }
 
 // SkillAllowSet returns the canonical names this agent explicitly ticked, as a
@@ -973,7 +979,10 @@ When you produce a media file (image / audio / video):
 2. Show it with a Markdown embed whose destination is the BARE path — no backticks or quotes: ![short description](.clawbench/generated/img_chart.png), [short description](.clawbench/generated/audio_intro.mp3), [short description](.clawbench/generated/video_demo.mp4). Use real values, never copy the literal words "desc" or "relative_path".
 3. The image form renders ONLY for real image files (.png .jpg .jpeg .gif .webp .svg); point at anything else — an .html page, a .pdf, a directory — with a normal link [label](path), because an image embed aimed at a non-image file renders as a "failed to load" placeholder.
 4. A path relative to the project root is preferred; an absolute path also works. No external URLs, no spaces or special characters in paths.
-5. When you output a lightweight HTML snippet for the user to browse, write it in a fenced code block whose language is «html-preview»; the platform renders it inline in an iframe.`
+5. When you output a lightweight HTML snippet for the user to look at, write it in a fenced code block whose language is «html-preview»; the platform renders it inline in an iframe.
+   Good uses: a chart or dashboard, a UI mockup, a diagram or timeline, a one-page summary or comparison card, a small interactive tool.
+   The frame is sandboxed: scripts run, but it cannot read project files or platform APIs (fetch gets no data), so keep the snippet self-contained. Its background is transparent and the default text color is dark, so set your own background and text colors. Do not use 100vh — the frame sizes to the content's height, so keep it to about one screen.
+   Not for: plain text, source code, simple tables, or a page that must read real data (write a file and link it instead).`
 
 // acpAskToolGuardTemplate is appended to the shared prompt for EXTERNAL (ACP)
 // agents only. Those backends really do expose an AskUserQuestion tool, and

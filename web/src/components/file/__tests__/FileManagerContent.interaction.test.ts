@@ -515,7 +515,7 @@ describe('FileManagerContent — doRename', () => {
 describe('FileManagerContent — multi-select', () => {
   it('renders multi-select button in toolbar', () => {
     const wrapper = mountContent()
-    const btns = wrapper.findAll('.toolbar-btn')
+    const btns = wrapper.findAll('.dir-toolbar-btns button')
     // The CheckSquare button for multi-select should exist
     expect(btns.length).toBeGreaterThanOrEqual(4)
   })
@@ -1745,7 +1745,7 @@ describe('FileManagerContent — create file/folder', () => {
 
   it('doNewFile via toolbar button opens an Untitled editor (emits newFile)', async () => {
     const wrapper = mountContent()
-    const btns = wrapper.findAll('.toolbar-btn')
+    const btns = wrapper.findAll('.dir-toolbar-btns button')
     const newFileBtn = btns.find(b => b.attributes('title') === '新建文件')
     expect(newFileBtn).toBeTruthy()
     await newFileBtn!.trigger('click')
@@ -1758,7 +1758,7 @@ describe('FileManagerContent — create file/folder', () => {
 
   it('doNewFolder via toolbar button creates a folder and emits refresh', async () => {
     const wrapper = mountContent()
-    const btns = wrapper.findAll('.toolbar-btn')
+    const btns = wrapper.findAll('.dir-toolbar-btns button')
     const newFolderBtn = btns.find(b => b.attributes('title') === '新建文件夹')
     expect(newFolderBtn).toBeTruthy()
     await newFolderBtn!.trigger('click')
@@ -2391,6 +2391,58 @@ describe('FileManagerContent — multi-select action bar', () => {
     expect(wrapper.vm.multiSelectState.active).toBe(false)
   })
 
+  it('offers only batch actions in the context menu while a multi-selection exists', async () => {
+    const wrapper = mountContent()
+    wrapper.vm.multiSelectState.active = true
+    wrapper.vm.multiSelectState.selected.add('test.ts')
+    wrapper.vm.multiSelectState.selected.add('readme.md')
+    wrapper.vm.ctxMenu.visible = true
+    wrapper.vm.ctxMenu.entry = { type: 'file', name: 'test.ts', path: 'test.ts' }
+    await nextTick()
+
+    const items = wrapper.findAll('.context-menu-item').map(el => el.text())
+    // Batch-capable actions are there
+    expect(wrapper.find('[data-menu-item="batch-copy"]').exists()).toBe(true)
+    expect(wrapper.find('[data-menu-item="batch-cut"]').exists()).toBe(true)
+    expect(wrapper.find('[data-menu-item="batch-archive"]').exists()).toBe(true)
+    expect(wrapper.find('[data-menu-item="batch-delete"]').exists()).toBe(true)
+    // Per-entry actions of the row under the cursor are not
+    expect(wrapper.find('[data-menu-item="copy"]').exists()).toBe(false)
+    expect(wrapper.find('[data-menu-item="share-link"]').exists()).toBe(false)
+    expect(wrapper.find('[data-menu-item="paste"]').exists()).toBe(false)
+    expect(items.some(t => t.includes('重命名'))).toBe(false)
+    expect(items.some(t => t.includes('拷贝路径'))).toBe(false)
+    expect(items.some(t => t.includes('打开为项目'))).toBe(false)
+    expect(items.some(t => t.includes('在此打开终端'))).toBe(false)
+  })
+
+  it('keeps the full single-entry context menu when multi-select is active but nothing is selected', async () => {
+    const wrapper = mountContent()
+    wrapper.vm.multiSelectState.active = true
+    wrapper.vm.ctxMenu.visible = true
+    wrapper.vm.ctxMenu.entry = { type: 'dir', name: 'src', path: 'src' }
+    await nextTick()
+
+    const items = wrapper.findAll('.context-menu-item').map(el => el.text())
+    expect(items.some(t => t.includes('重命名'))).toBe(true)
+    expect(items.some(t => t.includes('打开为项目'))).toBe(true)
+  })
+
+  it('batch context menu copy/cut act on the whole selection', async () => {
+    const wrapper = mountContent()
+    wrapper.vm.multiSelectState.active = true
+    wrapper.vm.multiSelectState.selected.add('test.ts')
+    wrapper.vm.multiSelectState.selected.add('readme.md')
+    wrapper.vm.ctxMenu.visible = true
+    wrapper.vm.ctxMenu.entry = { type: 'file', name: 'test.ts', path: 'test.ts' }
+    await nextTick()
+
+    await wrapper.find('[data-menu-item="batch-copy"]').trigger('click')
+    await nextTick()
+    expect(wrapper.vm.clipboard.entries).toHaveLength(2)
+    expect(wrapper.vm.ctxMenu.visible).toBe(false)
+  })
+
   it('toggleSelectAll selects all visible entries', async () => {
     const wrapper = mountContent()
     wrapper.vm.multiSelectState.active = true
@@ -2434,7 +2486,7 @@ describe('FileManagerContent — multi-select action bar', () => {
     expect(toolbar.exists()).toBe(true)
     expect(toolbar.find('.ms-select-all-btn').exists()).toBe(true)
     // Exit button is the first icon button in the multi-select toolbar.
-    const exitBtn = toolbar.find('.toolbar-btn')
+    const exitBtn = toolbar.find('button')
     await exitBtn.trigger('click')
     await nextTick()
     expect(wrapper.vm.multiSelectState.active).toBe(false)
@@ -2844,7 +2896,7 @@ describe('FileManagerContent — dropdowns', () => {
     // its own click counted as "outside" too — the menu opened and closed in
     // the same click, so it could never be opened.
     const wrapper = mountContent()
-    const trigger = wrapper.find('.dir-toolbar-btns > .toolbar-btn')
+    const trigger = wrapper.find('.dir-toolbar-btns > button')
     expect(trigger.exists()).toBe(true)
     // The handler runs on `document`, and this mount is not attached to it, so
     // the event is handed over directly — the point is the target, not the

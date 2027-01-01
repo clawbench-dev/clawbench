@@ -1535,29 +1535,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if _, err := store.WriteExec("CREATE INDEX IF NOT EXISTS idx_workflows_source ON workflows(source_app)"); err != nil {
 		return fmt.Errorf("failed to create workflows source index: %w", err)
 	}
-	// workflow_run_nodes.origin：这一行是怎么来的（空 = 引擎正常执行；"rerun" =
-	// 用户点交接卡「从节点重跑」时引擎手工补的那一行）。时间线靠它认出重跑的起点，
-	// 不再靠图结构去猜。老库没有这一列，补上。
-	{
-		var exists int
-		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('workflow_run_nodes') WHERE name='origin'").Scan(&exists)
-		if exists == 0 {
-			if _, err := store.WriteExec("ALTER TABLE workflow_run_nodes ADD COLUMN origin TEXT NOT NULL DEFAULT ''"); err != nil {
-				return fmt.Errorf("failed to add workflow_run_nodes.origin column: %w", err)
-			}
-		}
-	}
-	// workflow_run_nodes.failure_kind：失败节点的原因分类（业务执行 / 模型协议输出 /
-	// 交接卡解析）。老库没有这一列，补上。
-	{
-		var exists int
-		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('workflow_run_nodes') WHERE name='failure_kind'").Scan(&exists)
-		if exists == 0 {
-			if _, err := store.WriteExec("ALTER TABLE workflow_run_nodes ADD COLUMN failure_kind TEXT NOT NULL DEFAULT ''"); err != nil {
-				return fmt.Errorf("failed to add workflow_run_nodes.failure_kind column: %w", err)
-			}
-		}
-	}
 	// workflow_runs.unattended：运行级「无人值守」开关。老库没有这一列；老运行
 	// 一律按 0（交互式）处理，定时触发的那些在首次读取时按 trigger 兜底（见
 	// Run.Unattended 的注释）。
@@ -2531,6 +2508,9 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		// context_windows: the context windows the USER configured per model
 		// (JSON object id → tokens); outranks the endpoint report and catalog.
 		{"context_windows", "ALTER TABLE providers ADD COLUMN context_windows TEXT NOT NULL DEFAULT '{}'"},
+		// vision_overrides: the USER's per-model "can this model read images"
+		// answers (JSON object id → bool); outranks the models.dev catalog.
+		{"vision_overrides", "ALTER TABLE providers ADD COLUMN vision_overrides TEXT NOT NULL DEFAULT '{}'"},
 	} {
 		var has int
 		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('providers') WHERE name=?", col.name).Scan(&has)
@@ -2633,6 +2613,18 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if hasAgentKBCollections == 0 {
 		if _, err := store.WriteExec(`ALTER TABLE agents ADD COLUMN kb_collections TEXT NOT NULL DEFAULT '{"picked":[],"unpicked":[]}'`); err != nil {
 			return fmt.Errorf("failed to add kb_collections column to agents: %w", err)
+		}
+	}
+
+	// Migrate: per-agent delegation models (models a sub-task may run on, each
+	// with the user's condition). Default '[]' = none, so a row written before
+	// the column existed behaves exactly as before: sub-tasks run on the
+	// parent's own model.
+	var hasAgentDelegationModels int
+	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='delegation_models'").Scan(&hasAgentDelegationModels)
+	if hasAgentDelegationModels == 0 {
+		if _, err := store.WriteExec(`ALTER TABLE agents ADD COLUMN delegation_models TEXT NOT NULL DEFAULT '[]'`); err != nil {
+			return fmt.Errorf("failed to add delegation_models column to agents: %w", err)
 		}
 	}
 
@@ -2923,6 +2915,13 @@ var retiredColumns = []retiredColumn{
 	// (the default agent created for each harness removes the need to keep
 	// favorites on top). Nothing reads or writes the column any more.
 	{"harnesses", "sort_order"},
+	// workflow_run_nodes: the old state model's three columns (failure_kind / attempt /
+	// origin) are gone — a node has no "failure" any more (every non-handoff ending is
+	// paused, with the reason in the error column), retries were never implemented
+	// (attempt stayed 0), and reruns no longer exist (origin was only ever 'rerun').
+	{"workflow_run_nodes", "failure_kind"},
+	{"workflow_run_nodes", "attempt"},
+	{"workflow_run_nodes", "origin"},
 	// todos: the "which conversation recorded this" columns were never used
 	// (the feature shipped without a reader) and are gone from the DDL. Dropped
 	// unconditionally — no data migration, the values were only ever a link to

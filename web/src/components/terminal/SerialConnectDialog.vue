@@ -30,8 +30,8 @@
     </div>
 
     <template #footer>
-      <button class="fbtn" :disabled="busy" @click="close">{{ t('common.cancel') }}</button>
-      <button class="fbtn fbtn-primary" data-action="serial-connect" :disabled="busy || !selected" @click="submit">
+      <button class="fbtn fbtn--lg" :disabled="busy" @click="close">{{ t('common.cancel') }}</button>
+      <button class="fbtn fbtn--lg fbtn-primary" data-action="serial-connect" :disabled="busy || !selected" @click="submit">
         <LoadingIndicator v-if="busy" size="sm" inline />
         <span v-else>{{ t('terminal.serialConnect') }}</span>
       </button>

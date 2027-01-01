@@ -83,6 +83,18 @@ export function handoffTargetsFor(sessionId: string | undefined): HandoffTarget[
 }
 
 /**
+ * 这条节点会话是不是流程的最后一步（图里已确认它没有任何出边）。
+ *
+ * 必须区分「确认是终点」和「拿不到运行详情」：后者 bySession 里没有这一项，
+ * 卡片不能因此写成「流程到此结束」。
+ */
+export function handoffIsFinal(sessionId: string | undefined): boolean {
+  if (!sessionId) return false
+  const targets = bySession.get(sessionId)
+  return targets !== undefined && targets.length === 0
+}
+
+/**
  * 一张交接卡实际会走到的下一步。
  *
  * `routes` 是卡里写的条件边 id（可多个）：写了就只看那几条；没写就看无条件边

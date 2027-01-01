@@ -862,7 +862,7 @@ describe('ShareCenterPanel — card facts and the access-settings dialog', () =>
     expect(btn.attributes('title')).toBeTruthy()
   })
 
-  it('speaks the shared pill language: every action button is an .fbtn, icon ones the .fbtn-icon variant', async () => {
+  it('speaks the shared icon language: every action button is a shared .icon-btn', async () => {
     // Design-guide §按钮: no per-panel button shapes. The action row used to
     // mix bordered square `.icon-btn`s with pills — two visual languages in
     // one row. The refresh button uses the global `.icon-btn` primitive.
@@ -880,7 +880,7 @@ describe('ShareCenterPanel — card facts and the access-settings dialog', () =>
       }
     }
     expect(src, 'ShareCenterPanel.vue must be readable').not.toBe('')
-    // 整行动作按钮（含带文字那三个改过的）一律是 .fbtn-icon 药丸。
+    // 整行动作按钮一律是共享的 .icon-btn（不再用带边框的 .fbtn 图标变体）。
     for (const action of [
       'open-source',
       'open-page',
@@ -896,7 +896,7 @@ describe('ShareCenterPanel — card facts and the access-settings dialog', () =>
       expect(tag, `${action} must exist in the template`).toBeTruthy()
       const cls = /class="([^"]+)"/.exec(tag![0])
       expect(cls, `${action} must declare a class`).toBeTruthy()
-      expect(cls![1], `${action} must use the shared pill`).toContain('fbtn-icon')
+      expect(cls![1], `${action} must use the shared icon button`).toContain('icon-btn')
     }
     // The old bordered-square local copy must stay gone.
     expect(src).not.toMatch(/^\.icon-btn \{/m)

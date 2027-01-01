@@ -120,7 +120,7 @@ func waitRunSettled(t *testing.T, runID string) *Run {
 		engineRegistry.Unlock()
 		run, err := getRun(runID)
 		require.NoError(t, err)
-		if !running && run != nil && (run.Status.IsTerminal() || run.Status.IsWaiting() || run.Status.IsPaused()) {
+		if !running && run != nil && (run.Status.IsTerminal() || run.Status.IsPaused() || run.Status.IsClosed()) {
 			return run
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -151,8 +151,8 @@ func TestService_CreateRunAndExecuteAgentWorkflow(t *testing.T) {
 	StartRun(run)
 	// 手动运行默认交互式：开着「交接前问我」的节点 a 交出交接卡后停在这里。
 	got := waitRunSettled(t, run.ID)
-	require.Equal(t, RunWaitingInput, got.Status, "error=%s", got.Error)
-	require.Equal(t, "等你回答", got.WaitReason)
+	require.Equal(t, RunPaused, got.Status, "error=%s", got.Error)
+	require.Equal(t, WaitReasonNode, got.WaitReason)
 	require.Equal(t, "a", got.CurrentNode)
 
 	// 同一流程改成无人值守再跑一次：不确认，一路跑完两个节点。
@@ -348,8 +348,8 @@ func TestService_CancelRun_Paths(t *testing.T) {
 	require.ErrorAs(t, err, &ge)
 	require.Equal(t, http.StatusConflict, ge.Status)
 
-	// 等待 / 暂停态直接落 cancelled（含节点会话取消）。
-	for i, st := range []RunStatus{RunWaitingInput, RunPaused} {
+	// 暂停态直接落 cancelled（含节点会话取消）。
+	for i, st := range []RunStatus{RunPaused} {
 		id := "r_wait_" + string(st)
 		run := &Run{
 			ID: id, WorkflowID: "wf", Snapshot: agentGraph("a"), Status: st,
@@ -363,6 +363,7 @@ func TestService_CancelRun_Paths(t *testing.T) {
 		got, err := getRun(id)
 		require.NoError(t, err)
 		require.Equal(t, RunCancelled, got.Status)
+		require.NotEmpty(t, got.FinishedAt, "取消是已收尾的停着态，要写 finished_at")
 	}
 
 	// 有调度句柄：先 cancel 再等 done。
@@ -404,12 +405,19 @@ func TestService_PauseRun_Paths(t *testing.T) {
 
 	require.ErrorIs(t, PauseRun("missing"), errNotFound)
 
-	term := &Run{ID: "r_term", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunFailed, ProjectID: projectID}
+	term := &Run{ID: "r_term", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunSucceeded, ProjectID: projectID}
 	require.NoError(t, insertRun(term))
 	err = PauseRun(term.ID)
 	var ge *GraphError
 	require.ErrorAs(t, err, &ge)
 	require.Equal(t, http.StatusConflict, ge.Status)
+
+	// 已取消：停着，再点暂停是空操作（状态不变）。
+	cancelledRun := &Run{ID: "r_cancelled", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunCancelled, ProjectID: projectID}
+	require.NoError(t, insertRun(cancelledRun))
+	require.NoError(t, PauseRun(cancelledRun.ID))
+	cancelledGot, _ := getRun(cancelledRun.ID)
+	require.Equal(t, RunCancelled, cancelledGot.Status, "已取消的运行再点暂停不改状态")
 
 	// 已暂停：只尝试打断节点会话，状态不变。
 	paused := &Run{ID: "r_paused", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunPaused, ProjectID: projectID}
@@ -422,7 +430,7 @@ func TestService_PauseRun_Paths(t *testing.T) {
 	require.Equal(t, RunPaused, got.Status)
 
 	// 等待态 → 暂停。
-	waiting := &Run{ID: "r_waiting", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunWaitingInput, ProjectID: projectID, SessionID: "sess_w"}
+	waiting := &Run{ID: "r_waiting", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunPaused, ProjectID: projectID, SessionID: "sess_w"}
 	require.NoError(t, insertRun(waiting))
 	require.NoError(t, PauseRun(waiting.ID))
 	got, _ = getRun(waiting.ID)
@@ -456,9 +464,11 @@ func TestService_PauseRun_Paths(t *testing.T) {
 	require.NoError(t, PauseRun(noHandle.ID))
 	got, _ = getRun(noHandle.ID)
 	require.Equal(t, RunPaused, got.Status)
+	require.Equal(t, WaitReasonManual, got.WaitReason)
 	row, err := latestRunNode(noHandle.ID, "a", 0)
 	require.NoError(t, err)
-	require.Equal(t, NodePending, row.Status)
+	require.Equal(t, NodePaused, row.Status, "暂停把 running 节点落 paused，不回 pending")
+	require.Equal(t, reasonStoppedByUser, row.Error)
 }
 
 func TestService_ChatWithNode_Errors(t *testing.T) {
@@ -488,7 +498,7 @@ func TestService_ChatWithNode_Errors(t *testing.T) {
 
 	// 节点有会话但专家不存在。
 	require.NoError(t, insertRunNode(&RunNode{
-		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeSucceeded,
+		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodePaused,
 		SessionID: "node_sess", AgentID: "ghost-agent",
 	}))
 	err = ChatWithNode(run.ID, "a", "hi", nil, "")
@@ -519,31 +529,42 @@ func TestService_ResumeRun_Paths(t *testing.T) {
 	_, err = ResumeRun("missing")
 	require.ErrorIs(t, err, errNotFound)
 
-	term := &Run{ID: "r_term", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunCancelled, ProjectID: projectID}
+	term := &Run{ID: "r_term", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunSucceeded, ProjectID: projectID}
 	require.NoError(t, insertRun(term))
 	_, err = ResumeRun(term.ID)
 	var ge *GraphError
 	require.ErrorAs(t, err, &ge)
 	require.Equal(t, http.StatusConflict, ge.Status)
 
-	// 从等待态暂停：回到原来的等待态。
+	// 已取消也能继续（取消只是不显示等待样式的停着态）。
+	cancelledRun := &Run{
+		ID: "r_cancelled", WorkflowID: "wf", Snapshot: agentGraph("a", "b"), Status: RunCancelled,
+		ProjectID: projectID, SessionID: "sess_cancelled", TotalNodes: 2, Unattended: true,
+	}
+	cancelledRun.State.NodeStatuses = map[string]NodeStatus{"a": NodePaused, "b": NodePending}
+	require.NoError(t, insertRun(cancelledRun))
+	_, err = ResumeRun(cancelledRun.ID)
+	require.NoError(t, err)
+	resumedDone := waitRunSettled(t, cancelledRun.ID)
+	require.Equal(t, RunSucceeded, resumedDone.Status, "error=%s", resumedDone.Error)
+
+	// 暂停的节点（a 已暂停）→ 继续后按暂停原因选提示词、重新调度、跑完。
 	waiting := &Run{
 		ID: "r_wait", WorkflowID: "wf", Snapshot: agentGraph("a", "b"), Status: RunPaused,
-		ProjectID: projectID, SessionID: "sess_wait",
+		ProjectID: projectID, SessionID: "sess_wait", TotalNodes: 2, Unattended: true,
 	}
-	waiting.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput, "b": NodePending}
+	waiting.State.NodeStatuses = map[string]NodeStatus{"a": NodePaused, "b": NodePending}
 	require.NoError(t, insertRun(waiting))
 	got, err := ResumeRun(waiting.ID)
 	require.NoError(t, err)
-	require.Equal(t, RunWaitingInput, got.Status)
-	require.Equal(t, "等你回答", got.WaitReason)
+	require.Equal(t, RunRunning, got.Status)
 
 	// 普通暂停：未完成节点回 pending 后重新调度，节点跑完。
 	normal := &Run{
 		ID: "r_resume", WorkflowID: "wf", Snapshot: agentGraph("a", "b"), Status: RunPaused,
 		ProjectID: projectID, SessionID: "sess_resume", TotalNodes: 2, Unattended: true,
 	}
-	normal.State.NodeStatuses = map[string]NodeStatus{"a": NodeInterrupted, "b": NodeRunning}
+	normal.State.NodeStatuses = map[string]NodeStatus{"a": NodePaused, "b": NodeRunning}
 	normal.State.Rounds = map[string]int{"a": 1}
 	require.NoError(t, insertRun(normal))
 	_, err = ResumeRun(normal.ID)
@@ -584,10 +605,10 @@ func TestService_AnswerQuestion_Paths(t *testing.T) {
 	require.Equal(t, http.StatusConflict, ge.Status)
 
 	run := &Run{
-		ID: "r_ans", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunWaitingInput,
+		ID: "r_ans", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunPaused,
 		ProjectID: projectID, SessionID: "sess_ans", TotalNodes: 1,
 	}
-	run.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput}
+	run.State.NodeStatuses = map[string]NodeStatus{"a": NodePaused}
 	require.NoError(t, insertRun(run))
 
 	_, err = AnswerQuestion(run.ID, "b", "x")
@@ -600,7 +621,7 @@ func TestService_AnswerQuestion_Paths(t *testing.T) {
 
 	// 节点有会话行：回答走 emitNodeUser；然后继续调度跑完。
 	require.NoError(t, insertRunNode(&RunNode{
-		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput, SessionID: "node_a",
+		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodePaused, SessionID: "node_a",
 	}))
 	got, err := AnswerQuestion(run.ID, "a", "按方案一")
 	require.NoError(t, err)
@@ -610,10 +631,10 @@ func TestService_AnswerQuestion_Paths(t *testing.T) {
 
 	// 没有节点会话行：回答走 emitUser。
 	run2 := &Run{
-		ID: "r_ans2", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunWaitingInput,
+		ID: "r_ans2", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunPaused,
 		ProjectID: projectID, SessionID: "sess_ans2", TotalNodes: 1,
 	}
-	run2.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput}
+	run2.State.NodeStatuses = map[string]NodeStatus{"a": NodePaused}
 	require.NoError(t, insertRun(run2))
 	_, err = AnswerQuestion(run2.ID, "a", "继续")
 	require.NoError(t, err)
@@ -645,13 +666,13 @@ func TestService_AnswerQuestion_ReasonFollowsHandoff(t *testing.T) {
 	).Scan(&handoffMsgID))
 
 	withCard := &Run{
-		ID: "r_chat", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunWaitingInput,
+		ID: "r_chat", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunPaused,
 		ProjectID: projectID, SessionID: "sess_chat", TotalNodes: 1,
 	}
-	withCard.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput}
+	withCard.State.NodeStatuses = map[string]NodeStatus{"a": NodePaused}
 	require.NoError(t, insertRun(withCard))
 	require.NoError(t, insertRunNode(&RunNode{
-		RunID: withCard.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput,
+		RunID: withCard.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodePaused,
 		SessionID: "node_chat", MessageID: handoffMsgID,
 	}))
 	got, err := AnswerQuestion(withCard.ID, "a", "再补一段")
@@ -661,13 +682,13 @@ func TestService_AnswerQuestion_ReasonFollowsHandoff(t *testing.T) {
 
 	// 没有交接卡（只是回答提问）：reason = answer。
 	plain := &Run{
-		ID: "r_plain", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunWaitingInput,
+		ID: "r_plain", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunPaused,
 		ProjectID: projectID, SessionID: "sess_plain", TotalNodes: 1,
 	}
-	plain.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput}
+	plain.State.NodeStatuses = map[string]NodeStatus{"a": NodePaused}
 	require.NoError(t, insertRun(plain))
 	require.NoError(t, insertRunNode(&RunNode{
-		RunID: plain.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput, SessionID: "node_plain",
+		RunID: plain.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodePaused, SessionID: "node_plain",
 	}))
 	got, err = AnswerQuestion(plain.ID, "a", "选 A")
 	require.NoError(t, err)
@@ -690,14 +711,14 @@ func TestService_SubmitHandoff_Paths(t *testing.T) {
 
 	// 等待态下提交一张不是交接卡的卡 → 拒绝。
 	run := &Run{
-		ID: "r_conf", WorkflowID: "wf", Snapshot: handoffGraph(), Status: RunWaitingInput,
+		ID: "r_conf", WorkflowID: "wf", Snapshot: handoffGraph(), Status: RunPaused,
 		ProjectID: projectID, SessionID: "sess_conf", TotalNodes: 3,
 	}
-	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingInput, "b": NodePending}
+	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodePaused, "b": NodePending}
 	run.State.Verdicts = map[string]bool{"es": true}
 	require.NoError(t, insertRun(run))
 	require.NoError(t, insertRunNode(&RunNode{
-		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput, SessionID: "node_a",
+		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodePaused, SessionID: "node_a",
 	}))
 	require.NotEmpty(t, SubmitHandoff("node_a", "no-such-card"))
 
@@ -759,17 +780,24 @@ func TestService_HelperFunctions(t *testing.T) {
 	require.Contains(t, joined, "模型不在该专家的可用列表里：m2")
 	require.NotContains(t, joined, "好模型")
 
-	// finishWaitingRun 落等待态。
+	// finishPausedRun 落暂停态（带 wait_reason）。
 	project := newProjectDir(t)
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 	run := &Run{ID: "r_finish", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunRunning, ProjectID: projectID, SessionID: "sess_fin"}
 	require.NoError(t, insertRun(run))
-	finishWaitingRun(run, RunWaitingInput, "等你回答")
+	finishPausedRun(run, WaitReasonNode, reasonNoHandoff)
 	got, err := getRun(run.ID)
 	require.NoError(t, err)
-	require.Equal(t, RunWaitingInput, got.Status)
-	require.Equal(t, "等你回答", got.WaitReason)
+	require.Equal(t, RunPaused, got.Status)
+	require.Equal(t, WaitReasonNode, got.WaitReason)
+	require.Equal(t, reasonNoHandoff, got.Error, "暂停原因写进 error 列（界面横幅就显示当前原因）")
+
+	// 再停一次、这次没原因：error 列要清掉，不能留着上一次那句。
+	finishPausedRun(run, WaitReasonManual, "")
+	got, err = getRun(run.ID)
+	require.NoError(t, err)
+	require.Equal(t, "", got.Error, "每次落暂停按这次的原因重写，空就清掉")
 
 	// runProjectPath：有路径用路径，空路径按 project_id 反查。
 	require.Equal(t, "/x", runProjectPath(&Run{ProjectPath: "/x"}))
@@ -778,7 +806,7 @@ func TestService_HelperFunctions(t *testing.T) {
 
 	// notifyTaskSettled：人工运行直接返回；定时运行走回写钩子（表不存在时只告警）。
 	notifyTaskSettled(&Run{ID: "x", Trigger: TriggerManual}, runResult{status: RunSucceeded})
-	notifyTaskSettled(&Run{ID: "x", Trigger: TriggerCron}, runResult{status: RunFailed, errMsg: "boom"})
+	notifyTaskSettled(&Run{ID: "x", Trigger: TriggerCron}, runResult{status: RunPaused, errMsg: "boom"})
 	notifyTaskSettled(&Run{ID: "x", Trigger: TriggerCron}, runResult{status: RunSucceeded})
 
 	// cancelRunsForWorkflow 取消该流程未结束的运行。
@@ -794,14 +822,14 @@ func TestService_HelperFunctions(t *testing.T) {
 	require.NoError(t, insertRunNode(&RunNode{
 		RunID: interrupted.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeRunning,
 	}))
-	n, err := markRunningRunsInterrupted()
+	n, err := markRunningRunsPaused()
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, n, int64(1))
 	got, _ = getRun(interrupted.ID)
-	require.Equal(t, RunInterrupted, got.Status)
+	require.Equal(t, RunPaused, got.Status)
 	row, err := latestRunNode(interrupted.ID, "a", 0)
 	require.NoError(t, err)
-	require.Equal(t, NodeInterrupted, row.Status)
+	require.Equal(t, NodePaused, row.Status)
 	PrepareStartup()
 }
 
@@ -849,7 +877,7 @@ func TestService_ExecuteRun_PauseCancelAndWaiting(t *testing.T) {
 	projectID, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
 
-	// 暂停：DB 状态已是 paused，取消上下文后 executeRun 把在跑节点复位并写「运行已暂停」。
+	// 暂停：DB 状态已是 paused，取消上下文后 executeRun 把在跑节点落 paused 并写「运行已暂停」。
 	paused := &Run{
 		ID: "r_exec_pause", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunPaused,
 		ProjectID: projectID, SessionID: "sess_pause", TotalNodes: 1,
@@ -861,13 +889,14 @@ func TestService_ExecuteRun_PauseCancelAndWaiting(t *testing.T) {
 	}))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	executeRun(ctx, paused)
+	executeRun(ctx, paused, nil)
 	got, _ := getRun(paused.ID)
 	require.Equal(t, RunPaused, got.Status)
-	require.Equal(t, NodePending, got.State.NodeStatuses["a"])
+	require.Equal(t, NodePaused, got.State.NodeStatuses["a"])
 	row, err := latestRunNode(paused.ID, "a", 0)
 	require.NoError(t, err)
-	require.Equal(t, NodePending, row.Status)
+	require.Equal(t, NodePaused, row.Status)
+	require.Equal(t, reasonStoppedByUser, row.Error)
 
 	// 取消：DB 状态仍是 running，取消后落 cancelled 并标失败节点。
 	cancelledRun := &Run{
@@ -881,14 +910,14 @@ func TestService_ExecuteRun_PauseCancelAndWaiting(t *testing.T) {
 	}))
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	cancel2()
-	executeRun(ctx2, cancelledRun)
+	executeRun(ctx2, cancelledRun, nil)
 	got, _ = getRun(cancelledRun.ID)
 	require.Equal(t, RunCancelled, got.Status)
 	row, err = latestRunNode(cancelledRun.ID, "a", 0)
 	require.NoError(t, err)
-	require.Equal(t, NodeFailed, row.Status)
+	require.Equal(t, NodePaused, row.Status)
 
-	// 等待态：交互模式下开着「交接前问我」的节点（a）交出交接卡后停在等待态 → waiting_input。
+	// 等待态：交互模式下开着「交接前问我」的节点（a）交出交接卡后停在等待态 → paused。
 	wf := &Workflow{ID: "wf_confirm", ProjectID: projectID, Name: "交接流", Graph: handoffGraph()}
 	require.NoError(t, insertWorkflow(wf))
 	run, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: wf.ID})
@@ -896,8 +925,8 @@ func TestService_ExecuteRun_PauseCancelAndWaiting(t *testing.T) {
 	require.False(t, run.Unattended, "手动运行默认交互式")
 	StartRun(run)
 	done := waitRunSettled(t, run.ID)
-	require.Equal(t, RunWaitingInput, done.Status, "error=%s", done.Error)
-	require.Equal(t, "等你回答", done.WaitReason)
+	require.Equal(t, RunPaused, done.Status, "error=%s", done.Error)
+	require.Equal(t, WaitReasonNode, done.WaitReason)
 	require.Equal(t, "a", done.CurrentNode)
 }
 

@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>按钮样式候选：胶囊之外的 8 种形态</title>
+<style>
+  /* 变量取自 web/css/variables.css 两套默认主题 */
+  .t-light {
+    --bg-primary: #ffffff;
+    --bg-secondary: #f8f9fa;
+    --bg-tertiary: #e9ecef;
+    --bg-hover: rgba(0, 0, 0, 0.04);
+    --text-primary: #212529;
+    --text-secondary: #495057;
+    --text-muted: #6c757d;
+    --border-color: #dee2e6;
+    --accent: #4a90d9;
+    --link: #1f6feb;
+    --danger-raw: #ef4444;
+    --danger-text: #b91c1c;
+    --page: #eceef1;
+  }
+  .t-dark {
+    --bg-primary: #282828;
+    --bg-secondary: #1d2021;
+    --bg-tertiary: #3c3836;
+    --bg-hover: rgba(255, 255, 255, 0.05);
+    --text-primary: #ebdbb2;
+    --text-secondary: #d5c4a1;
+    --text-muted: #9d9188;
+    --border-color: #3c3836;
+    --accent: #fe8019;
+    --link: #83a598;
+    --danger-raw: #ef4444;
+    --danger-text: #b91c1c;
+    --page: #111111;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 26px 20px 60px;
+    background: #e7e9ec; color: #1f2329;
+    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  main { max-width: 1180px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  .sub { color: #5b6470; font-size: 13px; margin: 0 0 22px; }
+  .board {
+    background: var(--page); color: var(--text-primary);
+    border-radius: 14px; padding: 20px 22px 24px; margin-bottom: 22px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+  }
+  .board > h2 { font-size: 15px; margin: 0 0 4px; }
+  .board > .note { font-size: 12px; color: var(--text-muted); margin: 0 0 18px; }
+  .group-title {
+    font-size: 11px; font-weight: 600; color: var(--text-muted);
+    letter-spacing: 0.5px; text-transform: uppercase; margin: 22px 0 10px;
+  }
+  .group-title:first-of-type { margin-top: 4px; }
+
+  /* 每个候选一格：标题 + 一行按钮 + 说明 */
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 14px; }
+  .cell {
+    background: var(--bg-secondary); border: 1px solid var(--border-color);
+    border-radius: 10px; padding: 12px 14px 14px;
+  }
+  .cell-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+  .cell-name { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+  .cell-tag {
+    font-size: 10px; color: var(--text-muted); border: 1px solid var(--border-color);
+    border-radius: 4px; padding: 0 5px; line-height: 16px;
+  }
+  .cell-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .cell-desc { font-size: 11px; color: var(--text-muted); line-height: 1.5; }
+  .cell-desc b { color: var(--text-secondary); font-weight: 600; }
+  .swatch-label { font-size: 10px; color: var(--text-muted); width: 100%; margin-bottom: -2px; }
+  .mini-row { display: flex; align-items: center; gap: 8px; width: 100%; }
+  .mini-row .swatch-label { width: auto; margin: 0; }
+  .states { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+  /* ══════════ 共同尺寸 ══════════ */
+  .btn-base {
+    display: inline-flex; align-items: center; justify-content: center;
+    height: 24px; padding: 0 10px; font: 500 12px/1 inherit;
+    white-space: nowrap; cursor: pointer; gap: 5px;
+    border: 1px solid transparent; background: none; color: var(--text-secondary);
+  }
+  .btn-base svg { width: 13px; height: 13px; flex-shrink: 0; }
+  .btn-base:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  /* ── 1. 药丸（现状 .fbtn） ── */
+  .sh-pill {
+    border-radius: 12px;
+    border-color: color-mix(in srgb, var(--text-secondary) 40%, transparent);
+    background: var(--bg-tertiary);
+  }
+  .sh-pill:hover:not(:disabled) { background: color-mix(in srgb, var(--text-primary) 7%, var(--bg-tertiary)); color: var(--text-primary); }
+
+  /* ── 2. 圆角矩形（6dp） ── */
+  .sh-rect {
+    border-radius: 6px;
+    border-color: color-mix(in srgb, var(--text-secondary) 40%, transparent);
+    background: var(--bg-tertiary);
+  }
+  .sh-rect:hover:not(:disabled) { background: color-mix(in srgb, var(--text-primary) 7%, var(--bg-tertiary)); color: var(--text-primary); }
+
+  /* ── 3. 近直角（3dp，密集工具条） ── */
+  .sh-square {
+    border-radius: 3px; height: 22px; padding: 0 8px;
+    border-color: color-mix(in srgb, var(--text-secondary) 40%, transparent);
+    background: var(--bg-tertiary);
+  }
+  .sh-square:hover:not(:disabled) { background: color-mix(in srgb, var(--text-primary) 7%, var(--bg-tertiary)); color: var(--text-primary); }
+
+  /* ── 4. 幽灵（无边框无底色，hover 出浅底） ── */
+  .sh-ghost { border-radius: 6px; background: transparent; }
+  .sh-ghost:hover:not(:disabled) { background: color-mix(in srgb, var(--text-primary) 10%, transparent); color: var(--text-primary); }
+
+  /* ── 5. 描边（透明底 + 细边框，hover 加边框色） ── */
+  .sh-outline {
+    border-radius: 6px; background: transparent;
+    border-color: color-mix(in srgb, var(--text-secondary) 40%, transparent);
+  }
+  .sh-outline:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); border-color: var(--text-muted); }
+
+  /* ── 6. 软底（主题色 12% 底 + 主题色字，无边框） ── */
+  .sh-soft {
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    color: var(--accent);
+  }
+  .sh-soft:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); }
+
+  /* ── 7. 纯文字（无框无底，hover 下划线） ── */
+  .sh-text { border-radius: 4px; padding: 0 4px; }
+  .sh-text:hover:not(:disabled) { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+
+  /* ── 8. 链接款（图标 + 文字 + 常驻下划线） ── */
+  .sh-link {
+    border-radius: 4px; padding: 0 2px;
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+    text-underline-offset: 3px;
+  }
+  .sh-link:hover:not(:disabled) { color: var(--accent); text-decoration-color: currentColor; }
+
+  /* ── 9. 纯图标方形 ── */
+  .sh-icon { width: 24px; height: 24px; padding: 0; border-radius: 6px; color: var(--text-muted); }
+  .sh-icon:hover:not(:disabled) { background: color-mix(in srgb, var(--text-secondary) 12%, transparent); color: var(--text-primary); }
+
+  /* ── 10. 图标 + 文字无框（ActionBar 风格，28dp） ── */
+  .sh-ab {
+    height: 28px; padding: 0 8px; border-radius: 6px; gap: 5px;
+    color: var(--text-secondary); font-weight: 500;
+  }
+  .sh-ab:hover:not(:disabled) { background: color-mix(in srgb, var(--text-primary) 12%, transparent); color: var(--text-primary); }
+  .sh-ab svg { width: 14px; height: 14px; }
+
+  /* ── 各形态的主操作 / 危险态 ── */
+  .sh-pill.primary, .sh-rect.primary, .sh-square.primary {
+    background: var(--accent); border-color: color-mix(in srgb, var(--accent) 72%, black); color: #fff;
+  }
+  .sh-pill.primary:hover:not(:disabled), .sh-rect.primary:hover:not(:disabled), .sh-square.primary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 85%, black); color: #fff;
+  }
+  .sh-ghost.primary, .sh-text.primary, .sh-link.primary, .sh-ab.primary { color: var(--accent); }
+  .sh-outline.primary { border-color: var(--accent); color: var(--accent); }
+  .sh-outline.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+
+  .sh-pill.danger, .sh-rect.danger, .sh-square.danger {
+    background: color-mix(in srgb, var(--danger-raw) 10%, var(--bg-tertiary));
+    border-color: color-mix(in srgb, var(--danger-raw) 55%, var(--danger-text));
+    color: var(--danger-text);
+  }
+  .sh-pill.danger:hover:not(:disabled), .sh-rect.danger:hover:not(:disabled), .sh-square.danger:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--danger-raw) 20%, var(--bg-tertiary)); border-color: var(--danger-raw); color: var(--danger-text);
+  }
+  .sh-ghost.danger:hover:not(:disabled), .sh-text.danger:hover:not(:disabled) { color: var(--danger-text); }
+  .sh-outline.danger { border-color: color-mix(in srgb, var(--danger-raw) 45%, transparent); color: var(--danger-text); }
+  .sh-soft.danger { background: color-mix(in srgb, var(--danger-raw) 12%, transparent); color: var(--danger-text); }
+
+  /* ── 真实场景框 ── */
+  .frame { background: var(--bg-secondary); border-radius: 10px; overflow: hidden; border: 1px solid var(--border-color); }
+  .frame-head {
+    background: var(--bg-tertiary); color: var(--text-muted);
+    font-size: 11px; letter-spacing: 0.5px; text-transform: uppercase;
+    padding: 5px 14px; font-weight: 600;
+  }
+  .frame-body { padding: 12px 14px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .frame-body.col { flex-direction: column; align-items: stretch; }
+  .frame-foot {
+    display: flex; justify-content: flex-end; gap: 6px;
+    padding: 6px 8px; border-top: 1px solid var(--border-color); background: var(--bg-primary);
+  }
+  .row-label { font-size: 12px; color: var(--text-muted); min-width: 70px; }
+  .row-value { flex: 1; font-size: 13px; color: var(--text-primary); }
+  .toolbar-frame { display: flex; align-items: center; gap: 4px; }
+  .toolbar-frame .grow { flex: 1; }
+  .dialog-title { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+  .dialog-desc { font-size: 12px; color: var(--text-secondary); }
+  .compare-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border-color); }
+  .compare-row:last-child { border-bottom: none; }
+  .compare-row .cell-tag { min-width: 46px; text-align: center; }
+  .swatch-name { font-size: 12px; color: var(--text-secondary); width: 72px; flex-shrink: 0; }
+  .legend { font-size: 12px; color: var(--text-muted); margin: 12px 0 0; }
+  .legend b { color: var(--text-primary); }
+</style>
+</head>
+<body>
+<main>
+  <h1>按钮样式候选：胶囊之外的 8 种形态</h1>
+  <p class="sub">同一个 24dp 高、12px 字、同一套主题变量，只换形状与底色。每格都给：默认 / hover（用虚线框示意，真实交互请鼠标移上去） / 主操作 / 危险 / 禁用。深色 gruvbox-dark 与浅色 github-light 各一份。</p>
+
+  <!-- ══════════════════ 深色 ══════════════════ -->
+  <section class="board t-dark">
+    <h2>深色主题（gruvbox-dark）</h2>
+    <p class="note">候选按「分量」从重到轻排：上面三格是实心/半实心，中间是描边与幽灵，下面是无框文字与纯图标。</p>
+
+    <p class="group-title">A. 有底色（分量重，用于确认 / 决定）</p>
+    <div class="grid">
+      <div class="cell">
+        <div class="cell-head"><span class="cell-name">1. 药丸</span><span class="cell-tag">现状 .fbtn</span></div>
+        <div class="cell-row">
+          <button class="btn-base sh-pill">取消</button>
+          <button class="btn-base sh-pill primary">确认</button>
+          <button class="btn-base sh-pill danger">删除</button>
+          <button class="btn-base sh-pill" disabled>禁用</button>
+        </div>
+        <div class="cell-desc"><b>圆角 12（半高）</b>，灰底 + 细描边。亲和、友好，像手机 App。缺点：<b>太显眼、太占宽</b>——一排里放两三个就像一排主按钮。适合弹窗页脚、空状态引导。</div>
+      </div>
+      <div class="cell">
+        <div class="cell-head"><span class="cell-name">2. 圆角矩形</span><span class="cell-tag">radius 6</span></div>
+        <div class="cell-row">
+          <button class="btn-base sh-rect">取消</button>
+          <button class="btn-base sh-rect primary">确认</button>
+          <button class="btn-base sh-rect danger">删除</button>
+          <button class="btn-base sh-rect" disabled>禁用</button>
+        </div>
+        <div class="cell-desc"><b>圆角 6（= --radius-sm）</b>，其余同药丸。更「桌面软件」、更克制，和输入框 / 菜单行的圆角是同一套。适合弹窗页脚、设置页里需要底色的动作。</div>
+      </div>
+      <div class="cell">
+        <div class="cell-head"><span class="cell-name">3. 近直角</span><span class="cell-tag">radius 3 · 22dp</span></div>
+        <div class="cell-row">
+          <button class="btn-base sh-square">取消</button>
+          <button class="btn-base sh-square primary">确认</button>
+          <button class="btn-base sh-square danger">删除</button>
+          <button class="btn-base sh-square" disabled>禁用</button>
+        </div>
+        <div class="cell-desc"><b>圆角 3，略矮（22dp）</b>。最「工具感」，适合密集工具条、表格操作列、多按钮并排。缺点：跟项目里其它圆角 6 的控件放在一起会显得格格不入。</div>
+      </div>
+    </div>
+
+    <p class="group-title">B. 无底色、有轮廓（分量中，用于辅助动作）</p>
+    <div class="grid">
+      <div class="cell">
+        <div class="cell-head"><span class="cell-name">4. 幽灵</span><span class="cell-tag">无框无底</span></div>
+        <div class="cell-row">
+          <button class="btn-base sh-ghost">取消</button>
+          <button class="btn-base sh-ghost primary">确认</button>
+          <button class="btn-base sh-ghost danger">删除</button>
+          <button class="btn-base sh-ghost" disabled>禁用</button>
+        </div>
+        <div class="cell-desc"><b>透明底、无边框，hover 才出浅底</b>。最常用的一种轻量款：平时安静，移上去才知道能点。适合设置行、列表行、工具条里的带文字动作。</div>
+      </div>
+      <div class="cell">
+        <div class="cell-head"><span class="cell-name">5. 描边</span><span class="cell-tag">透明底 + 细框</span></div>
+        <div class="cell-row">
+          <button class="btn-base sh-outline">取消</button>
+          <button class="btn-base sh-outline primary">确认</button>
+          <button class="btn-base sh-outline danger">删除</button>
+          <button class="btn-base sh-outline" disabled>禁用</button>
+        </div>
+        <div class="cell-desc"><b>只有一圈细边框、透明底</b>，比药丸轻、比幽灵明显。适合「次要但要看得见」：页脚里的取消、空状态里的第二按钮、表单里的「重置」。</div>
+      </div>
+      <div class="cell">
+        <div class="cell-head"><span class="cell-name">6. 软底</span><span class="cell-tag">主题色 12% 底</span></div>
+        <div class="cell-row">
+          <button class="btn-base sh-soft">取消</button>
+          <button class="btn-base sh-soft">确认</button>
+          <button class="btn-base sh-soft danger">删除</button>
+          <button class="btn-base sh-soft" disabled>禁用</button>
+        </div>
+        <div class="cell-desc"><b>主题色淡底 + 主题色字，无边框</b>。一眼是「重要但不必实心」的动作（如「新建」）。项目里 ActionBar 的选中态、开关的选中态用的就是这套配方。</div>
+      </div>
+    </div>
+
+    <p class="group-title">C. 纯文字与纯图标（分量最轻，用于行内动作）</p>
+    <div class="grid">
+      <div class="cell">
+        <div class="cell-head"><span class="cell-name">7. 纯文字</span><span class="cell-tag">hover 出下划线</span></div>
+        <div class="cell-row">
+          <button class="btn-base sh-text">编辑</button>
+          <button class="btn-base sh-text primary">创建专家</button>
+          <button class="btn-base sh-text danger">删除</button>
+          <button class="btn-base sh-text" disabled>禁用</button>
+        </div>
+        <div class="cell-desc"><b>只有文字</b>，平时无框无底，hover 变主题色 + 下划线。最轻，但静态时跟旁边正文容易分不清，可点性靠颜色区分。</div>
+      </div>
+      <div class="cell">
+        <div class="cell-head"><span class="cell-name">8. 链接款</span><span class="cell-tag">图标 + 文字 + 下划线</span></div>
+        <div class="cell-row">
+          <button class="btn-base sh-link"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>编辑</button>
+          <button class="btn-base sh-link primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>创建专家</button>
+          <button class="btn-base sh-link danger">删除</button>
+          <button class="btn-base sh-link" disabled>禁用</button>
+        </div>
+        <div class="cell-desc"><b>图标 + 文字 + 常驻下划线</b>（上轮方案 D）。静态就能看出可点，密度高的列表里下划线会有点花。</div>
+      </div>
+      <div class="cell">
+        <div class="cell-head"><span class="cell-name">9. 纯图标</span><span class="cell-tag">24dp 方形 .icon-btn</span></div>
+        <div class="cell-row">
+          <button class="btn-base sh-icon" title="编辑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+          <button class="btn-base sh-icon" title="刷新"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg></button>
+          <button class="btn-base sh-icon" title="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg></button>
+          <button class="btn-base sh-icon" disabled title="禁用"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button>
+        </div>
+        <div class="cell-desc"><b>24dp 方形、无框无底、hover 出浅底</b>（现有 .icon-btn）。最省宽度，适合列表行尾与工具条；必须有悬停提示。</div>
+      </div>
+      <div class="cell">
+        <div class="cell-head"><span class="cell-name">10. 图标 + 文字无框</span><span class="cell-tag">28dp ActionBar 风格</span></div>
+        <div class="cell-row">
+          <button class="btn-base sh-ab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>编辑</button>
+          <button class="btn-base sh-ab primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>新建</button>
+          <button class="btn-base sh-ab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>刷新</button>
+        </div>
+        <div class="cell-desc"><b>比纯文字多一个图标、hover 出浅底、没有下划线</b>。是「幽灵」的带图标版：既有识别度（图标），又不靠下划线抢眼。适合设置行、列表行。</div>
+      </div>
+    </div>
+
+    <p class="group-title">同一排里的真实对比（同一个设置行，只换按钮形态）</p>
+    <div class="frame">
+      <div class="frame-head">能力快照 · 12 个模型</div>
+      <div class="compare-row"><span class="swatch-name">1 药丸</span><span class="row-value">12 个模型</span><button class="btn-base sh-pill">刷新模型列表</button></div>
+      <div class="compare-row"><span class="swatch-name">2 圆角矩形</span><span class="row-value">12 个模型</span><button class="btn-base sh-rect">刷新模型列表</button></div>
+      <div class="compare-row"><span class="swatch-name">4 幽灵</span><span class="row-value">12 个模型</span><button class="btn-base sh-ghost">刷新模型列表</button></div>
+      <div class="compare-row"><span class="swatch-name">5 描边</span><span class="row-value">12 个模型</span><button class="btn-base sh-outline">刷新模型列表</button></div>
+      <div class="compare-row"><span class="swatch-name">6 软底</span><span class="row-value">12 个模型</span><button class="btn-base sh-soft">刷新模型列表</button></div>
+      <div class="compare-row"><span class="swatch-name">7 纯文字</span><span class="row-value">12 个模型</span><button class="btn-base sh-text">刷新模型列表</button></div>
+      <div class="compare-row"><span class="swatch-name">8 链接款</span><span class="row-value">12 个模型</span><button class="btn-base sh-link"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>刷新模型列表</button></div>
+      <div class="compare-row"><span class="swatch-name">10 图标+文字</span><span class="row-value">12 个模型</span><button class="btn-base sh-ab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>刷新模型列表</button></div>
+      <div class="compare-row"><span class="swatch-name">9 纯图标</span><span class="row-value">12 个模型</span><button class="btn-base sh-icon" title="刷新模型列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg></button></div>
+    </div>
+
+    <p class="group-title">真实场景：弹窗页脚（药丸/圆角矩形/描边三选一）</p>
+    <div class="grid">
+      <div class="frame">
+        <div class="frame-head">删除智能体运行框架</div>
+        <div class="frame-body col"><span class="dialog-desc">删除后，绑定它的专家会转到默认专家。此操作不可撤销。</span></div>
+        <div class="frame-foot">
+          <button class="btn-base sh-pill danger">删除</button><span style="flex:1"></span>
+          <button class="btn-base sh-pill">取消</button>
+          <button class="btn-base sh-pill primary">确认删除</button>
+        </div>
+      </div>
+      <div class="frame">
+        <div class="frame-head">删除智能体运行框架</div>
+        <div class="frame-body col"><span class="dialog-desc">删除后，绑定它的专家会转到默认专家。此操作不可撤销。</span></div>
+        <div class="frame-foot">
+          <button class="btn-base sh-rect danger">删除</button><span style="flex:1"></span>
+          <button class="btn-base sh-rect">取消</button>
+          <button class="btn-base sh-rect primary">确认删除</button>
+        </div>
+      </div>
+      <div class="frame">
+        <div class="frame-head">删除智能体运行框架</div>
+        <div class="frame-body col"><span class="dialog-desc">删除后，绑定它的专家会转到默认专家。此操作不可撤销。</span></div>
+        <div class="frame-foot">
+          <button class="btn-base sh-outline danger">删除</button><span style="flex:1"></span>
+          <button class="btn-base sh-outline">取消</button>
+          <button class="btn-base sh-rect primary">确认删除</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════════════ 浅色 ══════════════════ -->
+  <section class="board t-light">
+    <h2>浅色主题（github-light）</h2>
+    <p class="note">同一套候选在浅色下：重点看「描边 / 幽灵 / 纯文字」在浅底上还分不分得出来。</p>
+
+    <p class="group-title">A. 有底色</p>
+    <div class="grid">
+      <div class="cell">
+        <div class="cell-head"><span class="cell-name">1. 药丸</span><span class="cell-tag">现状 .fbtn</span></div>
+        <div class="cell-row">
+          <button class="btn-base sh-pill">取消</button>
+          <button class="btn-base sh-pill primary">确认</button>
+          <button class="btn-base sh-pill danger">删除</button>
+          <button class="btn-base sh-pill" disabled>禁用</button>
+        </div>
+      </div>
+      <div class="cell">
+        <div class="cell-head"><span class="cell-name">2. 圆角矩形</span><span class="cell-tag">radius 6</span></div>
+        <div class="cell-row">
+          <button class="btn-base sh-rect">取消</button>
+          <button class="btn-base sh-rect primary">确认</button>
+          <button class="btn-base sh-rect danger">删除</button>
+          <button class="btn-base sh-rect" disabled>禁用</button>
+        </div>
+      </div>
+      <div class="cell">
+        <div class="cell-head"><span class="cell-name">3. 近直角</span><span class="cell-tag">radius 3 · 22dp</span></div>
+        <div class="cell-row">
+          <button class="btn-base sh-square">取消</button>
+          <button class="btn-base sh-square primary">确认</button>
+          <button class="btn-base sh-square danger">删除</button>
+          <button class="btn-base sh-square" disabled>禁用</button>
+        </div>
+      </div>
+    </div>
+
+    <p class="group-title">B. 无底色、有轮廓</p>
+    <div class="grid">
+      <div class="cell">
+        <div class="cell-head"><span class="cell-name">4. 幽灵</span><span class="cell-tag">无框无底</span></div>
+        <div class="cell-row">
+          <button class="btn-base sh-ghost">取消</button>
+          <button class="btn-base sh-ghost primary">确认</button>
+          <button class="btn-base sh-ghost danger">删除</button>
+          <button class="btn-base sh-ghost" disabled>禁用</button>
+        </div>
+      </div>
+      <div class="cell">
+        <div class="cell-head"><span class="cell-name">5. 描边</span><span class="cell-tag">透明底 + 细框</span></div>
+        <div class="cell-row">
+          <button class="btn-base sh-outline">取消</button>
+          <button class="btn-base sh-outline primary">确认</button>
+          <button class="btn-base sh-outline danger">删除</button>
+          <button class="btn-base sh-outline" disabled>禁用</button>
+        </div>
+      </div>
+      <div class="cell">
+        <div class="cell-head"><span class="cell-name">6. 软底</span><span class="cell-tag">主题色 12% 底</span></div>
+        <div class="cell-row">
+          <button class="btn-base sh-soft">取消</button>
+          <button class="btn-base sh-soft">确认</button>
+          <button class="btn-base sh-soft danger">删除</button>
+          <button class="btn-base sh-soft" disabled>禁用</button>
+        </div>
+      </div>
+    </div>
+
+    <p class="group-title">C. 纯文字与纯图标</p>
+    <div class="grid">
+      <div class="cell">
+        <div class="cell-head"><span class="cell-name">7. 纯文字</span><span class="cell-tag">hover 出下划线</span></div>
+        <div class="cell-row">
+          <button class="btn-base sh-text">编辑</button>
+          <button class="btn-base sh-text primary">创建专家</button>
+          <button class="btn-base sh-text danger">删除</button>
+          <button class="btn-base sh-text" disabled>禁用</button>
+        </div>
+      </div>
+      <div class="cell">
+        <div class="cell-head"><span class="cell-name">8. 链接款</span><span class="cell-tag">图标 + 文字 + 下划线</span></div>
+        <div class="cell-row">
+          <button class="btn-base sh-link"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>编辑</button>
+          <button class="btn-base sh-link primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>创建专家</button>
+          <button class="btn-base sh-link danger">删除</button>
+          <button class="btn-base sh-link" disabled>禁用</button>
+        </div>
+      </div>
+      <div class="cell">
+        <div class="cell-head"><span class="cell-name">9. 纯图标</span><span class="cell-tag">24dp 方形 .icon-btn</span></div>
+        <div class="cell-row">
+          <button class="btn-base sh-icon" title="编辑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+          <button class="btn-base sh-icon" title="刷新"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg></button>
+          <button class="btn-base sh-icon" title="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg></button>
+          <button class="btn-base sh-icon" disabled title="禁用"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button>
+        </div>
+      </div>
+      <div class="cell">
+        <div class="cell-head"><span class="cell-name">10. 图标 + 文字无框</span><span class="cell-tag">28dp ActionBar 风格</span></div>
+        <div class="cell-row">
+          <button class="btn-base sh-ab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>编辑</button>
+          <button class="btn-base sh-ab primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>新建</button>
+          <button class="btn-base sh-ab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>刷新</button>
+        </div>
+      </div>
+    </div>
+
+    <p class="group-title">同一排里的真实对比</p>
+    <div class="frame">
+      <div class="frame-head">能力快照 · 12 个模型</div>
+      <div class="compare-row"><span class="swatch-name">1 药丸</span><span class="row-value">12 个模型</span><button class="btn-base sh-pill">刷新模型列表</button></div>
+      <div class="compare-row"><span class="swatch-name">2 圆角矩形</span><span class="row-value">12 个模型</span><button class="btn-base sh-rect">刷新模型列表</button></div>
+      <div class="compare-row"><span class="swatch-name">4 幽灵</span><span class="row-value">12 个模型</span><button class="btn-base sh-ghost">刷新模型列表</button></div>
+      <div class="compare-row"><span class="swatch-name">5 描边</span><span class="row-value">12 个模型</span><button class="btn-base sh-outline">刷新模型列表</button></div>
+      <div class="compare-row"><span class="swatch-name">6 软底</span><span class="row-value">12 个模型</span><button class="btn-base sh-soft">刷新模型列表</button></div>
+      <div class="compare-row"><span class="swatch-name">7 纯文字</span><span class="row-value">12 个模型</span><button class="btn-base sh-text">刷新模型列表</button></div>
+      <div class="compare-row"><span class="swatch-name">8 链接款</span><span class="row-value">12 个模型</span><button class="btn-base sh-link"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>刷新模型列表</button></div>
+      <div class="compare-row"><span class="swatch-name">10 图标+文字</span><span class="row-value">12 个模型</span><button class="btn-base sh-ab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>刷新模型列表</button></div>
+      <div class="compare-row"><span class="swatch-name">9 纯图标</span><span class="row-value">12 个模型</span><button class="btn-base sh-icon" title="刷新模型列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg></button></div>
+    </div>
+
+    <p class="legend"><b>我的建议：</b>弹窗页脚留「2 圆角矩形」（或保持 1 药丸），辅助动作加「5 描边」，行内动作用「10 图标 + 文字无框」，列表行尾继续「9 纯图标」。剩下的 3 / 6 / 7 / 8 备选，看你要不要。</p>
+  </section>
+</main>
+</body>
+</html>

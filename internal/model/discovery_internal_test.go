@@ -163,12 +163,20 @@ func TestBuildCommonPrompt_NoBrowserToolsSection(t *testing.T) {
 }
 
 // A lightweight HTML snippet is rendered inline in an iframe by the platform,
-// so the prompt has to teach the «html-preview» fence language.
+// so the prompt has to teach the «html-preview» fence language, say when to
+// use it, and warn about the three things that silently break: the sandbox
+// (no project/API access), the transparent frame background (dark theme), and
+// content-sized height (no 100vh).
 func TestBuildCommonPrompt_HtmlPreviewFenceRule(t *testing.T) {
 	prompt := BuildCommonPrompt()
 	assert.Contains(t, prompt, "html-preview")
 	assert.Contains(t, prompt, "lightweight HTML")
 	assert.Contains(t, prompt, "iframe")
+	assert.Contains(t, prompt, "sandboxed")
+	assert.Contains(t, prompt, "self-contained")
+	assert.Contains(t, prompt, "100vh")
+	assert.Contains(t, prompt, "background")
+	assert.Contains(t, prompt, "Not for")
 }
 
 // The built-in agent has to be told to settle things itself before it asks.

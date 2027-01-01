@@ -20,7 +20,7 @@ func TestEngine_ClarifyMultiRoundThenProceed(t *testing.T) {
 		{ID: "c", Type: NodeTypeAgent, Name: "澄清"},
 		{ID: "w", Type: NodeTypeAgent, Name: "执行"},
 	}}
-	g.Edges = []Edge{{ID: "e1", From: "c", To: "w", When: WhenSuccess, Condition: Condition{Type: ConditionNone}}}
+	g.Edges = []Edge{{ID: "e1", From: "c", To: "w", Condition: Condition{Type: ConditionNone}}}
 	g = g.normalized()
 
 	run := &Run{ID: "r_clarify", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: 2, Trigger: TriggerManual}
@@ -28,16 +28,16 @@ func TestEngine_ClarifyMultiRoundThenProceed(t *testing.T) {
 
 	exec := &fakeExec{seq: map[string][]nodeOutcome{
 		"c": {
-			{Status: NodeWaitingInput, Asked: true},
+			{Status: NodePaused, Error: reasonAsked, Asked: true},
 			handoffOutcome("目标已确认：做一个登录页。"),
 		},
 	}}
 	e := newFakeEngine(t, run, exec)
 
 	res := e.drive(context.Background(), run)
-	require.Equal(t, RunWaitingInput, res.status)
+	require.Equal(t, RunPaused, res.status)
+	require.Equal(t, WaitReasonNode, res.waitReason)
 	require.Equal(t, []string{"c"}, exec.called(), "停在澄清上时不推进下游")
-	require.Equal(t, 1, run.State.AskCounts["c"])
 
 	// 模拟 AnswerQuestion：答案进人工补充，节点回到 pending，再驱动一次。
 	appendManual(run, "c", "做一个登录页")
@@ -62,24 +62,23 @@ func TestEngine_AllowQuestionHasNoRoundCap(t *testing.T) {
 		{ID: "c", Type: NodeTypeAgent, Name: "澄清"},
 		{ID: "w", Type: NodeTypeAgent, Name: "执行"},
 	}}
-	g.Edges = []Edge{{ID: "e1", From: "c", To: "w", When: WhenSuccess, Condition: Condition{Type: ConditionNone}}}
+	g.Edges = []Edge{{ID: "e1", From: "c", To: "w", Condition: Condition{Type: ConditionNone}}}
 	g = g.normalized()
 
 	run := &Run{ID: "r_cap", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: 2, Trigger: TriggerManual}
 	require.NoError(t, insertRun(run))
 	run.State.ensure()
-	// 已经问过很多轮：旧实现会在第 5 轮强制收尾，新实现仍继续等用户回答。
-	run.State.AskCounts["c"] = 20
+	// 问过很多轮也照样停在暂停上等用户回答（没有轮数上限）。
 	run.State.Manual = map[string]string{"c": "做一个登录页"}
 	require.NoError(t, updateRun(run.ID, runUpdate{State: &run.State}))
 
 	exec := &fakeExec{seq: map[string][]nodeOutcome{
-		"c": {{Status: NodeWaitingInput, Asked: true}},
+		"c": {{Status: NodePaused, Error: reasonAsked, Asked: true}},
 	}}
 	e := newFakeEngine(t, run, exec)
 
 	res := e.drive(context.Background(), run)
-	require.Equal(t, RunWaitingInput, res.status)
+	require.Equal(t, RunPaused, res.status)
 	require.Equal(t, []string{"c"}, exec.called())
 	require.NotContains(t, exec.called(), "w")
 }
@@ -92,7 +91,7 @@ func TestEngine_ClarifySkippedForScheduledRun(t *testing.T) {
 		{ID: "c", Type: NodeTypeAgent, Name: "澄清"},
 		{ID: "w", Type: NodeTypeAgent, Name: "执行"},
 	}}
-	g.Edges = []Edge{{ID: "e1", From: "c", To: "w", When: WhenSuccess, Condition: Condition{Type: ConditionNone}}}
+	g.Edges = []Edge{{ID: "e1", From: "c", To: "w", Condition: Condition{Type: ConditionNone}}}
 	g = g.normalized()
 
 	run := &Run{ID: "r_cron", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: 2, Trigger: TriggerCron, Input: "上周数据"}

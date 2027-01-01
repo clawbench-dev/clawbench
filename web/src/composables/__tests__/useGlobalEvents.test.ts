@@ -1682,6 +1682,52 @@ describe('useGlobalEvents', () => {
             dispatchSpy.mockRestore()
         })
 
+        it('card_pending for a workflow node carries the node target on the click', () => {
+            vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+            vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+            const dispatchSpy = vi.spyOn(window, 'dispatchEvent')
+
+            const ws = connectAndGetWs()
+            ws.receive({
+                type: 'event',
+                id: nextId(),
+                event: 'session_update',
+                data: {
+                    session_id: 'run-s1',
+                    status: 'card_pending',
+                    card_id: 'card-1',
+                    card_title: '删除任务',
+                    workflow_node: {
+                        run_session_id: 'run-s1',
+                        node_id: 'n1',
+                        node_name: '起草',
+                        exec_id: 'wfn-1',
+                        session_id: 'node-s1',
+                    },
+                },
+            })
+
+            const onClick = mockShowBrowserNotification.mock.calls[0][1].onClick
+            expect(onClick).toBeDefined()
+            onClick()
+
+            expect(dispatchSpy).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    type: 'clawbench-open-session',
+                    detail: expect.objectContaining({
+                        sessionId: 'run-s1',
+                        workflowNode: expect.objectContaining({
+                            runSessionId: 'run-s1',
+                            nodeId: 'n1',
+                            nodeName: '起草',
+                            execId: 'wfn-1',
+                        }),
+                    }),
+                })
+            )
+            dispatchSpy.mockRestore()
+        })
+
         it('notification onClick dispatches clawbench-open-task for task_update', () => {
             vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
             vi.spyOn(document, 'hasFocus').mockReturnValue(false)

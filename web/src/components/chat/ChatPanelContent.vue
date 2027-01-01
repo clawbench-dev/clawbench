@@ -24,11 +24,10 @@
       :node-chat="workflowNode"
       :read-only="isReadOnlySession"
       @refresh-history="onWorkflowRunStatusChanged"
-      @waiting-change="workflowWaiting = $event"
       @open-node="openWorkflowNode"
-      @open-snapshot="onOpenSnapshot"
       @close-node="closeWorkflowNode"
       @run-change="workflowRun = $event"
+      @refresh-run="onWorkflowFooterRefresh"
     >
     <ChatMessageList
       ref="messageListRef"
@@ -302,7 +301,7 @@
       :groupCruise="props.groupCruise"
       :groupParallelDefault="props.groupParallelDefault"
       :groupMode="props.groupMode"
-      :placeholderOverride="isWorkflowSession ? workflowInputPlaceholder : ''"
+      :placeholderOverride="isWorkflowSession ? (workflowNodeLocked ? t('workflow.run.lockedAfterHandoff') : workflowInputPlaceholder) : ''"
       @send="onComposerSend"
       @schedule-send="scheduleMessage"
       @btw="handleBtw"
@@ -340,10 +339,10 @@
       @node-session-config="patchNodeSessionSettings"
     />
 
-    <!-- 工作流运行概览的底部命令栏：整块面板的最底部（节点会话的输入栏在上面）。
-         最左侧是会话列表入口（跟输入栏同一个胶囊组件），右侧是命令——暂停 /
-         继续 / 取消运行。查看快照在时间轴顶部，交互式 / 无人值守在顶部状态条，
-         待开始的输入在时间轴顶部卡片。 -->
+    <!-- 工作流运行概览的底部条：整块面板的最底部（节点会话的输入栏在上面）。
+         左边是会话列表入口 + 查看快照，右边是交互式·无人值守；对整条运行的命令
+         （继续 / 暂停 / 取消运行）在头部 WorkflowStageHeader 的命令组里；待开始的
+         输入在时间轴顶部卡片。 -->
     <WorkflowRunFooter
       v-if="isWorkflowSession && !isReadOnlySession"
       :run="workflowRun"
@@ -351,6 +350,7 @@
       :chat-unread-count="store.state.chatUnreadCount"
       :chat-running="identity.runningSessions.value.size > 0"
       @open-session-list="identity.openSessionTab()"
+      @open-snapshot="onOpenSnapshot"
       @refresh="onWorkflowFooterRefresh"
     />
 
@@ -567,9 +567,10 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
  */
 import { resolveWorkflowAskTarget, normalizeAskAnswer } from '@/components/workflow/askRouting'
 import { advanceNodeFollow, filterMessagesForNode, mergeNodeMessages, nodeExecutions, oldestDbMessageId, viewedExecOfRun } from '@/components/workflow/nodeChat'
+import { isWaitingNode } from '@/components/workflow/runStages'
 import { playNodeFollowSlideIn } from '@/components/workflow/nodeFollowMotion'
 import { setWorkflowHandoffTargets } from '@/components/workflow/handoffTargets'
-import { answerQuestion, chatWithNode } from '@/components/workflow/api'
+import { answerQuestion, chatWithNode, stopNode } from '@/components/workflow/api'
 import { openWorkflowNodeRequest } from '@/components/workflow/nodeRequest'
 import { usePanelBack } from '@/composables/useBackHandler'
 
@@ -884,8 +885,17 @@ watch(
 // dismiss-on-switch handler would mark the NEW agent's failure as dismissed
 // before it could ever be shown.)
 
+/** 节点视图里「这一步已经交接」：会话锁住，要改只能重新运行。 */
+const workflowNodeLocked = computed(() => {
+  const node = nodeViewActive.value ? workflowNode.value : null
+  if (!node) return false
+  const execs = nodeExecutions(workflowRun.value, node.nodeId)
+  const hit = node.execId ? execs.find((e) => e.execId === node.execId) : execs[execs.length - 1]
+  return hit?.status === 'succeeded'
+})
+
 /** What ChatInputBar binds: either reason locks the box. */
-const effectiveInputDisabled = computed(() => inputDisabled.value || modelInitPending.value)
+const effectiveInputDisabled = computed(() => inputDisabled.value || modelInitPending.value || workflowNodeLocked.value)
 
 /** A group-chat session (multiple agents). Derived from the session's stored
  *  TYPE, not the member roster: useGroupMembers clears the roster on any fetch
@@ -997,8 +1007,6 @@ async function destroyArchivedSession() {
     destroyingArchived.value = false
   }
 }
-// 工作流运行是否停在「等你回答」（提问卡片）。
-const workflowWaiting = ref(false)
 // 当前查看的运行详情与选中的节点会话（为空 = 看整条运行）。
 const workflowRun = ref(null)
 const workflowNode = ref(null)
@@ -1231,9 +1239,20 @@ watch(
  */
 const workflowWaitingRow = computed(() => {
   const run = workflowRun.value
-  if (!run || run.status !== 'waiting_input') return null
-  return (run.nodes ?? [])
-    .filter((n) => n.status === 'waiting_input')
+  // 停着（paused）或还在跑但有节点停住等你处理（部分暂停）都算在等你。
+  // cancelled 不算（已取消不再催你，isWaitingNode 也一律 false）。
+  if (!run || !(run.status === 'paused' || run.status === 'running')) return null
+  // 以账本 nodeStatuses 为准（见 runStages.isWaitingNode）：只看 nodes 里的历史
+  // paused 记录会把已经被后续轮次取代的那一步当成「现在在等你」。
+  const byNode = new Map()
+  for (const n of run.nodes ?? []) {
+    if (!isWaitingNode(run, n.nodeId)) continue
+    const prev = byNode.get(n.nodeId)
+    if (!prev || n.iteration > prev.iteration || (n.iteration === prev.iteration && n.execSeq >= prev.execSeq)) {
+      byNode.set(n.nodeId, n)
+    }
+  }
+  return [...byNode.values()]
     .sort((a, b) => b.iteration - a.iteration || b.execSeq - a.execSeq)[0] ?? null
 })
 
@@ -3709,10 +3728,15 @@ function onComposerSend(text) {
  * 别的节点、也不影响整条运行；普通会话照旧取消当前会话。
  */
 function handleComposerCancel() {
-  const nodeSid = nodeViewActive.value ? workflowNode.value?.sessionId : ''
-  if (nodeSid) {
-    void apiPost(`/api/ai/chat/cancel?session_id=${encodeURIComponent(nodeSid)}`, {})
-      .catch((err) => appLog.w(TAG, 'cancel node session failed', err))
+  const node = nodeViewActive.value ? workflowNode.value : null
+  if (node?.sessionId) {
+    // 单节点暂停：中断这条节点会话当前轮，引擎把它记成「用户手动暂停」；
+    // 别的节点 / 分支不受影响（整条运行暂停走状态条上的「暂停」）。
+    const run = workflowRun.value
+    if (run) {
+      void stopNode(run.id, node.nodeId, node.execId || '')
+        .catch((err) => appLog.w(TAG, 'stop node failed', err))
+    }
     return
   }
   stream.cancelStream()
@@ -3747,7 +3771,7 @@ async function sendWorkflowAnswer(text) {
   const waiting = currentWorkflowAnswerTarget()
   // 停在提问上的那次执行：节点视图正看着**同一次**执行、或者没在看任何节点时才走
   // answer。看的是别的节点/另一次执行时不抢：那次追问走节点会话自己的 chat。
-  if (run?.status === 'waiting_input' && waiting && viewingWorkflowWaitingNode.value) {
+  if (run && (run.status === 'paused' || run.status === 'running') && waiting && viewingWorkflowWaitingNode.value) {
     // answer 接口只收文字：带附件时提示用户，别把附件静默丢掉。
     if (allFiles.length > 0) {
       toast.show(t('workflow.run.answerNoAttachments'), { icon: 'warning', type: 'info' })
@@ -3780,7 +3804,7 @@ async function sendWorkflowAnswer(text) {
         latest.set(n.nodeId, { nodeId: n.nodeId, name: n.nodeName || n.nodeId, sessionId: n.sessionId, status: n.status, iteration: n.iteration, execId: n.id })
       }
     }
-    targetNode = [...latest.values()].find((n) => ['running', 'waiting_input'].includes(n.status))
+    targetNode = [...latest.values()].find((n) => ['running', 'paused'].includes(n.status))
       ?? [...latest.values()][0]
       ?? null
   }
@@ -4066,7 +4090,7 @@ function onWorkflowRunStatusChanged() {
     if (nodeViewActive.value) void loadNodeHistory()
 }
 
-/** 底部命令栏点了暂停 / 继续 / 取消：让运行面板立刻重拉一次（不等下一次轮询）。 */
+/** 头部命令组点了暂停 / 继续 / 取消：让运行面板立刻重拉一次（不等下一次推送）。 */
 function onWorkflowFooterRefresh() {
     void runPanelRef.value?.reload?.(true)
     onWorkflowRunStatusChanged()

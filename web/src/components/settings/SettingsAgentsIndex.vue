@@ -49,18 +49,21 @@
     <!-- Page actions: one pill. Creating an agent is a WIZARD now (pick a
          Harness → name it → advanced), and scanning moved to the Harness page
          because a scan records what AI is on this machine, not which agents
-         exist. -->
-    <div class="settings-agents-index__actions">
-      <button
-        class="fbtn settings-agents-index__action-btn"
-        type="button"
-        data-action="agent-create"
-        @click="$emit('navigate', 'agents:create')"
-      >
-        <Plus :size="14" class="settings-agents-index__action-icon" />
-        <span>{{ t('settings.items.agentCreateAcp') }}</span>
-      </button>
-    </div>
+         exist. Teleported into the settings page's persistent footer; in a
+         drawer / unit test (no footer) it stays inline. -->
+    <Teleport :to="panelFooterTarget || 'body'" :disabled="!panelFooterTarget">
+      <div class="settings-agents-index__actions">
+        <button
+          class="fbtn fbtn--lg settings-agents-index__action-btn"
+          type="button"
+          data-action="agent-create"
+          @click="$emit('navigate', 'agents:create')"
+        >
+          <Plus :size="14" class="settings-agents-index__action-icon" />
+          <span>{{ t('settings.items.agentCreateAcp') }}</span>
+        </button>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -74,6 +77,7 @@ import { useHostApps } from '@/composables/useHostApps'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import { useToast } from '@/composables/useToast'
 import SettingsCard from './SettingsCard.vue'
+import { useSettingsPanelFooter } from '@/composables/useSettingsPanelFooter'
 import SettingsSearchFilter from './SettingsSearchFilter.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import '@/assets/modal-footer-btn.css'
@@ -104,6 +108,7 @@ watch(() => props.searchKeys, (keys) => {
 }, { immediate: true })
 
 const { t } = useI18n()
+const { target: panelFooterTarget } = useSettingsPanelFooter()
 const toast = useToast()
 const { agents, defaultAgentId, loadAgents, reorderAgents } = useAgents()
 const hostApps = useHostApps()

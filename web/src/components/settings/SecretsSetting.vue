@@ -165,8 +165,8 @@
         </div>
       </div>
       <template #footer>
-        <button class="fbtn" type="button" :disabled="saving" @click="closeEditor">{{ t('settings.secrets.cancel') }}</button>
-        <button class="fbtn fbtn-primary" type="button" :disabled="saving" data-secrets-save @click="saveEditor">
+        <button class="fbtn fbtn--lg" type="button" :disabled="saving" @click="closeEditor">{{ t('settings.secrets.cancel') }}</button>
+        <button class="fbtn fbtn--lg fbtn-primary" type="button" :disabled="saving" data-secrets-save @click="saveEditor">
           {{ t('settings.secrets.save') }}
         </button>
       </template>

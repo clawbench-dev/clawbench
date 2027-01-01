@@ -78,7 +78,7 @@ func TestEngine_SetRunUnattendedDuringRunTakesEffect(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 // 重启时只把 running 的运行标 interrupted，节点记录与账本都按 run_id 收口：
-// 仍在 waiting_input 的运行里那个正等用户回答的节点不能被误改成 interrupted。
+// 仍在 paused 的运行里那个正等用户回答的节点不能被误改成 interrupted。
 func TestMarkRunningRunsInterrupted_ScopedToRunningRuns(t *testing.T) {
 	useFixtureDB(t)
 
@@ -90,33 +90,33 @@ func TestMarkRunningRunsInterrupted_ScopedToRunningRuns(t *testing.T) {
 		RunID: "r_run", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeRunning, SessionID: "ns1",
 	}))
 
-	// 另一条正停在 waiting_input 的运行：它的节点记录与账本都不能被动。
-	waiting := &Run{ID: "r_wait", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunWaitingInput, SessionID: "s2"}
-	waiting.State.NodeStatuses = map[string]NodeStatus{"a": NodeWaitingInput}
+	// 另一条正停在 paused 的运行：它的节点记录与账本都不能被动。
+	waiting := &Run{ID: "r_wait", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunPaused, SessionID: "s2"}
+	waiting.State.NodeStatuses = map[string]NodeStatus{"a": NodePaused}
 	require.NoError(t, insertRun(waiting))
 	require.NoError(t, insertRunNode(&RunNode{
-		RunID: "r_wait", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput, SessionID: "ns2",
+		RunID: "r_wait", NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodePaused, SessionID: "ns2",
 	}))
 
-	n, err := markRunningRunsInterrupted()
+	n, err := markRunningRunsPaused()
 	require.NoError(t, err)
 	require.Equal(t, int64(1), n)
 
 	got, err := getRun("r_run")
 	require.NoError(t, err)
-	require.Equal(t, RunInterrupted, got.Status)
-	require.Equal(t, NodeInterrupted, got.State.NodeStatuses["a"], "账本里的 running 要同步成 interrupted")
+	require.Equal(t, RunPaused, got.Status)
+	require.Equal(t, NodePaused, got.State.NodeStatuses["a"], "账本里的 running 要同步成 paused")
 	row, err := latestRunNode("r_run", "a", 0)
 	require.NoError(t, err)
-	require.Equal(t, NodeInterrupted, row.Status)
+	require.Equal(t, NodePaused, row.Status)
 
 	stillWaiting, err := getRun("r_wait")
 	require.NoError(t, err)
-	require.Equal(t, RunWaitingInput, stillWaiting.Status)
-	require.Equal(t, NodeWaitingInput, stillWaiting.State.NodeStatuses["a"], "别的运行的账本不能被动")
+	require.Equal(t, RunPaused, stillWaiting.Status)
+	require.Equal(t, NodePaused, stillWaiting.State.NodeStatuses["a"], "别的运行的账本不能被动")
 	waitRow, err := latestRunNode("r_wait", "a", 0)
 	require.NoError(t, err)
-	require.Equal(t, NodeWaitingInput, waitRow.Status, "别的运行的节点记录不能被误改成 interrupted")
+	require.Equal(t, NodePaused, waitRow.Status, "别的运行的节点记录不能被误改")
 }
 
 // 重启后账本里节点仍写着 running（节点执行到一半被中断）时，点「继续」必须能
@@ -130,7 +130,7 @@ func TestResumeRun_HandlesRunningNodeInState(t *testing.T) {
 
 	run := &Run{
 		ID: "r_running_node", WorkflowID: "wf", WorkflowName: "重启恢复", Snapshot: agentGraph("a", "b"),
-		Status: RunInterrupted, SessionID: "sess_running_node", TotalNodes: 2, Unattended: true,
+		Status: RunPaused, SessionID: "sess_running_node", TotalNodes: 2, Unattended: true,
 		ProjectID: 0, ProjectPath: project,
 	}
 	run.State.NodeStatuses = map[string]NodeStatus{"a": NodeRunning, "b": NodePending}
@@ -151,9 +151,9 @@ func TestResumeRun_HandlesRunningNodeInState(t *testing.T) {
 // S6：取消 / 等待超时要把账本里的等待节点一并收尾
 // ---------------------------------------------------------------------------
 
-// 等待态取消后，账本里的节点不能还留着 waiting_input：SubmitHandoff 的
-// waitingNodeID 读账本，留着它就会把之后任意节点会话里的交接卡永久拒掉。
-func TestCancelRun_WaitingStateClearsLedgerAndUnblocksHandoff(t *testing.T) {
+// 暂停态取消后，运行落 cancelled，节点记录与账本都保持 paused 并写「已取消」；
+// 取消只是停着能继续：提交交接卡等于接着跑，不再被「运行已结束」拒。
+func TestCancelRun_PausedRunClearsOpenNodesAndAcceptsHandoff(t *testing.T) {
 	useWorkflowRunDB(t)
 	require.NoError(t, createCardSettlementsTable(t))
 	quietStreamsAll(t)
@@ -163,12 +163,12 @@ func TestCancelRun_WaitingStateClearsLedgerAndUnblocksHandoff(t *testing.T) {
 	g := handoffGraph() // s → a → b，a 开着「交接前问我」
 	run := &Run{
 		ID: "r_cancel_wait", WorkflowID: "wf", WorkflowName: "取消等待", Snapshot: g,
-		Status: RunWaitingInput, SessionID: "sess_cancel_wait", TotalNodes: len(g.Nodes), ProjectID: 0, ProjectPath: project,
+		Status: RunPaused, SessionID: "sess_cancel_wait", TotalNodes: len(g.Nodes), ProjectID: 0, ProjectPath: project,
 	}
-	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingInput, "b": NodePending}
+	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodePaused, "b": NodePending}
 	require.NoError(t, insertRun(run))
 	require.NoError(t, insertRunNode(&RunNode{
-		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput, SessionID: "node_a",
+		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodePaused, SessionID: "node_a",
 	}))
 	insertNodeMessage(t, "node_a", handoffBlock("card-a", "a 的交接", "ea"))
 
@@ -176,22 +176,19 @@ func TestCancelRun_WaitingStateClearsLedgerAndUnblocksHandoff(t *testing.T) {
 	got, err := getRun(run.ID)
 	require.NoError(t, err)
 	require.Equal(t, RunCancelled, got.Status)
-	require.NotEqual(t, NodeWaitingInput, got.State.NodeStatuses["a"], "取消后账本里的等待节点必须收尾")
-	require.Equal(t, NodeFailed, got.State.NodeStatuses["a"])
+	require.Equal(t, NodePaused, got.State.NodeStatuses["a"])
 	row, err := latestRunNode(run.ID, "a", 0)
 	require.NoError(t, err)
-	require.Equal(t, NodeFailed, row.Status)
-	require.Equal(t, "", waitingNodeID(got), "账本里不该再有任何等待节点")
+	require.Equal(t, NodePaused, row.Status, "已 paused 的节点保持原样（原因不丢）")
 
-	// 之后在这条运行的节点会话里点交接卡：不再被「运行正停在别的节点」拒掉
-	// （运行已终态，走的是「从这一步重跑」那条路）。
+	// 取消的运行停着能继续：提交交接卡接着往下跑（不再是「运行已结束」）。
 	reason := SubmitHandoff("node_a", "card-a")
-	require.NotContains(t, reason, "运行正停在别的节点")
-	// 提交被接受就会把运行拉回 running 再起调度：等它收尾，别把调度协程留给下一个用例。
-	waitRunSettled(t, run.ID)
+	require.Empty(t, reason, "取消后的交接卡可以提交并接着跑")
+	done := waitRunSettled(t, run.ID)
+	require.NotEqual(t, RunCancelled, done.Status, "提交交接卡后运行不再停在取消态")
 }
 
-// 定时运行等待超时：节点记录与账本都要收尾（以前只 setRunStatusIf，两处都不碰）。
+// 定时运行暂停超时：运行落 cancelled，节点记录与账本都收尾。
 func TestOnWaitTimeout_ClosesNodesAndLedger(t *testing.T) {
 	useWorkflowRunDB(t)
 	quietStreamsAll(t)
@@ -200,13 +197,13 @@ func TestOnWaitTimeout_ClosesNodesAndLedger(t *testing.T) {
 
 	run := &Run{
 		ID: "r_timeout", WorkflowID: "wf", WorkflowName: "超时", Snapshot: handoffGraph(),
-		Status: RunWaitingInput, SessionID: "sess_timeout", TotalNodes: 3,
+		Status: RunPaused, SessionID: "sess_timeout", TotalNodes: 3,
 		ProjectID: 0, ProjectPath: project, Trigger: TriggerCron, TriggerRef: "9",
 	}
-	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodeWaitingInput, "b": NodePending}
+	run.State.NodeStatuses = map[string]NodeStatus{"s": NodeSucceeded, "a": NodePaused, "b": NodePending}
 	require.NoError(t, insertRun(run))
 	require.NoError(t, insertRunNode(&RunNode{
-		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodeWaitingInput, SessionID: "node_to",
+		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Status: NodePaused, SessionID: "node_to",
 	}))
 
 	oldSettle := settleTaskHook
@@ -218,12 +215,11 @@ func TestOnWaitTimeout_ClosesNodesAndLedger(t *testing.T) {
 
 	got, err := getRun(run.ID)
 	require.NoError(t, err)
-	require.Equal(t, RunFailed, got.Status)
-	require.Equal(t, NodeFailed, got.State.NodeStatuses["a"], "超时后账本里的等待节点要收尾")
-	require.Equal(t, "", waitingNodeID(got))
+	require.Equal(t, RunCancelled, got.Status)
+	require.Equal(t, NodePaused, got.State.NodeStatuses["a"], "超时后账本里的暂停节点要收尾")
 	row, err := latestRunNode(run.ID, "a", 0)
 	require.NoError(t, err)
-	require.Equal(t, NodeFailed, row.Status, "超时后节点记录也要收尾")
+	require.Equal(t, NodePaused, row.Status, "超时后节点记录也要收尾（已 paused 的原样留着）")
 	require.Equal(t, []string{run.ID}, settled)
 }
 
@@ -278,7 +274,7 @@ func TestResumeRun_BroadcastsOnceForManyNodes(t *testing.T) {
 		Status: RunPaused, SessionID: "sess_many", TotalNodes: 3, Unattended: true,
 		ProjectID: 0, ProjectPath: project,
 	}
-	run.State.NodeStatuses = map[string]NodeStatus{"a": NodeRunning, "b": NodeInterrupted, "c": NodePending}
+	run.State.NodeStatuses = map[string]NodeStatus{"a": NodeRunning, "b": NodePaused, "c": NodePending}
 	require.NoError(t, insertRun(run))
 	for _, id := range []string{"a", "b", "c"} {
 		require.NoError(t, insertRunNode(&RunNode{
@@ -326,17 +322,17 @@ func TestChatWithNode_LocatesSessionByExecID(t *testing.T) {
 	project := newProjectDir(t)
 
 	run := &Run{
-		ID: "r_exec_id", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunSucceeded,
+		ID: "r_exec_id", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunPaused,
 		ProjectID: 0, SessionID: "sess_exec_id", ProjectPath: project,
 	}
 	require.NoError(t, insertRun(run))
 	oldRow := &RunNode{
 		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Iteration: 0, ExecSeq: 0,
-		Status: NodeSucceeded, SessionID: "node_old", AgentID: "ghost-old",
+		Status: NodePaused, SessionID: "node_old", AgentID: "ghost-old",
 	}
 	newRow := &RunNode{
 		RunID: run.ID, NodeID: "a", NodeName: "a", NodeType: "agent", Iteration: 1, ExecSeq: 0,
-		Status: NodeSucceeded, SessionID: "node_new", AgentID: "ghost-new",
+		Status: NodePaused, SessionID: "node_new", AgentID: "ghost-new",
 	}
 	require.NoError(t, insertRunNode(oldRow))
 	require.NoError(t, insertRunNode(newRow))
@@ -357,7 +353,7 @@ func TestChatWithNode_LocatesSessionByExecID(t *testing.T) {
 	require.Contains(t, err.Error(), "还没有可对话的会话")
 	other := &RunNode{
 		RunID: "another-run", NodeID: "a", NodeName: "a", NodeType: "agent",
-		Status: NodeSucceeded, SessionID: "node_other", AgentID: "ghost-other",
+		Status: NodePaused, SessionID: "node_other", AgentID: "ghost-other",
 	}
 	require.NoError(t, insertRunNode(other))
 	err = ChatWithNode(run.ID, "a", "hi", nil, other.ID)

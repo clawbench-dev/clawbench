@@ -200,6 +200,7 @@
         <SettingsGroupPanel
           :config="ttsEnginePanel"
           :show-title="false"
+          inline-footer
           @restart-needed="(fields) => $emit('restartNeeded', fields)"
         />
       </div>

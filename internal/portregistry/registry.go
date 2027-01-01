@@ -38,10 +38,11 @@ type portActivity struct {
 // reclaimed.
 const autoIdleTimeout = 30 * time.Minute
 
-// localhostName is the loopback host name users put in a target; the server
-// dials it as bridgeBindHost (the literal loopback address) so DNS or an
-// IPv6-only resolve can never pick a different interface.
-const localhostName = "localhost"
+// Loopback host spellings used across host normalization and comparisons.
+const (
+	localhostName = "localhost"
+	loopbackIPv4  = "127.0.0.1"
+)
 
 // ProxyRegistry manages forwarded ports: registration, health checks, and auto-detection.
 type Registry struct {
@@ -277,7 +278,7 @@ func (r *Registry) portTaken(port int) bool {
 // portBindable probes whether a loopback port can be bound right now. Used only
 // for reverse mappings, where the server (not the client) does the listening.
 func portBindable(port int) bool {
-	ln, err := net.Listen("tcp", net.JoinHostPort(bridgeBindHost, strconv.Itoa(port)))
+	ln, err := net.Listen("tcp", net.JoinHostPort(loopbackIPv4, strconv.Itoa(port)))
 	if err != nil {
 		return false
 	}
@@ -548,7 +549,7 @@ func (r *Registry) RegisterPort(port int, host string, name string, protocol str
 // updated. A manual registration takes over an existing auto entry (the user
 // now wants it for good); an automatic one never downgrades a manual mapping.
 // Re-registering an auto mapping refreshes its idle clock.
-func (r *Registry) RegisterMapping(in MappingInput) (int, error) { //nolint:gocyclo,gocognit // many independent branches; splitting would obscure the flow
+func (r *Registry) RegisterMapping(in MappingInput) (int, error) { //nolint:gocognit,gocyclo // many independent branches; splitting would obscure the flow
 	in, err := normalizeMappingInput(in)
 	if err != nil {
 		return 0, err
@@ -1199,10 +1200,10 @@ func targetHostKey(host string) string {
 	h = strings.TrimSuffix(h, ".")
 	h = strings.Trim(h, "[]")
 	if h == "" || h == localhostName {
-		return bridgeBindHost
+		return loopbackIPv4
 	}
 	if ip := net.ParseIP(h); ip != nil && ip.IsLoopback() {
-		return bridgeBindHost
+		return loopbackIPv4
 	}
 	return h
 }
@@ -1469,10 +1470,10 @@ func SetPortDialForTest(fn portDialFunc) func() {
 func checkPortActive(port int, host string) bool {
 	targetHost := host
 	if targetHost == "" {
-		targetHost = bridgeBindHost
+		targetHost = loopbackIPv4
 	}
 	timeout := 2 * time.Second
-	if targetHost != bridgeBindHost && targetHost != localhostName {
+	if targetHost != loopbackIPv4 && targetHost != localhostName {
 		timeout = 5 * time.Second
 	}
 	addr := net.JoinHostPort(targetHost, strconv.Itoa(port))
@@ -1687,7 +1688,7 @@ func (r *Registry) deletePortFromDB(localPort int) {
 // IsNonLocalhostTarget returns true if the target host is not localhost/127.0.0.1.
 // Non-localhost targets need an HTTP reverse proxy to rewrite the Host header.
 func IsNonLocalhostTarget(host string) bool {
-	return host != "" && host != localhostName && host != bridgeBindHost && host != "::1"
+	return host != "" && host != localhostName && host != loopbackIPv4 && host != "::1"
 }
 
 // startReverseProxy creates and starts an HTTP reverse proxy for a non-localhost target.
@@ -1696,7 +1697,7 @@ func IsNonLocalhostTarget(host string) bool {
 func (r *Registry) startReverseProxy(localPort int, targetPort int, host string) error {
 	targetAddr := net.JoinHostPort(host, strconv.Itoa(targetPort))
 	protocol := r.proxySchemeFor(targetAddr)
-	rp, err := proxy.NewReverseProxy(bridgeBindHost, localPort, targetAddr, protocol)
+	rp, err := proxy.NewReverseProxy(loopbackIPv4, localPort, targetAddr, protocol)
 	if err != nil {
 		return fmt.Errorf("failed to create reverse proxy: %w", err)
 	}

@@ -12,11 +12,11 @@
       <slot />
     </div>
     <template #footer>
-      <button class="fbtn" type="button" @click="$emit('close')">{{ t('common.close') }}</button>
+      <button class="fbtn fbtn--lg" type="button" @click="$emit('close')">{{ t('common.close') }}</button>
       <CopyButton
         v-if="text"
         :text="text"
-        class="fbtn"
+        class="fbtn fbtn--lg"
         :label="t('common.copy')"
         title-key="common.copy"
         copied-key="common.copied"

@@ -54,9 +54,9 @@
     </div>
 
     <template #footer>
-      <button class="fbtn" @click="handleClose">{{ t('common.cancel') }}</button>
+      <button class="fbtn fbtn--lg" @click="handleClose">{{ t('common.cancel') }}</button>
       <button
-        class="fbtn fbtn-primary"
+        class="fbtn fbtn--lg fbtn-primary"
         :disabled="!canSubmit"
         @click="submit"
       >

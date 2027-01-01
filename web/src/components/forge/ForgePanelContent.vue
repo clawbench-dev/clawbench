@@ -24,7 +24,7 @@
         :fill="false"
       >
         <template #action>
-          <button class="fbtn fbtn-primary" @click="emit('request-project')">
+          <button class="fbtn fbtn--lg fbtn-primary" @click="emit('request-project')">
             {{ t('forge.empty.chooseProject') }}
           </button>
         </template>
@@ -44,7 +44,7 @@
         :fill="false"
       >
         <template #action>
-          <button class="fbtn fbtn-primary" @click="openBindDialog">
+          <button class="fbtn fbtn--lg fbtn-primary" @click="openBindDialog">
             {{ t('forge.empty.bindRepo') }}
           </button>
         </template>
@@ -106,7 +106,7 @@
           </span>
           <ActionBar class="forge-header-actions" mode="menu" align="end" size="header" v-tip>
             <button
-              class="forge-header-btn clear-unread-btn"
+              class="clear-unread-btn"
               :class="{ active: forgeUnreadCount > 0 }"
               :disabled="forgeUnreadCount === 0"
               :title="t('forge.markAllRead')"
@@ -116,7 +116,6 @@
               <CheckCheck :size="14" />
             </button>
             <RefreshButton
-              class="forge-header-btn"
               :loading="refreshing"
               :title="t('nav.refresh')"
               @click="onRefreshClick"
@@ -454,8 +453,8 @@
         </div>
       </div>
       <template #footer>
-        <button class="fbtn" @click="bindDialogOpen = false">{{ t('common.cancel') }}</button>
-        <button class="fbtn fbtn-primary" :disabled="!manualUrl" @click="bindFromUrl">
+        <button class="fbtn fbtn--lg" @click="bindDialogOpen = false">{{ t('common.cancel') }}</button>
+        <button class="fbtn fbtn--lg fbtn-primary" :disabled="!manualUrl" @click="bindFromUrl">
           {{ t('forge.bind.submit') }}
         </button>
       </template>
@@ -1268,17 +1267,6 @@ function formatTime(iso: string): string {
     color: var(--text-primary);
   }
 }
-/* Header buttons take their size, radius, colour and hover from the shared
-   ActionBar rules (size="header"); only what is genuinely theirs lives here. */
-.forge-header-btn {
-  border: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background var(--duration-base) ease, color var(--duration-base) ease;
-}
-
 /* ── Sync-failure banner. Amber rather than red: the repository is reachable
    for live reads, only the background poll is failing, and the consequence is
    "tasks will not fire" rather than "the panel is broken". ── */

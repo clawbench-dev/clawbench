@@ -263,6 +263,26 @@ describe('CompletionPopover', () => {
         expect(mockState.dismiss).toHaveBeenCalledTimes(1)
     })
 
+    it('clicking a workflow node waiting card carries the node target', () => {
+        mockState.active = ref(makeItem({
+            sessionId: 'run-s1',
+            projectPath: '/proj',
+            workflowNode: { runSessionId: 'run-s1', nodeId: 'n1', nodeName: '起草', execId: 'wfn-1', sessionId: 'node-s1' },
+        }))
+        mountPopover()
+
+        const events = captureEvents(['clawbench-open-session'])
+        document.querySelector('.completion-notify')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        events.stop()
+
+        expect(events.captured).toHaveLength(1)
+        expect(events.captured[0].detail).toEqual({
+            sessionId: 'run-s1',
+            projectPath: '/proj',
+            workflowNode: { runSessionId: 'run-s1', nodeId: 'n1', nodeName: '起草', execId: 'wfn-1', sessionId: 'node-s1' },
+        })
+    })
+
     it('clicking the card dispatches clawbench-open-task for task kind', () => {
         mockState.active = ref(makeItem({ kind: 'task', taskId: '7', executionId: 'e9' }))
         mountPopover()

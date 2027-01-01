@@ -112,7 +112,7 @@
       <span class="st-foot-status" data-role="tag-save-status">
         {{ savedFlash ? t('sessionTags.saved') : t('sessionTags.selectedCount', { count: selected.length }) }}
       </span>
-      <button class="fbtn fbtn-primary" type="button" data-action="tag-done" @click="close">{{ t('common.done') }}</button>
+      <button class="fbtn fbtn--lg fbtn-primary" type="button" data-action="tag-done" @click="close">{{ t('common.done') }}</button>
     </template>
   </BottomSheet>
 </template>

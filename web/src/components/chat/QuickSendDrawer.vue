@@ -4,13 +4,13 @@
       <SendIcon :size="16" class="bs-header-icon" />
       <span class="bs-header-title">{{ t('chat.quickSend.title') }}</span>
       <span class="bs-header-actions">
-        <button class="create-btn" @click.stop="clustersDrawerRef?.open()" :title="t('chat.messageClusters.title')">
+        <button class="icon-btn icon-btn--primary" @click.stop="clustersDrawerRef?.open()" :title="t('chat.messageClusters.title')">
           <SparklesIcon :size="16" />
         </button>
-        <button class="create-btn" @click.stop="addNewItem" :title="t('chat.quickSend.addItem')">
+        <button class="icon-btn icon-btn--primary" @click.stop="addNewItem" :title="t('chat.quickSend.addItem')">
           <PlusIcon :size="16" />
         </button>
-        <button ref="moreBtnRef" class="create-btn" @click.stop="showMoreMenu = !showMoreMenu" :title="t('chat.quickSend.moreActions')">
+        <button ref="moreBtnRef" class="icon-btn icon-btn--primary" @click.stop="showMoreMenu = !showMoreMenu" :title="t('chat.quickSend.moreActions')">
           <MoreVerticalIcon :size="16" />
         </button>
       </span>
@@ -37,10 +37,10 @@
                 <span class="drag-handle">≡</span>
                 <span class="item-list-shell__label">{{ item.label }}</span>
                 <span class="item-list-shell__cmd" :title="item.command">{{ item.command }}</span>
-                <button class="item-list-shell__action" @click="editItem(item)" :title="t('chat.quickSend.editItem')">
+                <button class="icon-btn" @click="editItem(item)" :title="t('chat.quickSend.editItem')">
                   <PencilIcon :size="14" />
                 </button>
-                <button class="item-list-shell__action danger" @click="toggleDeleteConfirm(item.id)" :title="t('chat.quickSend.deleteItem')">
+                <button class="icon-btn icon-btn--danger" @click="toggleDeleteConfirm(item.id)" :title="t('chat.quickSend.deleteItem')">
                   <Trash2Icon :size="14" />
                 </button>
               </div>

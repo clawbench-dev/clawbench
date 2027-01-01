@@ -41,6 +41,17 @@ export interface CompletionPopoverItem {
     count?: number
     /** 会话 id（kind === 'session'） */
     sessionId?: string
+    /**
+     * 这张通知属于工作流的某个节点（card_pending 带回来的）：点击直接进那个
+     * 节点视图，而不是落在运行总览上。不带时行为不变（只开那条会话）。
+     */
+    workflowNode?: {
+        runSessionId: string
+        nodeId: string
+        nodeName?: string
+        execId?: string
+        sessionId?: string
+    }
     /** 任务 id / 执行 id（kind === 'task'） */
     taskId?: string
     executionId?: string

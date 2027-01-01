@@ -36,7 +36,7 @@
           :desc="t('chat.messageList.noAgentsDesc')"
         >
           <template #action>
-            <button class="fbtn fbtn-primary" @click="openWelcome">
+            <button class="fbtn fbtn--lg fbtn-primary" @click="openWelcome">
               <Settings :size="16" />
               <span>{{ t('chat.messageList.noAgentsAction') }}</span>
             </button>

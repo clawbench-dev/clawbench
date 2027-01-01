@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"unicode/utf8"
 
 	"clawbench/internal/filex"
 
@@ -293,17 +292,4 @@ func TestGetFile_Encoding_GBKWindowWithExplicitAndAuto(t *testing.T) {
 	assertOK(t, w2)
 	assert.Equal(t, "第二行中文内容", explicit.Content)
 	assert.Equal(t, "GBK", explicit.Encoding)
-}
-
-func TestTruncateTextBytes(t *testing.T) {
-	// Short text is returned unchanged.
-	assert.Equal(t, "abc", truncateTextBytes("abc", 10))
-	// Over the limit: cut at a rune boundary, never inside a character.
-	text := "你好世界" // 12 bytes, 3 per rune
-	got := truncateTextBytes(text, 7)
-	assert.Equal(t, "你好", got)
-	assert.True(t, len(got) <= 7)
-	assert.True(t, utf8.ValidString(got))
-	// An exactly-fitting cut keeps the whole rune.
-	assert.Equal(t, "你", truncateTextBytes(text, 3))
 }

@@ -81,17 +81,17 @@ describe('control colour reset', () => {
 })
 
 describe('meeting detail header icons', () => {
-  it('declares an explicit colour for the back/rename buttons', () => {
-    // These sit outside the ActionBar row, so they get neither its background
-    // nor its `color: var(--text-secondary)`. Inheriting (now possible thanks to
-    // the reset) would paint them like the title instead of like the row they
-    // belong to, so the rule has to keep its own declaration.
-    //
-    // The rule lives in the shared meeting-panel sheet (it is the same button on
-    // all five meeting screens); a scoped copy would outrank it and diverge.
+  it('uses the shared large icon button (`.icon-btn--lg`) for the back/rename buttons', () => {
+    // The meeting screens used to carry their own `.meeting-icon-btn` rule in
+    // the shared sheet (26dp, its own colour). It is now the shared
+    // `.icon-btn--lg` (28dp, the same square as an ActionBar header button).
+    // The per-screen colour override is the only thing left, so pin that the
+    // rule is gone and the shared class carries the colour.
     const sheet = stripComments(readWebFile('src/assets/meeting-panel.css'))
-    const block = /\.meeting-icon-btn\s*\{([^}]*)\}/.exec(sheet)
-    expect(block, '.meeting-icon-btn rule not found in assets/meeting-panel.css').toBeTruthy()
-    expect(block![1]).toMatch(/(?:^|;)\s*color\s*:\s*var\(--text-secondary\)/)
+    expect(sheet).not.toMatch(/\.meeting-icon-btn\s*\{/)
+    const css = stripComments(readWebFile('css/components.css'))
+    const block = /\.icon-btn\s*\{([^}]*)\}/.exec(css)
+    expect(block, '.icon-btn rule not found in css/components.css').toBeTruthy()
+    expect(block![1]).toMatch(/(?:^|;)\s*color\s*:\s*var\(--text-muted\)/)
   })
 })

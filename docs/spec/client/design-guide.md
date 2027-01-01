@@ -386,7 +386,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 
 | 我要做的 | 唯一实现 | 样例 |
 |---|---|---|
-| 按钮 / 页脚动作条 | `.fbtn`（`assets/modal-footer-btn.css`） | 基础控件 · 药丸按钮 |
+| 按钮 / 页脚动作条 | `.fbtn`（`assets/modal-footer-btn.css`） | 基础控件 · 按钮（圆角矩形） |
 | 行内图标按钮 | `.icon-btn` | 基础控件 · 行内图标按钮 / 分段控件 |
 | 二选一 / 三选一 | `.seg` + `.seg-btn` | 同上 |
 | 一排图标工具条 | `ActionBar.vue` | 基础控件 · ActionBar |
@@ -412,12 +412,28 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 
 ### 按钮
 
-**`.fbtn`**（`web/src/assets/modal-footer-btn.css`）是唯一的药丸按钮语言，24dp 高、圆角 12dp。变体 `.fbtn-primary` / `-danger` / `-warn` / `-success` / `-icon`。
+**`.fbtn`**（`web/src/assets/modal-footer-btn.css`）是唯一的圆角矩形按钮语言，圆角 6dp（`--radius-sm`，与输入框 / 菜单行同一套圆角）。**只有两档，跟图标按钮 `.icon-btn` / `.icon-btn--lg` 同名同尺寸**。判据是**按下去会发生什么**，不是按钮在哪：
+- **大档 `.fbtn--lg`（28dp，13dp 字）**——按下去**结束当前界面**的动作：弹窗 / 抽屉页脚（含 Teleport 进页脚的卡片选项）、页面底部动作栏（任务详情、会议、工作流底栏、只读会话底栏、任务表单页脚、邮件撰写动作行、设置页重启栏、创建专家向导底栏、市场页脚、自我提升运行条）、空状态的主按钮（`EmptyState` 的 `#action`）。
+- **小档 `.fbtn`（24dp，12dp 字）**——就地小动作：设置行内联确认、列表行、卡片行内、聊天内嵌卡片（提问卡 / 确认卡 / 交接卡）、横幅提示条。
+
+**同一个容器里只用一档**——一条底栏 / 一行按钮 / 一个页脚全是同一档，主次只靠颜色（`fbtn-primary`）区分，不要靠大小混排。这是**按容器**说的，不是按屏幕：同一屏里底部动作栏可以是大档，面板内部的行内小按钮仍然是小档（两个不同的容器，各归各的档）。守卫：`components/common/__tests__/fbtnSizeTiers.test.ts`。
+
+颜色变体 `.fbtn-primary` / `-danger` / `-warn` / `-success`，可与 `--lg` 叠加。**没有图标变体、没有 ghost 变体**：纯图标按钮用 `.icon-btn`（`--primary` / `--danger` / `--lg`），「透明底细框」已并进次按钮。
 
 - **组件若独立使用 `.fbtn`（不经过 `ModalDialog`），必须自己 `import '@/assets/modal-footer-btn.css'`**，不能依赖祖先恰好导入过。
+- **底栏里的会话列表胶囊也要跟同排按钮同档**：`SessionListPill` 传 `size="lg"`（28dp / 13dp 字，几何逐项照 `.fbtn--lg`），填充仍是它自己的中性款——风格不动、尺寸对齐。聊天输入栏那枚保持默认 `md`（跟同排的 22dp 动作行齐）。
 - **不要新建 `.xxx-btn` 局部类**（`.meeting-btn` 那类历史遗留已删）：页脚里只有 `.fbtn`，正文里的行内小动作才允许更小的局部类。
+- **设置面板的底部动作走设置页的常驻页脚**：`SettingsPage` 的 `<footer class="settings-page__footer">` 是唯一那条（面板经 `useSettingsPanelFooter()` + `Teleport` 落进去，「需要重启」那颗与它们并排）；面板自己不再把保存/操作行放在滚动正文末尾。抽屉里（无页脚槽）传 `inline-footer` 留在卡片内。
 - **页脚动作条**：`display:flex` + `gap: var(--space-3)` + `padding: var(--space-3) var(--space-4)` + `border-top: 1px solid var(--border-color)` + `background: var(--bg-primary)` + `flex-shrink: 0`；放不下时 `flex-wrap: nowrap` + `overflow-x: auto`（右对齐用 `justify-content: safe flex-end`，否则溢出的一侧滚不到）。**正文里的动作行反过来：允许换行（`flex-wrap: wrap`），不许 `flex: 1`**（换行按基础宽度判定，`flex:1` 等于 `flex-basis:0%`，永远挤一行顶出右边）。
 - 设置面板内的按钮一律复用 `.fbtn`；行内图标按钮 `.icon-btn`（24dp 见方，破坏性加 `--icon-btn--danger`）。
+- **纯文字动作只有两档，都来自 `components.css`**，不要再自造 `.xxx-text-btn`：
+  - **`.link-btn`**——设置行 / 列表行里的内联动作（下划线文字 + 可选图标，如「移除」「添加」）。它是第 4 类「内联动作」，药丸会喊的地方用它。
+  - **`.text-btn`**（26dp 高、主题色字、透明底）——一行状态条里的词级动作（会议纪要状态条的「重新识别」、截图条的「暂停截图」、听记健康条的「重试麦克风」、表单标题旁的「配置媒体转发服务」）。`--secondary` 是灰字款（抽屉头部的「加载外部会话」）。
+- **图标按钮只有两档，别的页面不许再自造 `.xxx-icon-btn`**：
+  - **24dp（`.icon-btn`）**——行内的动作：列表行尾、设置行、表格行、卡片内的小按钮。
+  - **28dp（`.icon-btn--lg`）**——**独立的**图标按钮（不在 ActionBar 里的）：面板页头（返回、改名、邮件回信那一排）、浏览器工具条、端口映射卡片底行、Markdown 编辑器的浮动工具条。与 ActionBar `size="header"` 的按钮同规格，页头和裸工具条看起来是一家人。
+  - 在 `ActionBar` 里的按钮**不写类名**：`size="bar"` 给 24dp、`size="header"` 给 28dp，选中态用 `.active`、主操作用 `.is-primary`、破坏性用 `.is-danger`，全部由共享规则给。
+  - 两档之外**刻意保留自己的**（不是图标按钮，别收）：终端虚拟键盘的 32dp 方键（`.toolbar-btn`）、聊天气泡下与输入栏的 22dp 动作行（`.chat-action-btn`）、Markdown 浮动工具条里带文字的 26dp 按钮（`.md-bar-btn`）。
 - 守卫：`components/live/__tests__/meetingFooterButtons.test.ts`、`settings/__tests__/settingsButtonLanguage.css.test.ts`。
 
 ### 筛选控件：统一用 FilterSelect
@@ -555,10 +571,10 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 |---|---|
 | `v-tip`（挂容器） | 指针下最近的那个带 `title` 的后代 |
 | `v-tip="text"` | 显式文案（元素自己的 `title` 被寄存，避免系统气泡同时出现） |
-| `v-tip="{ text, placement, delay }"` / `v-tip:bottom="…"` | 对象形式 / 指令参数给首选方位 |
+| `v-tip="{ text, placement, delay, tap }"` / `v-tip:bottom="…"` | 对象形式 / 指令参数给首选方位 |
 
 - 方位不固定（top 默认，放不下翻对面，交叉轴夹进视口）；`title` 写短名、长解释写 `data-tip`。
-- 手势：悬停 300ms、键盘聚焦立现、触屏长按 450ms（松手 `preventDefault`）。
+- 手势：悬停 300ms、键盘聚焦立现、触屏长按 450ms（松手 `preventDefault`）；**问号帮助图标（`FieldHelp`）用 `tap: true`**——触屏点一下就弹、再点一下或点别处收起（没有别的手势可用，长按没人会想到）。
 - 配色：`color-mix(in srgb, var(--text-primary) 8%, var(--bg-primary))` + `--border-color` 描边 + `--shadow-md`；**不要用 `--bg-elevated`/`--bg-tertiary`**（红线 4）。
 - 守卫：`directives/__tests__/tip.test.ts`、`utils/__tests__/tooltipPosition.test.ts`、`assets/__tests__/tooltip.css.test.ts`。
 

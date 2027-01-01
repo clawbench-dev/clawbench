@@ -205,40 +205,43 @@
     <div v-if="agent?.installCmd" class="settings-agent-detail__install-hint">
       {{ t('settings.items.agentReinstallHint') }}
     </div>
-    <div class="settings-agent-detail__actions">
-      <button class="fbtn settings-agent-detail__action-btn" @click="startCopy">
-        <Copy :size="14" class="settings-agent-detail__action-icon" />
-        <span>{{ t('settings.items.agentCopy') }}</span>
-      </button>
-      <!-- One-click install / reinstall. Same command the welcome panel runs
-           (the server owns it), so this is the "reinstall or upgrade" path for
-           an agent that is already detected but broken or out of date. Hidden
-           when the backend ships no installer. -->
-      <button
-        v-if="agent?.installCmd"
-        class="fbtn settings-agent-detail__action-btn"
-        data-action="agent-install"
-        @click="installDialogOpen = true"
-      >
-        <PackagePlus :size="14" class="settings-agent-detail__action-icon" />
-        <span>{{ t('settings.items.agentReinstall') }}</span>
-      </button>
-      <!-- Disable / enable toggle. The default agent cannot be disabled (the
-           backend refuses it too), so its button is inert with a tooltip. -->
-      <button
-        class="fbtn settings-agent-detail__action-btn"
-        :disabled="isDefaultAgentValue"
-        :title="isDefaultAgentValue ? t('settings.items.agentCannotDisableDefault') : undefined"
-        @click="handleToggleDisabled"
-      >
-        <component :is="agent?.disabled ? Play : Ban" :size="14" class="settings-agent-detail__action-icon" />
-        <span>{{ agent?.disabled ? t('settings.items.agentEnable') : t('settings.items.agentDisable') }}</span>
-      </button>
-      <button v-if="!isAppAgent" class="fbtn fbtn-danger settings-agent-detail__delete-btn" @click="handleDelete">
-        <Trash2 :size="14" class="settings-agent-detail__delete-icon" />
-        <span>{{ t('settings.items.agentDelete') }}</span>
-      </button>
-    </div>
+    <!-- 底部操作行：Teleport 到设置页的常驻页脚（没有页脚时留在原地）。 -->
+    <Teleport :to="panelFooterTarget || 'body'" :disabled="!panelFooterTarget">
+      <div class="settings-agent-detail__actions">
+        <button class="fbtn fbtn--lg settings-agent-detail__action-btn" @click="startCopy">
+          <Copy :size="14" class="settings-agent-detail__action-icon" />
+          <span>{{ t('settings.items.agentCopy') }}</span>
+        </button>
+        <!-- One-click install / reinstall. Same command the welcome panel runs
+             (the server owns it), so this is the "reinstall or upgrade" path for
+             an agent that is already detected but broken or out of date. Hidden
+             when the backend ships no installer. -->
+        <button
+          v-if="agent?.installCmd"
+          class="fbtn fbtn--lg settings-agent-detail__action-btn"
+          data-action="agent-install"
+          @click="installDialogOpen = true"
+        >
+          <PackagePlus :size="14" class="settings-agent-detail__action-icon" />
+          <span>{{ t('settings.items.agentReinstall') }}</span>
+        </button>
+        <!-- Disable / enable toggle. The default agent cannot be disabled (the
+             backend refuses it too), so its button is inert with a tooltip. -->
+        <button
+          class="fbtn fbtn--lg settings-agent-detail__action-btn"
+          :disabled="isDefaultAgentValue"
+          :title="isDefaultAgentValue ? t('settings.items.agentCannotDisableDefault') : undefined"
+          @click="handleToggleDisabled"
+        >
+          <component :is="agent?.disabled ? Play : Ban" :size="14" class="settings-agent-detail__action-icon" />
+          <span>{{ agent?.disabled ? t('settings.items.agentEnable') : t('settings.items.agentDisable') }}</span>
+        </button>
+        <button v-if="!isAppAgent" class="fbtn fbtn--lg fbtn-danger settings-agent-detail__delete-btn" @click="handleDelete">
+          <Trash2 :size="14" class="settings-agent-detail__delete-icon" />
+          <span>{{ t('settings.items.agentDelete') }}</span>
+        </button>
+      </div>
+    </Teleport>
     <div v-if="isAppAgent" class="settings-agent-detail__uninstall-hint">
       {{ t('settings.items.agentAppUninstallHint', { app: sourceAppName }) }}
     </div>
@@ -299,6 +302,11 @@
       @close="configOptionsOpen = false"
       @set="setConfigOption"
     />
+    <AgentDelegationModelsDrawer
+      :open="delegationModelsOpen"
+      :agent="agent ?? null"
+      @close="delegationModelsOpen = false"
+    />
     <AgentToolPolicyDrawer
       :open="toolPolicyOpen"
       :agent="agent ?? null"
@@ -325,8 +333,10 @@ import AgentSkillsDrawer from './AgentSkillsDrawer.vue'
 import AgentSystemPromptDrawer from './AgentSystemPromptDrawer.vue'
 import AgentConfigOptionsDrawer from './AgentConfigOptionsDrawer.vue'
 import AgentToolPolicyDrawer from './AgentToolPolicyDrawer.vue'
+import AgentDelegationModelsDrawer from './AgentDelegationModelsDrawer.vue'
 import AgentAboutDrawer from './AgentAboutDrawer.vue'
 import SettingsCard from './SettingsCard.vue'
+import { useSettingsPanelFooter } from '@/composables/useSettingsPanelFooter'
 import CopyAgentDrawer from './CopyAgentDrawer.vue'
 import SwitchBackendDrawer from './SwitchBackendDrawer.vue'
 import AgentAvatarDrawer from './AgentAvatarDrawer.vue'
@@ -387,6 +397,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const { target: panelFooterTarget } = useSettingsPanelFooter()
 const toast = useToast()
 const dialog = useDialog()
 // Same refresh action the chat session sheet uses: the agent is asked for its
@@ -409,6 +420,7 @@ const installDialogOpen = ref(false)
 const systemPromptOpen = ref(false)
 const configOptionsOpen = ref(false)
 const toolPolicyOpen = ref(false)
+const delegationModelsOpen = ref(false)
 const aboutOpen = ref(false)
 const configOptionSaving = ref(false)
 
@@ -491,6 +503,7 @@ function openRow(item: AgentItem) {
     case 'skills_policy': skillsDrawerOpen.value = true; break
     case 'kb_policy': kbDrawerOpen.value = true; break
     case 'tool_policy': toolPolicyOpen.value = true; break
+    case 'delegation_models': delegationModelsOpen.value = true; break
     case 'about': aboutOpen.value = true; break
   }
 }
@@ -889,6 +902,23 @@ const items = computed<AgentItem[]>(() => {
       description: t('settings.items.agentPreferredModelMissingDesc'),
       type: 'model-missing',
       value: t('settings.items.agentPreferredModelMissingAction'),
+    })
+  }
+
+  // Delegation models: models a sub-task may run on, each with the user's
+  // condition for using it. Built-in backend only — an external CLI runs its
+  // own sub-agents and has no task tool we control.
+  if (isBuiltinBackend.value) {
+    const configured = (a.delegationModels ?? []).filter(d => d.model && (d.prompt ?? '').trim() !== '').length
+    result.push({
+      key: 'delegation_models',
+      label: t('settings.items.agentDelegationModels'),
+      description: t('settings.items.agentDelegationModelsDesc'),
+      type: 'nav',
+      action: 'agent-delegation-models',
+      value: configured > 0
+        ? t('settings.items.agentDelegationModelsCount', { n: configured })
+        : t('settings.items.agentDelegationModelsUnset'),
     })
   }
 

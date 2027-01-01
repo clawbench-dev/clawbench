@@ -23,7 +23,6 @@
       <ActionBar class="si-header-actions" mode="menu" align="end" size="header" v-tip>
         <RefreshButton
           :size="16"
-          class="header-btn"
           :loading="loading"
           :disabled="loading"
           :title="t('selfImprove.refresh')"
@@ -548,7 +547,7 @@
         </span>
         <button
           v-if="running"
-          class="fbtn fbtn-danger si-runbar__btn"
+          class="fbtn fbtn--lg fbtn-danger si-runbar__btn"
           type="button"
           :disabled="stopping || !canStopRun"
           :title="canStopRun ? t('selfImprove.run.stop') : t('selfImprove.run.stopOtherProject')"
@@ -562,7 +561,7 @@
         </button>
         <button
           v-else
-          class="fbtn si-runbar__btn"
+          class="fbtn fbtn--lg si-runbar__btn"
           type="button"
           :disabled="!statusLoaded || statusError || !status.enabled || !status.modelConfigured"
           :title="statusLoaded && !status.modelConfigured ? t('selfImprove.run.modelMissing') : ''"
@@ -614,9 +613,9 @@
         <p class="si-rundlg__estimate" data-run-estimate>{{ estimateText }}</p>
       </div>
       <template #footer>
-        <button class="fbtn" type="button" @click="closeRunDialog">{{ t('common.cancel') }}</button>
+        <button class="fbtn fbtn--lg" type="button" @click="closeRunDialog">{{ t('common.cancel') }}</button>
         <button
-          class="fbtn fbtn-primary"
+          class="fbtn fbtn--lg fbtn-primary"
           type="button"
           :disabled="!runLimitValid"
           data-action="confirm-run"
@@ -1503,19 +1502,6 @@ onBeforeUnmount(stopTicker)
   color: var(--text-primary);
   white-space: nowrap;
 }
-
-/* ActionBar (size="header") provides size / radius / hover; the UA default
-   button border is what must be dropped here — without it the refresh button
-   renders as a 2px outset white box that reads as an empty placeholder. */
-.header-btn {
-  border: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background var(--duration-base) ease, color var(--duration-base) ease;
-}
-.header-btn:disabled { opacity: var(--opacity-muted); cursor: not-allowed; }
 
 /* Takes the room the breadcrumb leaves, so its buttons sit on the trailing
    edge (same arrangement as TaskListPage's .list-header-actions). */

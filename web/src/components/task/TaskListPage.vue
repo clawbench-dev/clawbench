@@ -7,12 +7,12 @@
     <div class="list-header">
       <TaskBreadcrumb />
       <ActionBar class="list-header-actions" mode="menu" align="end" size="header" v-tip>
-        <RefreshButton class="header-btn refresh-btn" :loading="loading" :disabled="loading" :title="t('common.refresh')" @click="refresh">
+        <RefreshButton class="refresh-btn" :loading="loading" :disabled="loading" :title="t('common.refresh')" @click="refresh">
         </RefreshButton>
-        <button class="header-btn clear-unread-btn" :class="{ active: hasUnread }" :disabled="!hasUnread" @click="markAllTasksRead" :title="t('task.clearUnread')">
+        <button class="clear-unread-btn" :class="{ active: hasUnread }" :disabled="!hasUnread" @click="markAllTasksRead" :title="t('task.clearUnread')">
           <CheckCheck :size="14" />
         </button>
-        <button class="create-btn is-primary" @click="$emit('create')" :title="t('task.form.createTitle')">
+        <button class="is-primary" @click="$emit('create')" :title="t('task.form.createTitle')">
           <Plus :size="16" />
         </button>
       </ActionBar>
@@ -51,7 +51,7 @@
         :desc="t('task.noTasksDesc')"
       >
         <template #action>
-          <button class="fbtn fbtn-primary" data-action="task-empty-create" @click="onCreate">
+          <button class="fbtn fbtn--lg fbtn-primary" data-action="task-empty-create" @click="onCreate">
             <Plus :size="14" />
             <span>{{ t('task.form.createTitle') }}</span>
           </button>
@@ -455,39 +455,6 @@ onMounted(refresh)
   padding: calc(4 * var(--dp)) calc(14 * var(--dp));
   font-size: var(--font-size-sm);
   cursor: pointer;
-}
-
-/* Create button — the one primary action in this bar, hence `.is-primary`. */
-.create-btn {
-  border: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background var(--duration-base) ease, color var(--duration-base) ease;
-}
-
-
-
-/* Header icon button. Size, radius, colour, hover and press all come from the
-   shared ActionBar row rules (size="header"); this block used to restate every
-   one of them (28 / radius-lg / secondary colour / its own hover / a press
-   scale) and every one of those declarations lost to the shared rules — the
-   file said one thing and the screen showed another. Only what the shared
-   rules do not set lives here. */
-.header-btn {
-  border: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  transition: background var(--duration-base) ease, color var(--duration-base) ease;
-}
-
-.header-btn:disabled {
-  opacity: var(--opacity-muted);
-  cursor: not-allowed;
 }
 
 .task-list-body {

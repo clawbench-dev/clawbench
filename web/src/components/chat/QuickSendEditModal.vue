@@ -25,6 +25,7 @@
             :scope="form.project_only ? 'project' : 'global'"
             :hint="form.project_only ? t('chat.quickSend.scopeProjectHint') : t('chat.quickSend.scopeGlobalHint')"
             interactive
+            size="md"
             @click="form.project_only = !form.project_only"
           />
         </div>
@@ -33,8 +34,8 @@
     </div>
 
     <template #footer>
-      <button class="fbtn" @click="$emit('close')">{{ t('common.cancel') }}</button>
-      <button class="fbtn fbtn-primary" :disabled="saving" @click="saveItem"><LoadingIndicator v-if="saving" size="sm" inline /><span v-else>{{ t('common.save') }}</span></button>
+      <button class="fbtn fbtn--lg" @click="$emit('close')">{{ t('common.cancel') }}</button>
+      <button class="fbtn fbtn--lg fbtn-primary" :disabled="saving" @click="saveItem"><LoadingIndicator v-if="saving" size="sm" inline /><span v-else>{{ t('common.save') }}</span></button>
     </template>
   </ModalDialog>
 </template>

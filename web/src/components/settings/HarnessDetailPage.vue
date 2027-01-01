@@ -181,22 +181,24 @@
         </template>
       </SettingsCard>
 
-      <!-- 删除：还有专家在用时置灰 -->
-      <div class="harness-detail__actions">
-        <button
-          class="fbtn fbtn-danger harness-detail__delete"
-          type="button"
-          data-action="harness-delete"
-          :disabled="deleteBlocked || deleting"
-          :title="deleteBlocked ? t('settings.items.harnessDeleteInUse') : undefined"
-          @click="remove"
-        >
-          {{ t('settings.items.harnessDelete') }}
-        </button>
-        <span v-if="deleteBlocked" class="harness-detail__hint">
-          {{ t('settings.items.harnessDeleteInUse') }}
-        </span>
-      </div>
+      <!-- 删除：还有专家在用时置灰。Teleport 到设置页的常驻页脚。 -->
+      <Teleport :to="panelFooterTarget || 'body'" :disabled="!panelFooterTarget">
+        <div class="harness-detail__actions">
+          <button
+            class="fbtn fbtn--lg fbtn-danger harness-detail__delete"
+            type="button"
+            data-action="harness-delete"
+            :disabled="deleteBlocked || deleting"
+            :title="deleteBlocked ? t('settings.items.harnessDeleteInUse') : undefined"
+            @click="remove"
+          >
+            {{ t('settings.items.harnessDelete') }}
+          </button>
+          <span v-if="deleteBlocked" class="harness-detail__hint">
+            {{ t('settings.items.harnessDeleteInUse') }}
+          </span>
+        </div>
+      </Teleport>
 
       <BottomSheet :open="editOpen" :title="editTitle" auto @close="editOpen = false">
         <div class="harness-detail__form">
@@ -206,8 +208,8 @@
           </div>
         </div>
         <template #footer>
-          <button class="fbtn" type="button" @click="editOpen = false">{{ t('common.cancel') }}</button>
-          <button class="fbtn fbtn-primary" type="button" data-action="harness-edit-save" @click="saveEdit">
+          <button class="fbtn fbtn--lg" type="button" @click="editOpen = false">{{ t('common.cancel') }}</button>
+          <button class="fbtn fbtn--lg fbtn-primary" type="button" data-action="harness-edit-save" @click="saveEdit">
             {{ t('settings.items.harnessSave') }}
           </button>
         </template>
@@ -228,6 +230,7 @@ import { DEFAULT_PARALLEL_SUBAGENTS } from '@/utils/agentCapabilities'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
+import { useSettingsPanelFooter } from '@/composables/useSettingsPanelFooter'
 import { useHarnesses } from '@/composables/useHarnesses'
 import { useAgents } from '@/composables/useAgents'
 import { useToast } from '@/composables/useToast'
@@ -244,6 +247,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const { target: panelFooterTarget } = useSettingsPanelFooter()
 const toast = useToast()
 const { harnesses, patchHarness, deleteHarness, refreshHarnessModels } = useHarnesses()
 const { agents } = useAgents()

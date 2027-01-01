@@ -39,7 +39,7 @@ const DIALOGS: Dialog[] = [
     name: 'DialogOverlay (confirm/alert/prompt)',
     file: join(__dirname, '..', 'DialogOverlay.vue'),
     // Four possible actions; each must take the shared base class.
-    footerButton: /class="fbtn dlg-(generate|extra|cancel|ok)"/,
+    footerButton: /class="fbtn fbtn--lg dlg-(generate|extra|cancel|ok)"/,
   },
   {
     name: 'AgentInstallDialog',
@@ -132,7 +132,7 @@ describe('DialogOverlay button variants', () => {
   it('uses the primary variant for a normal confirm and danger for a destructive one', () => {
     // The variant is bound, not written as a literal class, so assert on the
     // binding expression rather than the static attribute.
-    const ok = overlayTemplate.match(/class="fbtn dlg-ok"[\s\S]*?:class="([^"]+)"/)
+    const ok = overlayTemplate.match(/class="fbtn fbtn--lg dlg-ok"[\s\S]*?:class="([^"]+)"/)
     expect(ok, 'the confirm button must bind a variant class').not.toBeNull()
     expect(ok![1]).toContain('fbtn-danger')
     expect(ok![1]).toContain('fbtn-primary')

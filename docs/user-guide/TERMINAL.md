@@ -417,7 +417,7 @@ rm -rf ~
 - 使用 `window.visualViewport` 检测软键盘高度
 - 键盘高度作为 CSS 变量 `--keyboard-height` 应用到面板
 - FitAddon `fit()` 调用防抖 100ms，防止键盘弹出动画期间出现重复提示行
-- 底部安全区域适配：`padding-bottom: max(6px, env(safe-area-inset-bottom))`
+- 底部安全区由底部导航的 `.dock-safe-area` 统一预留，工具条不再重复加 `env(safe-area-inset-bottom)`
 
 ### 滚动条
 

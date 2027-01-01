@@ -21,7 +21,7 @@
       </div>
     </div>
     <template #footer>
-      <button class="fbtn fbtn-primary ios-got-it-btn" @click="close">{{ t('pwa.gotIt') }}</button>
+      <button class="fbtn fbtn--lg fbtn-primary ios-got-it-btn" @click="close">{{ t('pwa.gotIt') }}</button>
     </template>
   </BottomSheet>
 </template>

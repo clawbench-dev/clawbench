@@ -1100,3 +1100,39 @@ func TestProviderContextWindowsPersistAndWin(t *testing.T) {
 	require.Equal(t, 256000, model.GetProvider(p.ID).ConfiguredContextWindow("m"))
 	require.Equal(t, 256000, model.ModelTokenWindowForProvider("m", model.GetProvider(p.ID)))
 }
+
+// TestProviderVisionOverridesPersistAndSurvive pins the user's per-model image
+// support answers: they persist, survive an unrelated update, and replace the
+// whole map when patched.
+func TestProviderVisionOverridesPersistAndSurvive(t *testing.T) {
+	setupProvidersDB(t)
+
+	p, err := service.CreateProvider(model.Provider{
+		Name: "V", Protocol: model.ProviderProtocolOpenAI, BaseURL: "http://127.0.0.1:8331/v1",
+		Models: []string{"m", "n"}, VisionOverrides: map[string]bool{"m": true, "n": false},
+	})
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{"m": true, "n": false}, p.VisionOverrides)
+
+	// An unrelated update keeps the map.
+	key := "k2"
+	_, err = service.UpdateProvider(p.ID, service.ProviderPatch{APIKey: &key})
+	require.NoError(t, err)
+	got, err := service.GetProvider(p.ID)
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{"m": true, "n": false}, got.VisionOverrides)
+
+	// A patch replaces the whole map (explicit false is a real answer).
+	next := map[string]bool{"m": false}
+	_, err = service.UpdateProvider(p.ID, service.ProviderPatch{VisionOverrides: &next})
+	require.NoError(t, err)
+	got, _ = service.GetProvider(p.ID)
+	require.Equal(t, map[string]bool{"m": false}, got.VisionOverrides)
+
+	// And the in-memory snapshot used by the turn path sees it.
+	snap := model.GetProvider(p.ID)
+	require.NotNil(t, snap)
+	v, ok := snap.VisionOverride("m")
+	require.True(t, ok)
+	require.False(t, v)
+}

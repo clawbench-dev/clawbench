@@ -700,14 +700,14 @@ func TestUsageStatsForkDoesNotDoubleCountOnBackfill(t *testing.T) {
 	require.NoError(t, err)
 	content := `{"blocks":[{"type":"text","text":"hi"}],"metadata":{"model":"opus","inputTokens":100,"totalTokens":100}}`
 	res, err := db.Exec(
-		"INSERT INTO chat_history (project_id, backend, session_id, role, content, streaming) VALUES (1,'claude',?,'assistant',?,0)",
+		"INSERT INTO chat_history (project_id, backend, session_id, role, content, streaming, created_at) VALUES (1,'claude',?,'assistant',?,0,'2026-01-10 10:00:00')",
 		sid, content,
 	)
 	require.NoError(t, err)
 	msgID, _ := res.LastInsertId()
 	_, err = db.Exec(
-		`INSERT INTO chat_metadata (message_id, model, input_tokens, total_tokens, project_id, backend, agent_id, clawbench_session_id)
-		 VALUES (?, 'opus', 100, 100, 1, 'claude', 'a', ?)`, msgID, sid,
+		`INSERT INTO chat_metadata (message_id, model, input_tokens, total_tokens, created_at, project_id, backend, agent_id, clawbench_session_id)
+		 VALUES (?, 'opus', 100, 100, '2026-01-10 10:00:00', 1, 'claude', 'a', ?)`, msgID, sid,
 	)
 	require.NoError(t, err)
 
