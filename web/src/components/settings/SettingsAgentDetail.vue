@@ -911,7 +911,6 @@ const items = computed<AgentItem[]>(() => {
       description: t('settings.items.agentDelegationModelsDesc'),
       type: 'nav',
       action: 'agent-delegation-models',
-      icon: Sparkles,
       value: configured > 0
         ? t('settings.items.agentDelegationModelsCount', { n: configured })
         : t('settings.items.agentDelegationModelsUnset'),

@@ -3,9 +3,11 @@
        condition for using it. The main model reads the condition and picks one
        for the task tool's `model` argument.
 
-       An entry with a model but no condition (or a condition but no model) is
-       kept on the row so the text is not lost, but it is NOT offered to the
-       model and the row says so. -->
+       The model picker is a sheet of the same shape the session model drawer
+       uses: shared ModelRow rows (provider icon + name over id + price tag),
+       provider headings, a search box, and a check on the current pick. An
+       entry with a model but no condition (or the reverse) stays on the row so
+       the text is not lost, but it is NOT offered to the model and says so. -->
   <BottomSheet
     :open="open"
     :title="t('settings.items.agentDelegationModels')"
@@ -13,21 +15,43 @@
     @close="emit('close')"
   >
     <div class="delegation-drawer">
-      <p class="delegation-drawer__desc">{{ t('settings.items.agentDelegationModelsDesc') }}</p>
-      <p class="delegation-drawer__hint">{{ t('settings.items.agentDelegationModelsHint') }}</p>
+      <div class="delegation-drawer__top">
+        <p class="delegation-drawer__desc">{{ t('settings.items.agentDelegationModelsDesc') }}</p>
+        <p class="delegation-drawer__hint">{{ t('settings.items.agentDelegationModelsHint') }}</p>
+      </div>
+
+      <div v-if="draft.length === 0" class="delegation-drawer__empty">
+        {{ t('settings.items.agentDelegationModelsEmpty') }}
+      </div>
 
       <div v-for="(entry, idx) in draft" :key="idx" class="delegation-entry" :data-entry="idx">
         <div class="delegation-entry__head">
-          <select
-            class="form-select delegation-entry__select"
-            :value="entry.model"
+          <button
+            type="button"
+            class="delegation-entry__model"
+            :class="{ 'is-empty': !entry.model }"
             :disabled="saving"
+            :data-action="'delegation-model-pick'"
             :aria-label="t('settings.items.agentDelegationModelPick')"
-            @change="entry.model = ($event.target as HTMLSelectElement).value"
+            @click="openPicker(idx)"
           >
-            <option value="">{{ t('settings.items.agentDelegationModelPick') }}</option>
-            <option v-for="m in modelChoices" :key="m.id" :value="m.id">{{ m.label }}</option>
-          </select>
+            <template v-if="entry.model && modelById(entry.model)">
+              <ModelRow
+                :name="modelById(entry.model)!.name"
+                :model-id="bareModelId(entry.model)"
+                :price="modelById(entry.model)!.price"
+                :credits="modelById(entry.model)!.credits"
+                :icon-size="16"
+              />
+            </template>
+            <template v-else-if="entry.model">
+              <ModelRow :name="bareModelId(entry.model)" :icon-size="16" />
+            </template>
+            <span v-else class="delegation-entry__placeholder">
+              {{ t('settings.items.agentDelegationModelPick') }}
+            </span>
+            <ChevronRight :size="14" class="delegation-entry__chevron" />
+          </button>
           <button
             type="button"
             class="fbtn delegation-entry__remove"
@@ -44,18 +68,12 @@
           :placeholder="t('settings.items.agentDelegationModelPromptPlaceholder')"
           :aria-label="t('settings.items.agentDelegationModelPrompt')"
         ></textarea>
-        <div
-          v-if="!entry.model || !entry.prompt.trim()"
-          class="delegation-entry__warn"
-        >
-          {{ !entry.model
+        <div v-if="!entry.model || !entry.prompt.trim()" class="delegation-entry__warn">
+          <AlertTriangle :size="12" />
+          <span>{{ !entry.model
             ? t('settings.items.agentDelegationModelIncompleteModel')
-            : t('settings.items.agentDelegationModelIncomplete') }}
+            : t('settings.items.agentDelegationModelIncomplete') }}</span>
         </div>
-      </div>
-
-      <div v-if="draft.length === 0" class="delegation-drawer__empty">
-        {{ t('settings.items.agentDelegationModelsEmpty') }}
       </div>
 
       <button
@@ -71,34 +89,90 @@
 
     <template #footer>
       <span class="delegation-drawer__count">{{ countText }}</span>
-      <button type="button" class="fbtn" @click="emit('close')">{{ t('common.cancel') }}</button>
+      <button type="button" class="fbtn fbtn--lg" @click="emit('close')">{{ t('common.cancel') }}</button>
       <button
         type="button"
-        class="fbtn fbtn-primary"
+        class="fbtn fbtn--lg fbtn-primary"
         data-action="delegation-models-save"
         :disabled="saving || !dirty"
         @click="save"
       >{{ t('common.save') }}</button>
     </template>
   </BottomSheet>
+
+  <!-- Model picker: the same list shape as the session model drawer (provider
+       heading + ModelRow rows + search), opened for one entry at a time. -->
+  <BottomSheet
+    :open="pickerOpen"
+    :title="t('settings.items.agentDelegationModelPickTitle')"
+    auto
+    @close="pickerOpen = false"
+  >
+    <div class="delegation-picker">
+      <div class="delegation-picker__search">
+        <SearchInput v-model="query" :placeholder="t('chat.sessionSetting.searchPlaceholder')" />
+      </div>
+      <div class="delegation-picker__list">
+        <template v-for="group in filteredGroups" :key="group.key">
+          <div v-if="group.label" class="delegation-picker__group">{{ group.label }}</div>
+          <button
+            v-for="m in group.models"
+            :key="m.id"
+            type="button"
+            class="delegation-picker__row"
+            :class="{ 'is-active': pickerTargetModel === m.id }"
+            :data-model-id="m.id"
+            @click="chooseModel(m.id)"
+          >
+            <ModelRow
+              :name="m.name"
+              :model-id="bareModelId(m.id)"
+              :price="m.price"
+              :credits="m.credits"
+              :active="pickerTargetModel === m.id"
+              :icon-size="16"
+            />
+            <Check v-if="pickerTargetModel === m.id" :size="16" class="delegation-picker__check" />
+          </button>
+        </template>
+        <div v-if="filteredGroups.length === 0" class="delegation-picker__empty">
+          {{ t('chat.sessionSetting.noSearchResults') }}
+        </div>
+      </div>
+    </div>
+  </BottomSheet>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { AlertTriangle, Check, ChevronRight } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
+import ModelRow from '@/components/common/ModelRow.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
 import '@/assets/modal-footer-btn.css'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import type { DelegationModel } from '@/composables/useAgents'
+import { bareModelId } from '@/utils/modelSelection'
+import type { ModelPrice } from '@/utils/modelPrice'
+
+interface ModelChoice {
+  id: string
+  name: string
+  price?: ModelPrice
+  credits?: string
+  provider?: string
+  providerId?: number
+}
 
 const props = defineProps<{
   open: boolean
   agent: {
     id: string
     delegationModels?: DelegationModel[]
-    providerModels?: Array<{ id: string; name: string; provider?: string }>
-    models?: Array<{ id: string; name: string }>
-    catalogModels?: Array<{ id: string; name: string }>
+    providerModels?: ModelChoice[]
+    models?: ModelChoice[]
+    catalogModels?: ModelChoice[]
   } | null
 }>()
 
@@ -110,21 +184,83 @@ const draft = ref<DelegationModel[]>([])
 const saving = ref(false)
 const error = ref('')
 
+const pickerOpen = ref(false)
+const query = ref('')
+const pickerTargetIdx = ref<number | null>(null)
+
 /** The model options: the same union the preferred-model row offers. */
-const modelChoices = computed(() => {
+const modelChoices = computed<ModelChoice[]>(() => {
   const a = props.agent
   if (!a) return []
   const seen = new Set<string>()
-  const out: Array<{ id: string; label: string }> = []
+  const out: ModelChoice[] = []
   for (const list of [a.providerModels ?? [], a.models ?? [], a.catalogModels ?? []]) {
     for (const m of list) {
       if (!m?.id || seen.has(m.id)) continue
       seen.add(m.id)
-      out.push({ id: m.id, label: m.name && m.name !== m.id ? `${m.name} · ${m.id}` : m.id })
+      out.push({ ...m, name: m.name || m.id })
     }
   }
   return out
 })
+
+const choiceById = computed(() => {
+  const map = new Map<string, ModelChoice>()
+  for (const m of modelChoices.value) map.set(m.id, m)
+  return map
+})
+
+function modelById(id: string): ModelChoice | undefined {
+  return choiceById.value.get(id)
+}
+
+/** Groups for the picker: one heading per provider when the list spans
+ *  several, a single unheaded group otherwise. */
+const groups = computed(() => {
+  const hasProvider = modelChoices.value.some(m => m.provider)
+  if (!hasProvider) {
+    return [{ key: 'all', label: '', models: modelChoices.value }]
+  }
+  const map = new Map<string, { key: string; label: string; models: ModelChoice[] }>()
+  for (const m of modelChoices.value) {
+    const label = m.provider || ''
+    const key = `provider:${m.providerId ?? label}`
+    if (!map.has(key)) map.set(key, { key, label, models: [] })
+    map.get(key)!.models.push(m)
+  }
+  return [...map.values()]
+})
+
+const filteredGroups = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  if (!q) return groups.value
+  return groups.value
+    .map(g => ({
+      ...g,
+      models: g.models.filter(m =>
+        m.name.toLowerCase().includes(q) ||
+        m.id.toLowerCase().includes(q) ||
+        g.label.toLowerCase().includes(q)),
+    }))
+    .filter(g => g.models.length > 0)
+})
+
+const pickerTargetModel = computed(() =>
+  pickerTargetIdx.value == null ? '' : (draft.value[pickerTargetIdx.value]?.model ?? ''),
+)
+
+function openPicker(idx: number) {
+  pickerTargetIdx.value = idx
+  query.value = ''
+  pickerOpen.value = true
+}
+
+function chooseModel(id: string) {
+  if (pickerTargetIdx.value != null && draft.value[pickerTargetIdx.value]) {
+    draft.value[pickerTargetIdx.value].model = id
+  }
+  pickerOpen.value = false
+}
 
 const countText = computed(() =>
   t('settings.items.agentDelegationModelsCount', { n: draft.value.filter(d => d.model && d.prompt.trim()).length }),
@@ -173,8 +309,14 @@ async function save() {
 .delegation-drawer {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-6) var(--space-7);
+  gap: var(--space-5);
+  padding: var(--space-5) var(--space-7) var(--space-6);
+  overflow-y: auto;
+}
+.delegation-drawer__top {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
 }
 .delegation-drawer__desc {
   margin: 0;
@@ -182,48 +324,104 @@ async function save() {
   line-height: var(--line-height-normal);
   color: var(--text-secondary);
 }
-.delegation-drawer__count {
-  margin-right: auto;
-  font-size: var(--font-size-sm);
-  color: var(--text-muted);
-}
 .delegation-drawer__hint {
   margin: 0;
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-snug);
   color: var(--text-muted);
 }
 .delegation-drawer__empty {
+  padding: var(--space-6) var(--space-5);
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+  color: var(--text-muted);
+  text-align: center;
+}
+.delegation-drawer__count {
+  margin-right: auto;
   font-size: var(--font-size-sm);
   color: var(--text-muted);
 }
 .delegation-entry {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3) 0;
-  border-bottom: 1px solid var(--border-subtle);
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
 }
 .delegation-entry__head {
   display: flex;
   gap: var(--space-3);
-  align-items: center;
+  align-items: stretch;
 }
-.delegation-entry__select {
+.delegation-entry__model {
   flex: 1;
   min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--duration-base);
+}
+@media (hover: hover) {
+  .delegation-entry__model:hover {
+    border-color: var(--accent-color);
+  }
+}
+.delegation-entry__model:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: default;
+}
+.delegation-entry__model .model-row {
+  flex: 1;
+  min-width: 0;
+}
+.delegation-entry__placeholder {
+  flex: 1;
+  font-size: var(--font-size-md);
+  color: var(--text-muted);
+}
+.delegation-entry__chevron {
+  flex: none;
+  color: var(--text-muted);
+}
+.delegation-entry__remove {
+  flex: none;
+  align-self: center;
 }
 .delegation-entry__prompt {
   width: 100%;
   box-sizing: border-box;
   font: inherit;
-  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-normal);
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
-  background: var(--bg-secondary);
+  background: var(--bg-primary);
   color: var(--text-primary);
   resize: vertical;
+  min-height: calc(60 * var(--dp));
+}
+.delegation-entry__prompt:focus {
+  outline: none;
+  border-color: var(--accent-color);
 }
 .delegation-entry__warn {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   font-size: var(--font-size-xs);
   color: var(--color-amber, var(--text-muted));
 }
@@ -233,5 +431,65 @@ async function save() {
 .delegation-drawer__error {
   color: var(--color-red);
   font-size: var(--font-size-sm);
+}
+
+/* Model picker sheet */
+.delegation-picker {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.delegation-picker__search {
+  padding: var(--space-4) var(--space-6) var(--space-3);
+}
+.delegation-picker__list {
+  display: flex;
+  flex-direction: column;
+  max-height: 55vh;
+  overflow-y: auto;
+  padding-bottom: var(--space-4);
+}
+.delegation-picker__group {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--space-4) var(--space-6) var(--space-2);
+  background: var(--bg-primary);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-muted);
+}
+.delegation-picker__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  padding: var(--space-4) var(--space-6);
+  border: none;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-base);
+  -webkit-tap-highlight-color: transparent;
+}
+@media (hover: hover) {
+  .delegation-picker__row:hover {
+    background: var(--bg-tertiary);
+  }
+}
+.delegation-picker__row.is-active {
+  background: color-mix(in srgb, var(--accent-color, #0066cc) 6%, transparent);
+}
+.delegation-picker__check {
+  flex: none;
+  color: var(--accent-color);
+}
+.delegation-picker__empty {
+  padding: var(--space-6) var(--space-6);
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+  text-align: center;
 }
 </style>
