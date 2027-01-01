@@ -235,7 +235,7 @@
           :desc="getTabErrorMessage(tab)"
         >
           <template v-if="isTabCanReconnect(tab)" #action>
-            <button class="fbtn fbtn-primary" data-action="terminal-reconnect" @click="handleReconnect(tab)">
+            <button class="fbtn fbtn--lg fbtn-primary" data-action="terminal-reconnect" @click="handleReconnect(tab)">
               <RefreshCwIcon :size="14" />
               <span>{{ t('terminal.reconnect') }}</span>
             </button>
