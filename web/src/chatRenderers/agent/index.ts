@@ -20,6 +20,8 @@ import {
 } from '@/utils/toolRenderKit.ts'
 import { Bot, Monitor, Send, Users, Wrench } from 'lucide-vue-next'
 import { localizedToolName } from '@/utils/toolNames.ts'
+import { bareModelId } from '@/utils/modelSelection.ts'
+import { formatModelIdForDisplay } from '@/utils/modelDisplay.ts'
 
 /**
  * Render Agent tool input as a sub-agent call view.
@@ -39,6 +41,10 @@ function renderAgentCall(input: ToolInput): string {
   const prompt = str(input.prompt)
   // OpenCode 2.x names the sub-agent in `agent` (v1/Claude use `subagent_type`).
   const subagentType = str(input.subagent_type) || str(input.mode) || str(input.agent)
+  // The built-in agent's task tool takes an optional `model`: the delegation
+  // model this sub-task runs on. Shown as a badge so the detail says which
+  // model the child used; absent means the child ran on the parent's model.
+  const model = str(input.model)
 
   let html = '<div class="agent-call-view">'
 
@@ -46,6 +52,10 @@ function renderAgentCall(input: ToolInput): string {
   html += '<div class="agent-call-header">'
   if (subagentType) {
     html += `<span class="agent-type-badge">${escapeHtml(subagentType)}</span>`
+  }
+  if (model) {
+    const label = formatModelIdForDisplay(bareModelId(model))
+    html += `<span class="agent-model-badge" title="${escapeHtml(label)}">${escapeHtml(gt('tool.agent.model'))} ${escapeHtml(label)}</span>`
   }
   if (description) {
     html += `<span class="agent-call-desc">${escapeHtml(description)}</span>`

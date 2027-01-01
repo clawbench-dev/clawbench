@@ -617,6 +617,18 @@ async function handleBodyClick(event) {
   background: rgba(244, 114, 182, 0.15);
   color: #f472b6;
 }
+.tool-detail-body .agent-model-badge {
+  font-size: var(--font-size-2xs);
+  padding: 1px calc(5 * var(--dp));
+  border-radius: var(--radius-xs);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .tool-detail-body .agent-call-desc {
   color: var(--text-primary);
   font-weight: var(--font-weight-medium);
@@ -1248,6 +1260,18 @@ async function handleBodyClick(event) {
   color: #f472b6;
 }
 
+.tool-detail-body .agent-model-badge {
+  font-size: var(--font-size-2xs);
+  padding: 1px calc(5 * var(--dp));
+  border-radius: var(--radius-xs);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .tool-detail-body .agent-call-desc {
   color: var(--text-primary);
   font-weight: var(--font-weight-medium);

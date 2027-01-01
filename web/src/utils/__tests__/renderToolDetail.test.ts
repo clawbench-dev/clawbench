@@ -196,6 +196,18 @@ describe('formatToolInput', () => {
       expect(contains(html, '<code>')).toBe(true)
     })
 
+    it('renders the delegation model badge, with the provider scope stripped', () => {
+      const html = formatToolInput({ description: 'look', prompt: 'do it', model: 'p12:gpt-4o-mini' }, 'Task')
+      expect(contains(html, 'agent-model-badge')).toBe(true)
+      expect(contains(html, 'gpt-4o-mini')).toBe(true)
+      expect(contains(html, 'p12:')).toBe(false)
+    })
+
+    it('omits the model badge when the task names no model', () => {
+      const html = formatToolInput({ description: 'look', prompt: 'do it' }, 'Task')
+      expect(contains(html, 'agent-model-badge')).toBe(false)
+    })
+
     it('omits type badge when neither subagent_type nor mode', () => {
       const html = formatToolInput({ description: 'Just a desc' }, 'Agent')
       expect(contains(html, 'agent-type-badge')).toBe(false)

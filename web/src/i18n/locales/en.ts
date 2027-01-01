@@ -4322,6 +4322,9 @@ export default {
         output: 'View background task output',
       },
     },
+    agent: {
+      model: 'Model',
+    },
     sendMessage: {
       to: 'To',
     },

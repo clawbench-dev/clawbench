@@ -4333,6 +4333,9 @@ export default {
         output: '查看后台任务输出',
       },
     },
+    agent: {
+      model: '模型',
+    },
     sendMessage: {
       to: '发送给',
     },
