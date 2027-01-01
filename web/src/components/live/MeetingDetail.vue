@@ -133,7 +133,7 @@
             >
               <template v-if="canRegenerate('minutes')" #action>
                 <button
-                  class="fbtn fbtn-primary"
+                  class="fbtn fbtn--lg fbtn-primary"
                   type="button"
                   data-action="meeting-generate-minutes"
                   @click="openRegenerate('minutes')"
@@ -256,7 +256,7 @@
             >
               <template v-if="canRegenerate('transcript')" #action>
                 <button
-                  class="fbtn fbtn-primary"
+                  class="fbtn fbtn--lg fbtn-primary"
                   type="button"
                   data-action="meeting-generate-transcript"
                   @click="openRegenerate('transcript')"
@@ -293,7 +293,7 @@
             >
               <template v-if="canRegenerate('revised')" #action>
                 <button
-                  class="fbtn fbtn-primary"
+                  class="fbtn fbtn--lg fbtn-primary"
                   type="button"
                   data-action="meeting-generate-revised"
                   @click="openRegenerate('revised')"

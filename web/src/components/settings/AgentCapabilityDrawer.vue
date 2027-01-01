@@ -29,7 +29,7 @@
       <!-- 只读时底部只给「关闭」：橙色的主按钮在别处是「保存」，只读里留着会让人以为能提交。 -->
       <button
         type="button"
-        :class="readonly ? 'fbtn' : 'fbtn fbtn-primary'"
+        :class="readonly ? 'fbtn fbtn--lg' : 'fbtn fbtn--lg fbtn-primary'"
         data-action="capability-done"
         @click="emit('close')"
       >

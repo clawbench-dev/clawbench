@@ -459,7 +459,7 @@ describe('AgentSelectorDrawer', () => {
       // declaration (width:100%) would silently re-diverge from .fbtn.
       const confirmRule = src.match(/\.agent-multi-confirm\s*\{[^}]*\}/)
       expect(confirmRule).toBeNull()
-      expect(src).toMatch(/class="fbtn fbtn-primary agent-multi-confirm"/)
+      expect(src).toMatch(/class="fbtn fbtn--lg fbtn-primary agent-multi-confirm"/)
     })
 
     it('hides disabled agents (renders selectableAgents, not the raw list)', async () => {

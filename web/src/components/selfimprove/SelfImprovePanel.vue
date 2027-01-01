@@ -547,7 +547,7 @@
         </span>
         <button
           v-if="running"
-          class="fbtn fbtn-danger si-runbar__btn"
+          class="fbtn fbtn--lg fbtn-danger si-runbar__btn"
           type="button"
           :disabled="stopping || !canStopRun"
           :title="canStopRun ? t('selfImprove.run.stop') : t('selfImprove.run.stopOtherProject')"
@@ -561,7 +561,7 @@
         </button>
         <button
           v-else
-          class="fbtn si-runbar__btn"
+          class="fbtn fbtn--lg si-runbar__btn"
           type="button"
           :disabled="!statusLoaded || statusError || !status.enabled || !status.modelConfigured"
           :title="statusLoaded && !status.modelConfigured ? t('selfImprove.run.modelMissing') : ''"

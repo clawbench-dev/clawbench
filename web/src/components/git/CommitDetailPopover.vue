@@ -36,7 +36,7 @@
          render an empty `.bs-footer` bar under the content on the narrow
          drawer, where BottomSheet only shows a footer when one is supplied. -->
     <template v-if="state.status === 'ready'" #footer>
-      <button class="fbtn fbtn-primary" type="button" @click="openInHistory">
+      <button class="fbtn fbtn--lg fbtn-primary" type="button" @click="openInHistory">
         <FileDiff :size="14" />{{ t('git.commitDetail.viewChanges') }}
       </button>
     </template>

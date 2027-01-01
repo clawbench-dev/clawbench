@@ -16,7 +16,7 @@
       <CopyButton
         v-if="text"
         :text="text"
-        class="fbtn"
+        class="fbtn fbtn--lg"
         :label="t('common.copy')"
         title-key="common.copy"
         copied-key="common.copied"

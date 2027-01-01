@@ -315,10 +315,10 @@
           <!-- Footer: full-width action on the phone, right-aligned on desktop. -->
           <div class="market-detail__footer">
             <template v-if="view === 'detail'">
-              <button type="button" class="fbtn" @click="backToBrowse">{{ t('settings.items.marketBack') }}</button>
+              <button type="button" class="fbtn fbtn--lg" @click="backToBrowse">{{ t('settings.items.marketBack') }}</button>
               <button
                 type="button"
-                class="fbtn fbtn-primary market-detail__primary"
+                class="fbtn fbtn--lg fbtn-primary market-detail__primary"
                 :disabled="!detail || detailLoading || alreadyInstalled"
                 data-detail-install
                 @click="confirmInstallDetail"
@@ -327,12 +327,12 @@
               </button>
             </template>
             <template v-else>
-              <button type="button" class="fbtn" :disabled="installing" @click="view = 'detail'">
+              <button type="button" class="fbtn fbtn--lg" :disabled="installing" @click="view = 'detail'">
                 {{ t('settings.items.marketCancel') }}
               </button>
               <button
                 type="button"
-                class="fbtn fbtn-primary market-detail__primary"
+                class="fbtn fbtn--lg fbtn-primary market-detail__primary"
                 :disabled="installing || !canInstall"
                 data-confirm-install
                 @click="doInstall"
@@ -473,7 +473,7 @@
             </div>
           </div>
           <div class="market-detail__footer">
-            <button type="button" class="fbtn" data-sources-back @click="leaveSources">
+            <button type="button" class="fbtn fbtn--lg" data-sources-back @click="leaveSources">
               {{ t('settings.items.marketBack') }}
             </button>
           </div>

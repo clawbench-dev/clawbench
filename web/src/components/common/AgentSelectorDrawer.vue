@@ -214,7 +214,7 @@
           class="agent-solo-hint"
         >{{ t('group.soloHostGroupHint') }}</span>
       </div>
-      <button class="fbtn fbtn-primary agent-multi-confirm" :disabled="confirmDisabled" @click="handleConfirmMulti">{{ confirmLabel }}</button>
+      <button class="fbtn fbtn--lg fbtn-primary agent-multi-confirm" :disabled="confirmDisabled" @click="handleConfirmMulti">{{ confirmLabel }}</button>
     </template>
   </BottomSheet>
 </template>

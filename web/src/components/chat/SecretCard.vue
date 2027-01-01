@@ -55,8 +55,8 @@
          承接）；没有 footerEl（单独挂载卡片）时就地渲染。 -->
     <Teleport :to="footerEl || 'body'" :disabled="!footerEl">
       <div class="secret-card__actions">
-        <button type="button" class="fbtn" :disabled="busy || expired" @click="decline">{{ t('secretRequest.cancel') }}</button>
-        <button type="button" class="fbtn fbtn-primary" :disabled="busy || expired" @click="save">{{ t('secretRequest.save') }}</button>
+        <button type="button" class="fbtn fbtn--lg" :disabled="busy || expired" @click="decline">{{ t('secretRequest.cancel') }}</button>
+        <button type="button" class="fbtn fbtn--lg fbtn-primary" :disabled="busy || expired" @click="save">{{ t('secretRequest.save') }}</button>
       </div>
     </Teleport>
   </div>
