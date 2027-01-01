@@ -56,7 +56,7 @@ function rules(css: string): Array<{ selector: string; body: string }> {
  * not part of this contract.
  */
 const BAR_BTN =
-  /\.(mail-icon-btn|meeting-icon-btn|chat-action-btn|toolbar-btn|code-preview-btn)\b/
+  /\.(chat-action-btn|toolbar-btn|code-preview-btn)\b/
 
 const buttonRules = (css: string) => rules(css).filter(r => BAR_BTN.test(r.selector))
 
@@ -174,7 +174,8 @@ describe('one danger colour', () => {
       const src = stripComments(readWebFile(file))
       expect(src, `${file} must mark the destructive button as danger`).toContain(marker)
     }
-    expectDanger('src/components/mail/MailReader.vue', 'mail-icon-btn is-danger')
+    expectDanger('src/components/mail/MailReader.vue', 'is-danger')
+    expectDanger('src/components/proxy/ProxyPortItem.vue', 'icon-btn--danger')
     expectDanger('src/components/file/FileManagerContent.vue', 'ms-toolbar-danger is-danger')
   })
 })
@@ -267,7 +268,9 @@ describe('one toolbar row height', () => {
 
   it('gives the multi-select buttons the same box as the ActionBar ones', () => {
     const src = stripComments(readWebFile('src/components/file/FileManagerContent.vue'))
-    expect(src).toMatch(/\.ms-toolbar-btns \.toolbar-btn \{[^}]*height:\s*var\(--toolbar-btn-size\)/)
+    // The multi-select row now uses the shared `.icon-btn` (24dp, the same box
+    // as the ActionBar bar-size button) and keeps only its select-all pill.
+    expect(src).not.toMatch(/\.ms-toolbar-btns \.toolbar-btn\s*\{/)
     expect(baseRule(src, 'ms-select-all-btn')).toMatch(/height:\s*var\(--toolbar-btn-size\)/)
   })
 
@@ -576,7 +579,7 @@ describe('one primary action per row', () => {
       ['src/components/task/TaskListPage.vue', 'class="is-primary" @click="$emit(\'create\')"', '新建任务'],
       ['src/components/proxy/ProxyPanelContent.vue', 'class="fbtn fbtn-primary" data-action="maps-add"', '添加映射'],
       ['src/components/session/SessionListHeader.vue', 'class="is-primary" data-action="create"', '新会话'],
-      ['src/components/mail/MailFolderBar.vue', 'class="mail-icon-btn is-primary"', '写邮件'],
+      ['src/components/mail/MailFolderBar.vue', 'class="is-primary"', '写邮件'],
       ['src/components/todo/TodoPanel.vue', 'class="is-primary" :title="t(\'todo.new\')"', '新建待办'],
     ]
     for (const [file, marker, what] of MARKED) {

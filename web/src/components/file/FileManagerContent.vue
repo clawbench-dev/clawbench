@@ -10,26 +10,26 @@
              multi-select is active, reusing the exact top-toolbar chrome so the
              header never changes height. -->
         <div v-if="multiSelect.active" class="dir-toolbar-btns ms-toolbar-btns" v-tip>
-          <button class="toolbar-btn" :title="t('file.multiSelect.exit')" @click="exitMultiSelect">
+          <button class="icon-btn" :title="t('file.multiSelect.exit')" @click="exitMultiSelect">
             <X :size="16" />
           </button>
           <span class="ms-toolbar-text">{{ multiSelect.selected.size > 0 ? t('file.multiSelect.selectedCount', { n: multiSelect.selected.size }) : t('file.multiSelect.tapToSelect') }}</span>
           <button class="ms-select-all-btn" @click="toggleSelectAll">
             {{ isAllSelected ? t('file.multiSelect.deselectAll') : t('file.multiSelect.selectAll') }}
           </button>
-          <button class="toolbar-btn" :disabled="multiSelect.selected.size === 0" :title="t('file.context.copy')" @click="doBatchCopy">
+          <button class="icon-btn" :disabled="multiSelect.selected.size === 0" :title="t('file.context.copy')" @click="doBatchCopy">
             <Copy :size="16" />
           </button>
-          <button class="toolbar-btn" :disabled="multiSelect.selected.size === 0" :title="t('file.context.cut')" @click="doBatchCut">
+          <button class="icon-btn" :disabled="multiSelect.selected.size === 0" :title="t('file.context.cut')" @click="doBatchCut">
             <Scissors :size="16" />
           </button>
-          <button class="toolbar-btn" :disabled="multiSelect.selected.size === 0" :title="t('file.multiSelect.archive')" @click="doBatchArchive">
+          <button class="icon-btn" :disabled="multiSelect.selected.size === 0" :title="t('file.multiSelect.archive')" @click="doBatchArchive">
             <Package :size="16" />
           </button>
-          <button v-if="isNativeApp && allSelectedAreFiles" class="toolbar-btn" :disabled="multiSelect.selected.size === 0" :title="t('file.multiSelect.share')" @click="doBatchShare">
+          <button v-if="isNativeApp && allSelectedAreFiles" class="icon-btn" :disabled="multiSelect.selected.size === 0" :title="t('file.multiSelect.share')" @click="doBatchShare">
             <Share2 :size="16" />
           </button>
-          <button class="toolbar-btn ms-toolbar-danger is-danger" :disabled="multiSelect.selected.size === 0" :title="t('common.delete')" @click="doBatchDelete">
+          <button class="icon-btn icon-btn--danger ms-toolbar-danger is-danger" :disabled="multiSelect.selected.size === 0" :title="t('common.delete')" @click="doBatchDelete">
             <Trash2 :size="16" />
           </button>
         </div>
@@ -38,7 +38,7 @@
                an "on" look would leave this one button in the accent colour for
                good while the rest of the row stays neutral. Direction is already
                told by the icon, and the open menu marks the chosen field. -->
-          <button ref="sortBtnRef" class="toolbar-btn" @click="sortMenuOpen = !sortMenuOpen" :title="t('file.sortDefault')">
+          <button ref="sortBtnRef"  @click="sortMenuOpen = !sortMenuOpen" :title="t('file.sortDefault')">
             <ArrowDownAz v-if="!sortField || sortDir === 'asc'" :size="16" />
             <ArrowUpZa v-else :size="16" />
           </button>
@@ -70,52 +70,52 @@
             </button>
           </div>
           </Teleport>
-          <RefreshButton icon="RotateCw" :size="16" class="toolbar-btn" :loading="dirRefreshing" :disabled="dirRefreshing" :title="t('nav.refresh')" @click="triggerRefresh()">
+          <RefreshButton icon="RotateCw" :size="16"  :loading="dirRefreshing" :disabled="dirRefreshing" :title="t('nav.refresh')" @click="triggerRefresh()">
           </RefreshButton>
           <!-- Favorites sits beside refresh: both act on the directory that is
                currently open, not on a file row. -->
           <!-- Always a hollow star: a filled one would read as "this folder is
                bookmarked", but the button opens a list, it does not show the
                current state. -->
-          <button class="toolbar-btn" data-action="favorites" :title="t('file.favorite.title')" @click="openFavorites">
+          <button  data-action="favorites" :title="t('file.favorite.title')" @click="openFavorites">
             <Star :size="16" />
           </button>
-          <button v-if="!inArchiveDir" class="toolbar-btn" @click="doNewFile()" :title="t('file.context.newFile')">
+          <button v-if="!inArchiveDir"  @click="doNewFile()" :title="t('file.context.newFile')">
             <FilePlus :size="16" />
           </button>
-          <button v-if="!inArchiveDir" class="toolbar-btn" @click="doNewFolder()" :title="t('file.context.newFolder')">
+          <button v-if="!inArchiveDir"  @click="doNewFolder()" :title="t('file.context.newFolder')">
             <FolderPlus :size="16" />
           </button>
-          <button v-if="!inArchiveDir" class="toolbar-btn" :disabled="dirUploading" @click="triggerUpload()" :title="t('file.uploadHere')">
+          <button v-if="!inArchiveDir"  :disabled="dirUploading" @click="triggerUpload()" :title="t('file.uploadHere')">
             <Upload :size="16" />
           </button>
-          <button v-if="!isAndroidApp && !inArchiveDir" class="toolbar-btn" :disabled="dirUploading" @click="triggerFolderUpload()" :title="t('file.uploadFolder')">
+          <button v-if="!isAndroidApp && !inArchiveDir"  :disabled="dirUploading" @click="triggerFolderUpload()" :title="t('file.uploadFolder')">
             <FolderUp :size="16" />
           </button>
-          <button class="toolbar-btn" @click="openContentSearch()" :title="t('file.contentSearch.button')">
+          <button  @click="openContentSearch()" :title="t('file.contentSearch.button')">
             <SearchCode :size="16" />
           </button>
           <!-- The glyph states which mode is ON (the same convention as the
                preview / multi-select toggles beside it); the title names the
                mode a click switches to. Showing the NEXT mode's glyph made the
                button look like it was describing a state it was not in. -->
-          <button class="toolbar-btn" :data-view-mode="viewMode" @click="toggleViewMode" :title="viewSwitchTitle" :aria-label="viewSwitchTitle">
+          <button  :data-view-mode="viewMode" @click="toggleViewMode" :title="viewSwitchTitle" :aria-label="viewSwitchTitle">
             <Network v-if="viewMode === 'tree'" :size="16" />
             <LayoutList v-else-if="viewMode === 'list'" :size="16" />
             <LayoutGrid v-else :size="16" />
           </button>
-          <button v-if="viewMode === 'tree'" class="toolbar-btn" :disabled="treeExpandButtonDisabled" :title="treeExpandButtonTitle" @click="toggleTreeExpandAll">
+          <button v-if="viewMode === 'tree'"  :disabled="treeExpandButtonDisabled" :title="treeExpandButtonTitle" @click="toggleTreeExpandAll">
             <LoadingIndicator v-if="treeExpandAllLoading" size="sm" inline />
             <ChevronsDownUp v-else-if="treeShowsCollapse" :size="16" />
             <ChevronsUpDown v-else :size="16" />
           </button>
-          <button class="toolbar-btn" :class="{ active: filePreviewMode }" @click="togglePreviewMode()" :title="filePreviewMode ? t('file.previewModeOff') : t('file.previewModeOn')">
+          <button  :class="{ active: filePreviewMode }" @click="togglePreviewMode()" :title="filePreviewMode ? t('file.previewModeOff') : t('file.previewModeOn')">
             <ScanEye :size="16" />
           </button>
-          <button class="toolbar-btn" :class="{ active: multiSelect.active }" @click="toggleMultiSelectWithToast" :title="multiSelect.active ? t('file.multiSelect.exit') : t('file.multiSelect.enter')">
+          <button  :class="{ active: multiSelect.active }" @click="toggleMultiSelectWithToast" :title="multiSelect.active ? t('file.multiSelect.exit') : t('file.multiSelect.enter')">
             <CheckSquare :size="16" />
           </button>
-          <button class="toolbar-btn" @click="toggleHiddenWithToast" :title="showHidden ? t('file.hideHiddenFiles') : t('file.showHiddenFiles')">
+          <button  @click="toggleHiddenWithToast" :title="showHidden ? t('file.hideHiddenFiles') : t('file.showHiddenFiles')">
             <EyeOff v-if="!showHidden" :size="16" />
             <Eye v-else :size="16" />
           </button>
@@ -4552,13 +4552,6 @@ function scrollSelectedIntoView(path) {
 }
 .ms-toolbar-btns::-webkit-scrollbar { display: none; }
 
-/* Same box as the ActionBar buttons they replace, so the icons sit on the same
-   line and the row keeps its height (see --toolbar-btn-size). */
-.ms-toolbar-btns .toolbar-btn {
-    width: var(--toolbar-btn-size);
-    height: var(--toolbar-btn-size);
-}
-
 /* Selection summary fills the free space so the action buttons stay right-aligned. */
 .ms-toolbar-text {
     flex: 1;
@@ -4696,46 +4689,6 @@ function scrollSelectedIntoView(path) {
     height: calc(18 * var(--dp));
 }
 .file-tree .ft-leaf .file-name { font-size: var(--font-size-md); }
-
-/* Size, radius, colour and hover come from the shared ActionBar row rules
-   (size="bar"); this block keeps only what is specific to this toolbar.
-   Never transition `all`: the width must snap when the labels appear or
-   disappear, otherwise the bar animates between two widths and looks like it is
-   flickering. */
-.toolbar-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border: none;
-    background: transparent;
-    cursor: pointer;
-    transition: background-color var(--duration-base), color var(--duration-base);
-    flex-shrink: 0;
-}
-/* The "on" look (preview toggle, multi-select) comes from the shared
-   `.ab button.active` rule. The radius is restated because the same class is
-   also used by the multi-select row, which is not an ActionBar.
-   The sort button is deliberately NOT one of them — see the template comment. */
-.toolbar-btn {
-    border-radius: var(--radius-sm);
-}
-
-.toolbar-btn:disabled {
-    opacity: var(--opacity-disabled);
-    cursor: not-allowed;
-}
-@media (hover: hover) {
-    .toolbar-btn:disabled:hover {
-        background: transparent;
-        color: var(--text-secondary, #666);
-    }
-}
-
-.toolbar-btn svg {
-    width: calc(16 * var(--dp));
-    height: calc(16 * var(--dp));
-    flex-shrink: 0;
-}
 
 /* Sort dropdown */
 

@@ -116,7 +116,7 @@ describe('FileManagerContent — tree row columns', () => {
   it('the expand-all button opens every folder and then offers collapse', async () => {
     const wrapper = await mountTreeView()
     expect(wrapper.find('.file-tree .ftv-dir-row[data-path="web"]').attributes('aria-expanded')).toBe('false')
-    const btn = wrapper.findAll('.toolbar-btn')
+    const btn = wrapper.findAll('.dir-toolbar-btns button')
       .find(b => (b.attributes('title') || '') === '展开全部目录')
     expect(btn, 'expand-all button must exist in tree mode').toBeTruthy()
     await btn!.trigger('click')
@@ -125,20 +125,20 @@ describe('FileManagerContent — tree row columns', () => {
     expect(wrapper.find('.file-tree .ftv-dir-row[data-path="web"]').attributes('aria-expanded')).toBe('true')
     expect(wrapper.find('.file-tree .ftv-dir-row[data-path="web/src"]').attributes('aria-expanded')).toBe('true')
 
-    const collapse = wrapper.findAll('.toolbar-btn')
+    const collapse = wrapper.findAll('.dir-toolbar-btns button')
       .find(b => (b.attributes('title') || '') === '折叠全部目录')
     expect(collapse, 'button must offer collapse after expanding').toBeTruthy()
     await collapse!.trigger('click')
     await flushPromises()
     expect(wrapper.find('.file-tree .ftv-dir-row[data-path="web"]').attributes('aria-expanded')).toBe('false')
-    expect(wrapper.findAll('.toolbar-btn').some(b => (b.attributes('title') || '') === '展开全部目录')).toBe(true)
+    expect(wrapper.findAll('.dir-toolbar-btns button').some(b => (b.attributes('title') || '') === '展开全部目录')).toBe(true)
     wrapper.unmount()
     vi.unstubAllGlobals()
   })
 
   it('disables expand-all when the tree is bigger than the limit', async () => {
     const wrapper = await mountTreeView({ truncated: true, count: 500 })
-    const btn = wrapper.findAll('.toolbar-btn')
+    const btn = wrapper.findAll('.dir-toolbar-btns button')
       .find(b => (b.attributes('title') || '') === '文件太多（超过 500 项），不能全部展开')
     expect(btn, 'blocked button must explain why').toBeTruthy()
     expect(btn!.attributes('disabled')).toBeDefined()
@@ -155,12 +155,12 @@ describe('FileManagerContent — tree row columns', () => {
 
   it('re-probes and blocks when the limit setting is lowered', async () => {
     const wrapper = await mountTreeView()
-    expect(wrapper.findAll('.toolbar-btn').some(b => (b.attributes('title') || '') === '展开全部目录')).toBe(true)
+    expect(wrapper.findAll('.dir-toolbar-btns button').some(b => (b.attributes('title') || '') === '展开全部目录')).toBe(true)
 
     // The limit is a setting; the open tree must follow it without a reload.
     mocks.mockLocalConfigProxy.current!.fileTreeExpandLimit = 2
     await flushPromises()
-    const blocked = wrapper.findAll('.toolbar-btn')
+    const blocked = wrapper.findAll('.dir-toolbar-btns button')
       .find(b => (b.attributes('title') || '') === '文件太多（超过 2 项），不能全部展开')
     expect(blocked, 'button must follow the configured limit').toBeTruthy()
     expect(blocked!.attributes('disabled')).toBeDefined()
@@ -180,7 +180,7 @@ describe('FileManagerContent — tree row columns', () => {
     await flushPromises()
     const dir = () => wrapper.find('.file-tree .ftv-dir-row[data-path="web"]')
     expect(dir().attributes('aria-expanded')).toBe('true')
-    const btn = wrapper.findAll('.toolbar-btn')
+    const btn = wrapper.findAll('.dir-toolbar-btns button')
       .find(b => (b.attributes('title') || '') === '折叠全部目录')
     expect(btn, 'collapse-all button must exist').toBeTruthy()
     await btn!.trigger('click')
@@ -196,7 +196,7 @@ describe('FileManagerContent — view mode button state', () => {
     stubTreeFetch()
     mocks.mockLocalConfig.fileView = 'list'
     const wrapper = mountContent()
-    const btn = () => wrapper.find('.toolbar-btn[data-view-mode]')
+    const btn = () => wrapper.find('.dir-toolbar-btns button[data-view-mode]')
     expect(btn().attributes('data-view-mode')).toBe('list')
     expect(btn().find('svg').classes()).toContain('lucide-layout-list')
     expect(btn().attributes('title')).toContain('图标视图')
