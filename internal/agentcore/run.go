@@ -700,7 +700,7 @@ func (r *runner) toolCallsExhausted() bool {
 	return limit > 0 && r.spec.Budget.ToolCalls() >= limit
 }
 
-func (r *runner) run(ctx context.Context) { //nolint:gocyclo // 一轮对话的主循环：事件分发与收尾是一条流程
+func (r *runner) run(ctx context.Context) { //nolint:gocognit,gocyclo // 一轮对话的主循环：事件分发与收尾是一条流程
 	if r.spec.Client == nil {
 		r.fail(fmt.Errorf("no model endpoint is configured for this agent"))
 		return

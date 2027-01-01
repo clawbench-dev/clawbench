@@ -654,8 +654,10 @@ func TestModelSupportsVisionForProvider_UserOverrideWins(t *testing.T) {
 	ReplaceCatalog(cat)
 	t.Cleanup(func() { ReplaceCatalog(nil) })
 
-	p := &Provider{ID: 1, Protocol: ProviderProtocolAnthropic,
-		VisionOverrides: map[string]bool{"claude-b": true, "claude-a": false}}
+	p := &Provider{
+		ID: 1, Protocol: ProviderProtocolAnthropic,
+		VisionOverrides: map[string]bool{"claude-b": true, "claude-a": false},
+	}
 
 	if !ModelSupportsVisionForProvider(p, ProviderProtocolAnthropic, "claude-b") {
 		t.Fatal("an override turning a text-only model into a vision model must win")

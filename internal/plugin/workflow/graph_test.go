@@ -324,8 +324,10 @@ func TestParseGraph_FlowSettings(t *testing.T) {
 	rt := g.normalized()
 	assert.Equal(t, g, rt)
 
-	bad := Graph{Version: 1, Nodes: []Node{node("a")}, Edges: []Edge{},
-		RunTimeoutMin: 1, Concurrency: 99, DefaultTimeoutSec: 10, DefaultMaxLoops: 50}
+	bad := Graph{
+		Version: 1, Nodes: []Node{node("a")}, Edges: []Edge{},
+		RunTimeoutMin: 1, Concurrency: 99, DefaultTimeoutSec: 10, DefaultMaxLoops: 50,
+	}
 	msgs := ""
 	for _, is := range validateGraphLimits(bad) {
 		msgs += is.Message + "|"

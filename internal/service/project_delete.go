@@ -207,13 +207,10 @@ func deleteProjectRows(id int64) ([]string, error) {
 	// DeleteSession does for a single session).
 	var sessionIDs []string
 	if rows, qErr := tx.QueryContext(ctx, "SELECT id FROM chat_sessions WHERE project_id = ?", id); qErr == nil {
-		for rows.Next() {
-			var sid string
-			if rows.Scan(&sid) == nil {
-				sessionIDs = append(sessionIDs, sid)
-			}
+		sessionIDs, err = drainStringRows(rows)
+		if err != nil {
+			return nil, err
 		}
-		_ = rows.Close()
 	}
 
 	// The project's own sessions, then the registry row.

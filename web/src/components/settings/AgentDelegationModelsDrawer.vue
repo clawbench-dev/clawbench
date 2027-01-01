@@ -569,7 +569,7 @@ async function save() {
   align-items: center;
   gap: var(--space-2);
   font-size: var(--font-size-xs);
-  color: var(--color-amber, var(--text-muted));
+  color: var(--color-warning, var(--text-muted));
 }
 .delegation-drawer__add {
   align-self: flex-start;

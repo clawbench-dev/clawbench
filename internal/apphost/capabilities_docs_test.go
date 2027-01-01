@@ -98,7 +98,7 @@ func TestShippedSkillCapabilityListMatchesTheTable(t *testing.T) {
 func TestShippedSkillMentionsEveryManifestField(t *testing.T) {
 	doc := readDoc(t, docPaths.shippedSkill)
 	typ := reflect.TypeOf(Manifest{})
-	for i := 0; i < typ.NumField(); i++ {
+	for i := range typ.NumField() {
 		name := strings.Split(typ.Field(i).Tag.Get("json"), ",")[0]
 		if name == "" || name == "-" {
 			continue

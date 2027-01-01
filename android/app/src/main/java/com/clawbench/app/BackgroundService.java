@@ -3415,7 +3415,7 @@ public class BackgroundService extends Service {
                 JSONObject body = new JSONObject();
                 body.put("port", port);
                 body.put("host", "");
-                body.put("name", "浏览器页签");
+                body.put("name", app.getString(R.string.port_mapping_browser_tab));
                 body.put("protocol", "tcp");
                 body.put("direction", "forward");
                 body.put("source", "auto");

@@ -819,7 +819,7 @@ func nodeActionSub(sub string) (nodeID, tail string, ok bool) {
 	if !ok {
 		return "", "", false
 	}
-	nodeID, tail, ok = strings.Cut(rest, "/")
+	nodeID, tail, _ = strings.Cut(rest, "/")
 	if nodeID == "" || tail == "" {
 		return "", "", false
 	}

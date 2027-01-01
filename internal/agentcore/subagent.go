@@ -29,6 +29,12 @@ const (
 	taskArgPrompt      = "prompt"
 	taskArgModel       = "model"
 	taskArgMode        = "mode"
+
+	// JSON-schema keys and the string type name, shared by the built-in tool
+	// specs so the repeated literals stay in one place.
+	schemaKeyType        = "type"
+	schemaKeyDescription = "description"
+	schemaTypeString     = "string"
 )
 
 // DelegationModel is one resolved delegation target: a model a sub-task may
@@ -143,16 +149,16 @@ func (t *taskTool) Guidelines() []string {
 func (t *taskTool) Spec() tools.Spec {
 	props := map[string]any{
 		taskArgDescription: map[string]any{
-			"type":        "string",
-			"description": "A short (3-6 word) label for the task, shown on the card.",
+			schemaKeyType:        schemaTypeString,
+			schemaKeyDescription: "A short (3-6 word) label for the task, shown on the card.",
 		},
 		taskArgPrompt: map[string]any{
-			"type":        "string",
-			"description": "The complete brief: background, scope, and the expected output.",
+			schemaKeyType:        schemaTypeString,
+			schemaKeyDescription: "The complete brief: background, scope, and the expected output.",
 		},
 		taskArgMode: map[string]any{
-			"type": "string",
-			"enum": []any{model.ModeRead, model.ModeWrite},
+			schemaKeyType: schemaTypeString,
+			"enum":        []any{model.ModeRead, model.ModeWrite},
 			"description": "Optional permission for this sub-task: \"read\" = read files only (no writing, no shell); " +
 				"\"write\" = read and write files but no shell. Omit to use the same permissions as you. " +
 				"A sub-task can never get more permissions than you have.",
@@ -164,8 +170,8 @@ func (t *taskTool) Spec() tools.Spec {
 			ids = append(ids, d.ID)
 		}
 		props[taskArgModel] = map[string]any{
-			"type": "string",
-			"enum": ids,
+			schemaKeyType: schemaTypeString,
+			"enum":        ids,
 			"description": "Optional: run this sub-task on one of the configured delegation models " +
 				"(see the <delegation> section of your instructions). Omit to use your own model.",
 		}

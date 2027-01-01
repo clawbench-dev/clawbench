@@ -156,7 +156,7 @@ func noAgentReason(agentID string) string {
 
 // pauseReasonMessage 把原因代码翻成中文短句：只给写进会话的系统消息用
 // （界面上的暂停原因由前端按当前语言翻译）。
-func pauseReasonMessage(reason string) string {
+func pauseReasonMessage(reason string) string { //nolint:gocyclo // 原因代码到中文短句的穷举映射，拆开反而看不出全貌
 	code, detail := splitReason(reason)
 	switch code {
 	case reasonStoppedByUser:
@@ -406,7 +406,7 @@ const maxHandoffNudges = 10
 // 怎么出这张卡，再跑一轮；最多 maxHandoffNudges 次，到顶仍没有就留「已暂停」。
 // pf 非空表示上一轮是「写了但解析失败」，催卡说明带上具体原因。
 // routeMiss 表示上一轮交出了卡但 routes 一条都没命中（又没有默认边），催它重选走向。
-func (e *engine) nudgeHandoff(ctx context.Context, st nodeStart, nodeSess string, lastMsgID int64, pf *handoffParseFailure, routeMiss bool) nodeOutcome {
+func (e *engine) nudgeHandoff(ctx context.Context, st nodeStart, nodeSess string, lastMsgID int64, pf *handoffParseFailure, routeMiss bool) nodeOutcome { //nolint:gocyclo // 催卡是一轮接一轮的线性流程，分支多但顺序固定
 	fileDir := service.ResolveFileDir(st.ProjectPath)
 	nudgeReason := ""
 	lastParse := pf

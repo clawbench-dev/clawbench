@@ -137,7 +137,7 @@ func layoutGraph(g Graph) map[string]layoutPoint {
 
 	// 层内顺序：上下反复扫，按邻居的平均位置排，取交叉最少的一版。
 	slots = orderLayers(slots, segs, nodeLayer)
-	xs := assignColumns(slots, segs, nodeLayer)
+	xs := assignColumns(slots, segs)
 	for l, layerSlots := range slots {
 		for _, id := range layerSlots {
 			if isLayoutDummy(id) {
@@ -161,7 +161,7 @@ func layoutGraph(g Graph) map[string]layoutPoint {
 // 保持同层相邻槽位至少隔 layoutRowGap（投影：把 x 减去槽位序号的间距后做单调
 // 回归，再挪回来）。虚拟通道因此会跟它的源、目标对齐成一条竖线，长边不再压
 // 节点。
-func assignColumns(slots [][]string, segs []layoutSeg, nodeLayer map[string]int) map[string]float64 {
+func assignColumns(slots [][]string, segs []layoutSeg) map[string]float64 { //nolint:gocognit,gocyclo // 分层坐标求解是一条线性流程，分支多
 	widest := 0
 	for _, layer := range slots {
 		if len(layer) > widest {
@@ -181,23 +181,23 @@ func assignColumns(slots [][]string, segs []layoutSeg, nodeLayer map[string]int)
 		to     string
 		weight float64
 	}
-	neighbours := make(map[string][]link)
+	neighbors := make(map[string][]link)
 	for _, s := range segs {
 		w := 1.0
 		if isLayoutDummy(s.u) || isLayoutDummy(s.v) {
 			w = layoutLongEdgeWeight
 		}
-		neighbours[s.u] = append(neighbours[s.u], link{s.v, w})
-		neighbours[s.v] = append(neighbours[s.v], link{s.u, w})
+		neighbors[s.u] = append(neighbors[s.u], link{s.v, w})
+		neighbors[s.v] = append(neighbors[s.v], link{s.u, w})
 	}
-	for iter := 0; iter < 60; iter++ {
+	for range 60 {
 		for _, layer := range slots {
 			if len(layer) == 0 {
 				continue
 			}
 			desired := make([]float64, len(layer))
 			for i, id := range layer {
-				ns := neighbours[id]
+				ns := neighbors[id]
 				if len(ns) == 0 {
 					desired[i] = xs[id]
 					continue
@@ -260,7 +260,7 @@ func projectLayer(xs []float64, gap float64) {
 	idx := 0
 	for _, b := range blocks {
 		avg := b.sum / float64(b.cnt)
-		for k := 0; k < b.cnt; k++ {
+		for range b.cnt {
 			y[idx] = avg
 			idx++
 		}
@@ -352,18 +352,18 @@ func orderLayers(slots [][]string, segs []layoutSeg, nodeLayer map[string]int) [
 
 	best := cloneSlots(slots)
 	bestCross := countCrossings(slots, segs, nodeLayer)
-	for iter := 0; iter < 8; iter++ {
+	for iter := range 8 {
 		down := iter%2 == 0
 		if down {
 			for l := 1; l < nLayers; l++ {
-				sortByNeighbours(slots[l], preds, pos)
+				sortByNeighbors(slots[l], preds, pos)
 				for i, id := range slots[l] {
 					pos[id] = i
 				}
 			}
 		} else {
 			for l := nLayers - 2; l >= 0; l-- {
-				sortByNeighbours(slots[l], succs, pos)
+				sortByNeighbors(slots[l], succs, pos)
 				for i, id := range slots[l] {
 					pos[id] = i
 				}
@@ -380,12 +380,12 @@ func orderLayers(slots [][]string, segs []layoutSeg, nodeLayer map[string]int) [
 	return best
 }
 
-// sortByNeighbours 按邻居（上游或下游）在当前层的平均位置给一层排序；
+// sortByNeighbors 按邻居（上游或下游）在当前层的平均位置给一层排序；
 // 没有邻居的保持原位，位置相同按原来的先后，保证结果确定。
-func sortByNeighbours(layer []string, neighbours map[string][]string, pos map[string]int) {
+func sortByNeighbors(layer []string, neighbors map[string][]string, pos map[string]int) {
 	key := make(map[string]float64, len(layer))
 	for _, id := range layer {
-		ns := neighbours[id]
+		ns := neighbors[id]
 		if len(ns) == 0 {
 			key[id] = float64(pos[id])
 			continue
@@ -428,7 +428,7 @@ func countCrossings(slots [][]string, segs []layoutSeg, nodeLayer map[string]int
 	}
 	total := 0
 	for _, pairs := range byLayer {
-		for i := 0; i < len(pairs); i++ {
+		for i := range pairs {
 			for j := i + 1; j < len(pairs); j++ {
 				if (pairs[i].a-pairs[j].a)*(pairs[i].b-pairs[j].b) < 0 {
 					total++

@@ -42,8 +42,10 @@ func TestLoadCatalogFromDisk_NewerDiskSnapshotWins(t *testing.T) {
 		Source:      "test",
 		PriceSchema: CatalogPriceSchema,
 		Providers: map[string]CatalogProvider{
-			"anthropic": {ID: "anthropic", Protocol: ProviderProtocolAnthropic,
-				Models: []CatalogModel{{ID: "claude-a", Vision: true}}},
+			"anthropic": {
+				ID: "anthropic", Protocol: ProviderProtocolAnthropic,
+				Models: []CatalogModel{{ID: "claude-a", Vision: true}},
+			},
 		},
 	}
 	data, err := MarshalCatalog(disk)

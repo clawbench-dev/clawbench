@@ -399,7 +399,7 @@ func emitInputOnce(run *Run) bool {
 }
 
 // executeRun 是调度协程主体。
-func executeRun(ctx context.Context, run *Run, cmds chan runCommand) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
+func executeRun(ctx context.Context, run *Run, cmds chan runCommand) {
 	projectPath := runProjectPath(run)
 	e := newEngine(run, projectPath, run.SessionID)
 	e.cmds = cmds
@@ -1010,7 +1010,7 @@ func AnswerQuestion(runID, nodeID, answer string) (*Run, error) {
 	}
 	// 状态刚落到 paused、调度协程还没删登记：这时改库再 startRun 会被空操作挡掉。
 	if engineRegistryHas(run.ID) {
-		return nil, &GraphError{Status: 409, Msg: "运行状态正在变化，请稍后重试"}
+		return nil, &GraphError{Status: 409, Msg: errRunStateChanging}
 	}
 	if row, _ := latestNodeWithSession(runID, nodeID); row != nil && row.SessionID != "" {
 		emitNodeUser(runProjectPath(run), run.SessionID, row.SessionID, answer)
@@ -1131,7 +1131,7 @@ func SubmitHandoff(sessionID, cardID string) string { //nolint:gocyclo // 一串
 	// 的窗口）：这时走 paused 路径会抢到 running 却被 startRun 空操作挡掉，
 	// 运行就永远停在 running 没人调度。回可重试的拒绝。
 	if engineRegistryHas(run.ID) {
-		return "运行状态正在变化，请稍后重试"
+		return errRunStateChanging
 	}
 	return submitHandoffPaused(run, loc.nodeID, *n, content, routes, sessionID, cardID)
 }
@@ -1163,17 +1163,17 @@ func sendRunCommand(runID string, cmd runCommand) (handled bool, err error) {
 	case h.cmds <- cmd:
 	case <-h.done:
 		// 调度协程刚收尾（登记还没来得及删）：立刻返回，不白等 5 秒。
-		return true, &GraphError{Status: 409, Msg: "运行状态已变化，请刷新重试"}
+		return true, &GraphError{Status: 409, Msg: errRunStateChanged}
 	case <-time.After(5 * time.Second):
-		return true, &GraphError{Status: 409, Msg: "运行状态已变化，请刷新重试"}
+		return true, &GraphError{Status: 409, Msg: errRunStateChanged}
 	}
 	select {
 	case res := <-reply:
 		return true, res.err
 	case <-h.done:
-		return true, &GraphError{Status: 409, Msg: "运行状态已变化，请刷新重试"}
+		return true, &GraphError{Status: 409, Msg: errRunStateChanged}
 	case <-time.After(5 * time.Second):
-		return true, &GraphError{Status: 409, Msg: "运行状态已变化，请刷新重试"}
+		return true, &GraphError{Status: 409, Msg: errRunStateChanged}
 	}
 }
 
@@ -1389,7 +1389,7 @@ func ResumeNode(runID, nodeID, execID string) error {
 	}
 	// 状态刚落到 paused、调度协程还没删登记：这时改库再 startRun 会被空操作挡掉。
 	if engineRegistryHas(run.ID) {
-		return &GraphError{Status: 409, Msg: "运行状态正在变化，请稍后重试"}
+		return &GraphError{Status: 409, Msg: errRunStateChanging}
 	}
 	idx := newNodeIndex(run.Snapshot)
 	if _, ok := idx.byID[nodeID]; !ok {
@@ -1458,7 +1458,7 @@ func StartHandoff(runID, nodeID, execID string) error { //nolint:gocyclo // 一�
 	}
 	// 状态刚落到 paused、调度协程还没删登记：这时跑完一轮再提交会被空操作挡掉。
 	if engineRegistryHas(run.ID) {
-		return &GraphError{Status: 409, Msg: "运行状态正在变化，请稍后重试"}
+		return &GraphError{Status: 409, Msg: errRunStateChanging}
 	}
 	backend := backendForAgent(row.AgentID)
 	if backend == "" {

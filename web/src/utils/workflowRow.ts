@@ -81,13 +81,17 @@ export function workflowRowStatusText(
   if (paused.length === 0) return base
   const first = paused[0]
   const reasonText = pauseReasonText(first.error, t).text
-  const reason = reasonText ? `（${reasonText}）` : ''
+  const reason = reasonText ? t('workflow.run.pausedReasonInline', { reason: reasonText }) : ''
   if (waiting) {
     // 部分暂停：状态词本身就是「部分暂停 · 等你处理」，后面跟节点数（单个带原因）。
     // 不再拼「N 个已暂停」——「已暂停」是整条运行停着的那个词，拼在一起会混。
     return paused.length === 1
-      ? `${base}（${first.nodeName || first.nodeId}：${reasonText || t('workflow.status.paused')}）`
-      : `${base}（${t('workflow.run.pausedCount', { n: paused.length })}）`
+      ? t('workflow.run.pausedNodeInline', {
+        base,
+        node: first.nodeName || first.nodeId,
+        reason: reasonText || t('workflow.status.paused'),
+      })
+      : t('workflow.run.pausedCountInline', { base, count: t('workflow.run.pausedCount', { n: paused.length }) })
   }
   return paused.length === 1
     ? `${base} · ${first.nodeName || first.nodeId}${reason}`

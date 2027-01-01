@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -563,7 +564,8 @@ func (e *engine) takeEdges(run *Run, state *runState, n Node, row *RunNode, out 
 	for _, edge := range taken {
 		if err := e.takeEdge(run, state, n, edge); err != nil {
 			reason := err.Error()
-			if ge, ok := err.(*GraphError); ok && ge.Reason != "" {
+			var ge *GraphError
+			if errors.As(err, &ge) && ge.Reason != "" {
 				reason = ge.Reason
 			}
 			return true, runResult{status: RunPaused, waitReason: WaitReasonNode, errMsg: reason}
@@ -1266,7 +1268,7 @@ type cmdResult struct{ err error }
 func (e *engine) handleCommand(ctx context.Context, run *Run, state *runState, cmd runCommand) {
 	res := cmdResult{}
 	if ctx.Err() != nil {
-		res.err = &GraphError{Status: 409, Msg: "运行状态已变化，请刷新重试"}
+		res.err = &GraphError{Status: 409, Msg: errRunStateChanged}
 	} else {
 		res.err = e.applyCommand(run, state, cmd)
 		if res.err == nil {

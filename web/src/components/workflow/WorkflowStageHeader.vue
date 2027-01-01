@@ -371,7 +371,7 @@ function pausedNodeList(r: WorkflowRun): string {
     .map((n) => {
       const name = n.nodeName || n.nodeId
       const reason = pauseReasonText(n.error, t).text
-      return reason ? `${name}：${reason}` : name
+      return reason ? t('workflow.run.pausedNodeEntry', { node: name, reason }) : name
     })
     .join(t('workflow.run.pausedNodeReasonSep'))
 }
