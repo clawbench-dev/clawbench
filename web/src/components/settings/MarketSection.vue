@@ -15,13 +15,23 @@
       @manage="openSources"
       @updates="updates = $event"
     />
-    <div class="market-section__actions">
-      <button type="button" class="fbtn fbtn-primary" data-market-open @click="openMarket()">
-        <Store :size="14" />
-        {{ t('settings.items.marketOpen') }}
-      </button>
-    </div>
-
+    <!-- The market door sits in the settings page's persistent footer (the
+         pages that own other footer actions — MCP — render their own row and
+         turn this one off). Outside the settings page there is no footer slot
+         and the row stays inline, exactly as before. -->
+    <Teleport v-if="footerButton" :to="panelFooterTarget || 'body'" :disabled="!panelFooterTarget">
+      <div class="market-section__actions">
+        <button
+          type="button"
+          class="fbtn fbtn--lg fbtn-primary"
+          data-market-open
+          @click="openMarket()"
+        >
+          <Store :size="14" />
+          {{ t('settings.items.marketOpen') }}
+        </button>
+      </div>
+    </Teleport>
     <MarketSheet
       :open="sheetOpen"
       :initial-source="initialSource"
@@ -43,13 +53,20 @@ import { Store } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 import MarketSourceBar from '@/components/market/MarketSourceBar.vue'
 import MarketSheet from '@/components/market/MarketSheet.vue'
+import { useSettingsPanelFooter } from '@/composables/useSettingsPanelFooter'
 import type { MarketKind, MarketUpdate } from '@/composables/useMarkets'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   kind: MarketKind
   /** Names the sheet compares against, so an installed item shows as such. */
   installedNames: string[]
-}>()
+  /**
+   * Whether this component renders the "从市场添加" button itself. Off for a
+   * page that draws its own footer row and includes the door there (MCP),
+   * so the row's button order is decided in one place.
+   */
+  footerButton?: boolean
+}>(), { footerButton: true })
 
 const emit = defineEmits<{
   /** After a successful install; the page reloads its own list. */
@@ -57,6 +74,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const { target: panelFooterTarget } = useSettingsPanelFooter(!props.footerButton)
 const bar = ref<InstanceType<typeof MarketSourceBar> | null>(null)
 const sheetOpen = ref(false)
 const initialSource = ref<string>()
@@ -91,7 +109,7 @@ function markUpdated(localKey: string) {
   bar.value?.markUpdated(localKey)
 }
 
-defineExpose({ findUpdate, markUpdated })
+defineExpose({ findUpdate, markUpdated, openMarket })
 </script>
 
 <style scoped>
@@ -109,5 +127,8 @@ defineExpose({ findUpdate, markUpdated })
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
+}
+.market-section__actions .fbtn--lg {
+  flex: 0 0 auto;
 }
 </style>

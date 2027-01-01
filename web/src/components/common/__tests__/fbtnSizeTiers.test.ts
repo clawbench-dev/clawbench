@@ -126,6 +126,8 @@ const BOTTOM_BARS = [
   'harness-detail__actions',
   'settings-agents-index__actions',
   'settings-harnesses-index__actions',
+  'mcp-footer-actions',
+  'market-section__actions',
 ]
 
 /** Inner markup of a `<div … class="…bottomBar…">` / `<footer …>` block. */

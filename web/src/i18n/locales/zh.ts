@@ -6185,6 +6185,7 @@ export default {
       mcpUrl: '地址（http/https）',
       mcpHeaders: '请求头，每行一个 Name=Value',
       mcpAdd: '添加服务',
+      mcpAddManual: '手动添加',
       mcpEdit: '修改',
       mcpSave: '保存修改',
       mcpImport: '从 JSON 导入',

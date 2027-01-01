@@ -100,6 +100,17 @@ describe('MarketSection', () => {
     expect(wrapper.find('.sheet-stub').attributes('data-view')).toBe('browse')
   })
 
+  it('leaves the door to the page when footerButton is off', async () => {
+    const wrapper = mount(MarketSection, {
+      props: { kind: 'mcp', installedNames: [], footerButton: false },
+      global: { plugins: [i18n], stubs: { MarketSheet: true } },
+    })
+    expect(wrapper.find('[data-market-open]').exists()).toBe(false)
+    ;(wrapper.vm as unknown as { openMarket: () => void }).openMarket()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.findComponent({ name: 'MarketSheet' }).props('open')).toBe(true)
+  })
+
   it('opens straight on the source manager when the bar asks to manage', async () => {
     const wrapper = mountSection()
     await wrapper.find('[data-market-add]').trigger('click')

@@ -6164,6 +6164,7 @@ export default {
       mcpUrl: 'URL (http/https)',
       mcpHeaders: 'Headers, one Name=Value per line',
       mcpAdd: 'Add server',
+      mcpAddManual: 'Add manually',
       mcpEdit: 'Edit',
       mcpSave: 'Save changes',
       mcpImport: 'Import JSON',

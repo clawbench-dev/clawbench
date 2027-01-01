@@ -8,24 +8,12 @@
       ref="market"
       kind="mcp"
       :installed-names="installedNames"
+      :footer-button="false"
       @installed="onMarketInstalled"
     />
 
     <div class="mcp-toolbar">
       <SearchInput v-model="query" :placeholder="t('settings.items.mcpSearchPlaceholder')" />
-      <!-- 添加表单收进抽屉：原先整块表单常驻在页面底部，占掉小半屏，
-           而大多数人打开这一页是来看已配好的服务。 -->
-      <button class="fbtn fbtn-primary" :disabled="saving" data-mcp-add @click="openAdd">
-        <Plus :size="14" />
-        {{ t('settings.items.mcpAdd') }}
-      </button>
-      <!-- Migration path: pasting a config from another tool is faster and
-           less error-prone than retyping every field, and it is the reason
-           most people open this page in the first place. -->
-      <button class="fbtn" :disabled="saving" @click="openImport">
-        <FileJson :size="14" />
-        {{ t('settings.items.mcpImport') }}
-      </button>
     </div>
 
     <div class="mcp-list settings-scroll-list">
@@ -155,6 +143,44 @@
       <span>{{ error }}</span>
     </div>
 
+    <!-- 三个入口都落在设置页的常驻底栏（Teleport）：从市场添加 · 从 JSON 导入
+         · 手动添加，与其它设置页的底部动作行同一个位置、同一个大号尺寸。
+         抽屉/单测里没有页脚槽，就地渲染。 -->
+    <Teleport :to="panelFooterTarget || 'body'" :disabled="!panelFooterTarget">
+      <div class="mcp-footer-actions">
+        <button
+          type="button"
+          class="fbtn fbtn--lg mcp-footer-btn"
+          :disabled="saving"
+          data-mcp-market-add
+          @click="market?.openMarket()"
+        >
+          <Store :size="14" />
+          {{ t('settings.items.marketOpen') }}
+        </button>
+        <button
+          type="button"
+          class="fbtn fbtn--lg mcp-footer-btn"
+          :disabled="saving"
+          data-mcp-import
+          @click="openImport"
+        >
+          <FileJson :size="14" />
+          {{ t('settings.items.mcpImport') }}
+        </button>
+        <button
+          type="button"
+          class="fbtn fbtn--lg fbtn-primary mcp-footer-btn"
+          :disabled="saving"
+          data-mcp-add
+          @click="openAdd"
+        >
+          <Plus :size="14" />
+          {{ t('settings.items.mcpAddManual') }}
+        </button>
+      </div>
+    </Teleport>
+
     <!-- 添加表单收进抽屉：原先整块表单常驻页面底部，占掉小半屏，而这一页的
          主要用途是看已经配好的服务。抽屉跟设置页签绑定，切走即关。 -->
     <BottomSheet
@@ -231,10 +257,11 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CircleAlert, CircleArrowUp, CircleCheck, FileJson, ListChecks, LoaderCircle, Pencil, Plus, PlugZap, Trash2 } from 'lucide-vue-next'
+import { CircleAlert, CircleArrowUp, CircleCheck, FileJson, ListChecks, LoaderCircle, Pencil, Plus, PlugZap, Store, Trash2 } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 import '@/assets/form-controls.css'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
+import { useSettingsPanelFooter } from '@/composables/useSettingsPanelFooter'
 import { useTabDrawer } from '@/composables/useTabDrawer'
 import { useConnectivityTest } from '@/composables/useConnectivityTest'
 import { useMcpTools } from '@/composables/useMcpTools'
@@ -263,6 +290,7 @@ interface McpServer {
 const { t } = useI18n()
 const { getServerValue, setServerValue, loadConfig } = useSettingsConfig()
 const { testResults: testResultsList, runTests } = useConnectivityTest()
+const { target: panelFooterTarget } = useSettingsPanelFooter()
 
 const saving = ref(false)
 const error = ref('')
@@ -668,7 +696,15 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: var(--space-4);
 }
-.mcp-toolbar .fbtn {
+/* 三个入口（从市场添加 · 从 JSON 导入 · 手动添加）落在设置页常驻底栏里，
+   一行排开、可换行，与其它设置页的底部动作行同一个间距。 */
+.mcp-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+.mcp-footer-btn {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
