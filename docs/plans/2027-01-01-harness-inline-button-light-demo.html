@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>智能体运行框架：内联按钮轻量化样例</title>
+<style>
+  :root {
+    --page: #ffffff;
+    --card: #f8f9fa;
+    --card-head: #e9ecef;
+    --line: #e4e6eb;
+    --text: #1f2329;
+    --text-2: #495057;
+    --muted: #6c757d;
+    --accent: #4a90d9;
+    --accent-soft: rgba(74, 144, 217, 0.12);
+    --hover: rgba(0, 0, 0, 0.06);
+    --pill-bg: #e9ecef;
+    --pill-border: rgba(73, 80, 87, 0.4);
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .theme-dark {
+    --page: #282828;
+    --card: #1d2021;
+    --card-head: #3c3836;
+    --line: #3c3836;
+    --text: #ebdbb2;
+    --text-2: #d5c4a1;
+    --muted: #9d9188;
+    --accent: #fe8019;
+    --accent-soft: rgba(254, 128, 25, 0.14);
+    --hover: rgba(255, 255, 255, 0.07);
+    --pill-bg: #3c3836;
+    --pill-border: rgba(213, 196, 161, 0.4);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 28px 20px 56px;
+    background: #e9ebee; color: #1f2329;
+    font: 14px/1.55 var(--font);
+  }
+  main { max-width: 1080px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  .sub { color: #6c757d; font-size: 13px; margin: 0 0 22px; }
+  .board {
+    background: var(--page); color: var(--text);
+    border-radius: 14px; padding: 20px 22px 24px; margin-bottom: 22px;
+    box-shadow: 0 1px 3px rgba(0,0,0,.12);
+  }
+  .board > h2 { font-size: 15px; margin: 0 0 4px; }
+  .board > .note { font-size: 12px; color: var(--muted); margin: 0 0 16px; }
+  .scheme { margin-bottom: 18px; }
+  .scheme:last-child { margin-bottom: 0; }
+  .scheme-title { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; margin: 0 0 8px; }
+  .scheme-title b { color: var(--text); font-weight: 600; }
+
+  /* ── 卡片与行（照 HarnessDetailPage / SettingsHarnessesIndex 的结构） ── */
+  .card { border-radius: 10px; overflow: hidden; background: var(--card); }
+  .card-head { background: var(--card-head); color: var(--muted); font-size: 12px; padding: 5px 16px; letter-spacing: .5px; text-transform: uppercase; }
+  .row { display: flex; align-items: center; gap: 12px; min-height: 38px; padding: 8px 16px; position: relative; }
+  .row + .row::before { content: ''; position: absolute; top: 0; left: 16px; right: 0; height: 1px; background: var(--line); }
+  .label { font-size: 12px; color: var(--muted); flex-shrink: 0; min-width: 84px; }
+  .value { font-size: 13px; color: var(--text); flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .value.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--text-2); }
+
+  .list-row { padding: 8px 16px 8px 16px; }
+  .list-top { display: flex; align-items: center; gap: 12px; }
+  .icon { width: 18px; height: 18px; border-radius: 5px; background: var(--accent-soft); border: 1px solid var(--accent); flex-shrink: 0; }
+  .name { font-size: 13px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .usage { margin-left: auto; font-size: 12px; color: var(--text-2); white-space: nowrap; }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+
+  /* ── 现状：.fbtn 药丸 ── */
+  .fbtn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    height: 24px; padding: 0 10px; border-radius: 12px;
+    border: 1px solid var(--pill-border); background: var(--pill-bg);
+    color: var(--text-2); font: 500 12px/1 var(--font); white-space: nowrap; cursor: pointer;
+  }
+  .fbtn svg { width: 14px; height: 14px; }
+
+  /* ── 方案 A：纯文字按钮 ── */
+  .ghost-text {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 4px; margin: -2px -4px;
+    border: none; background: none; border-radius: 4px;
+    color: var(--muted); font: 500 12px/1 var(--font); cursor: pointer; white-space: nowrap;
+  }
+  .ghost-text:hover { color: var(--accent); }
+  .ghost-text.primary { color: var(--accent); }
+  .ghost-text svg { width: 13px; height: 13px; }
+
+  /* ── 方案 B：幽灵按钮（无边框无底色，hover 才出浅底） ── */
+  .ghost {
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    height: 24px; padding: 0 8px; border-radius: 6px;
+    border: none; background: none;
+    color: var(--text-2); font: 500 12px/1 var(--font); white-space: nowrap; cursor: pointer;
+  }
+  .ghost:hover { background: var(--hover); color: var(--text); }
+  .ghost.primary { color: var(--accent); }
+  .ghost.primary:hover { background: var(--accent-soft); color: var(--accent); }
+  .ghost svg { width: 14px; height: 14px; }
+
+  /* ── 方案 C：纯图标按钮（.icon-btn） ── */
+  .icon-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 24px; height: 24px; padding: 0; border: none; border-radius: 6px;
+    background: none; color: var(--muted); cursor: pointer;
+  }
+  .icon-btn:hover { background: var(--hover); color: var(--text); }
+  .icon-btn.primary { color: var(--accent); }
+  .icon-btn.primary:hover { background: var(--accent-soft); }
+  .icon-btn svg { width: 15px; height: 15px; }
+
+  /* ── 方案 D：图标 + 文字 + 下划线（链接款） ── */
+  .link-btn {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 2px; margin: -2px -2px;
+    border: none; background: none; border-radius: 4px;
+    color: var(--text-2); font: 500 12px/1.2 var(--font); cursor: pointer; white-space: nowrap;
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+    text-underline-offset: 3px;
+  }
+  .link-btn:hover { color: var(--accent); text-decoration-color: currentColor; }
+  .link-btn.primary { color: var(--accent); }
+  .link-btn svg { width: 13px; height: 13px; flex-shrink: 0; }
+
+  .tip { font-size: 12px; color: var(--muted); margin: 10px 0 0; }
+  .tip b { color: var(--text); }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px 22px; margin: 6px 0 0; padding: 0; list-style: none; font-size: 12px; color: var(--muted); }
+  .legend li { display: flex; align-items: center; gap: 6px; }
+  .swatch { width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--line); }
+  .swatch.border { background: var(--pill-bg); border-color: var(--pill-border); }
+  .swatch.plain { background: transparent; }
+</style>
+</head>
+<body>
+<main>
+  <h1>智能体运行框架：内联按钮轻量化样例</h1>
+  <p class="sub">同一个配置行里，把「编辑 / 刷新模型列表 / 重装升级 / 创建专家」这类内联按钮从药丸降到轻量款。下面给出 4 种形态，深色（gruvbox-dark，项目默认主题）与浅色各一份。</p>
+
+  <!-- ════════════════ 深色 ════════════════ -->
+  <section class="board theme-dark">
+    <h2>深色（gruvbox-dark）</h2>
+    <p class="note">每个方案都用真实的行结构：设置行「标签 · 值 · 按钮」，列表行「图标 · 名称 · 使用数 / 下一行靠右两个按钮」。</p>
+
+    <div class="scheme">
+      <p class="scheme-title"><b>现状</b>　.fbtn 药丸：24dp 高 · 1px 边框 · 灰底 · 12px</p>
+      <div class="card">
+        <div class="card-head">标识</div>
+        <div class="row">
+          <span class="label">名称</span>
+          <span class="value">Claude Code</span>
+          <button class="fbtn">编辑</button>
+        </div>
+        <div class="row">
+          <span class="label">模型</span>
+          <span class="value">12 个模型</span>
+          <button class="fbtn">刷新模型列表</button>
+        </div>
+        <div class="card-head" style="margin-top:8px">智能体运行框架</div>
+        <div class="row list-row" style="display:block">
+          <div class="list-top"><span class="icon"></span><span class="name">Claude Code</span><span class="usage">1 个专家在用</span></div>
+          <div class="actions">
+            <button class="fbtn">重装/升级</button>
+            <button class="fbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>创建专家</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="scheme">
+      <p class="scheme-title"><b>方案 A</b>　纯文字：无边框无底色 · 12px · muted 字，hover 变主题色</p>
+      <div class="card">
+        <div class="card-head">标识</div>
+        <div class="row">
+          <span class="label">名称</span>
+          <span class="value">Claude Code</span>
+          <button class="ghost-text">编辑</button>
+        </div>
+        <div class="row">
+          <span class="label">模型</span>
+          <span class="value">12 个模型</span>
+          <button class="ghost-text">刷新模型列表</button>
+        </div>
+        <div class="card-head" style="margin-top:8px">智能体运行框架</div>
+        <div class="row list-row" style="display:block">
+          <div class="list-top"><span class="icon"></span><span class="name">Claude Code</span><span class="usage">1 个专家在用</span></div>
+          <div class="actions">
+            <button class="ghost-text">重装/升级</button>
+            <button class="ghost-text primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>创建专家</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="scheme">
+      <p class="scheme-title"><b>方案 B</b>　幽灵按钮：无边框无底色 · 保留 24dp 可点面积与圆角 · hover 才出浅底</p>
+      <div class="card">
+        <div class="card-head">标识</div>
+        <div class="row">
+          <span class="label">名称</span>
+          <span class="value">Claude Code</span>
+          <button class="ghost">编辑</button>
+        </div>
+        <div class="row">
+          <span class="label">模型</span>
+          <span class="value">12 个模型</span>
+          <button class="ghost">刷新模型列表</button>
+        </div>
+        <div class="card-head" style="margin-top:8px">智能体运行框架</div>
+        <div class="row list-row" style="display:block">
+          <div class="list-top"><span class="icon"></span><span class="name">Claude Code</span><span class="usage">1 个专家在用</span></div>
+          <div class="actions">
+            <button class="ghost">重装/升级</button>
+            <button class="ghost primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>创建专家</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="scheme">
+      <p class="scheme-title"><b>方案 C</b>　纯图标：24dp 方形 · 无边框无底色 · 文字进悬停提示</p>
+      <div class="card">
+        <div class="card-head">标识</div>
+        <div class="row">
+          <span class="label">名称</span>
+          <span class="value">Claude Code</span>
+          <button class="icon-btn" title="编辑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+        </div>
+        <div class="row">
+          <span class="label">模型</span>
+          <span class="value">12 个模型</span>
+          <button class="icon-btn" title="刷新模型列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg></button>
+        </div>
+        <div class="card-head" style="margin-top:8px">智能体运行框架</div>
+        <div class="row list-row" style="display:block">
+          <div class="list-top"><span class="icon"></span><span class="name">Claude Code</span><span class="usage">1 个专家在用</span></div>
+          <div class="actions">
+            <button class="icon-btn" title="重装/升级"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg></button>
+            <button class="icon-btn primary" title="创建专家"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="scheme">
+      <p class="scheme-title"><b>方案 D</b>　图标 + 文字 + 下划线：无边框无底色 · 链接款</p>
+      <div class="card">
+        <div class="card-head">标识</div>
+        <div class="row">
+          <span class="label">名称</span>
+          <span class="value">Claude Code</span>
+          <button class="link-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>编辑</button>
+        </div>
+        <div class="row">
+          <span class="label">模型</span>
+          <span class="value">12 个模型</span>
+          <button class="link-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>刷新模型列表</button>
+        </div>
+        <div class="card-head" style="margin-top:8px">智能体运行框架</div>
+        <div class="row list-row" style="display:block">
+          <div class="list-top"><span class="icon"></span><span class="name">Claude Code</span><span class="usage">1 个专家在用</span></div>
+          <div class="actions">
+            <button class="link-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>重装/升级</button>
+            <button class="link-btn primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>创建专家</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ════════════════ 浅色 ════════════════ -->
+  <section class="board">
+    <h2>浅色（默认浅色主题）</h2>
+    <p class="note">同一套样式在浅色下的对比：轻量款只靠文字色与 hover 反馈，不靠边框和底色。</p>
+
+    <div class="scheme">
+      <p class="scheme-title"><b>现状</b>　.fbtn 药丸</p>
+      <div class="card">
+        <div class="card-head">标识</div>
+        <div class="row">
+          <span class="label">名称</span>
+          <span class="value">Claude Code</span>
+          <button class="fbtn">编辑</button>
+        </div>
+        <div class="row">
+          <span class="label">模型</span>
+          <span class="value">12 个模型</span>
+          <button class="fbtn">刷新模型列表</button>
+        </div>
+        <div class="card-head" style="margin-top:8px">智能体运行框架</div>
+        <div class="row list-row" style="display:block">
+          <div class="list-top"><span class="icon"></span><span class="name">Claude Code</span><span class="usage">1 个专家在用</span></div>
+          <div class="actions">
+            <button class="fbtn">重装/升级</button>
+            <button class="fbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>创建专家</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="scheme">
+      <p class="scheme-title"><b>方案 A</b>　纯文字</p>
+      <div class="card">
+        <div class="card-head">标识</div>
+        <div class="row">
+          <span class="label">名称</span>
+          <span class="value">Claude Code</span>
+          <button class="ghost-text">编辑</button>
+        </div>
+        <div class="row">
+          <span class="label">模型</span>
+          <span class="value">12 个模型</span>
+          <button class="ghost-text">刷新模型列表</button>
+        </div>
+        <div class="card-head" style="margin-top:8px">智能体运行框架</div>
+        <div class="row list-row" style="display:block">
+          <div class="list-top"><span class="icon"></span><span class="name">Claude Code</span><span class="usage">1 个专家在用</span></div>
+          <div class="actions">
+            <button class="ghost-text">重装/升级</button>
+            <button class="ghost-text primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>创建专家</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="scheme">
+      <p class="scheme-title"><b>方案 B</b>　幽灵按钮</p>
+      <div class="card">
+        <div class="card-head">标识</div>
+        <div class="row">
+          <span class="label">名称</span>
+          <span class="value">Claude Code</span>
+          <button class="ghost">编辑</button>
+        </div>
+        <div class="row">
+          <span class="label">模型</span>
+          <span class="value">12 个模型</span>
+          <button class="ghost">刷新模型列表</button>
+        </div>
+        <div class="card-head" style="margin-top:8px">智能体运行框架</div>
+        <div class="row list-row" style="display:block">
+          <div class="list-top"><span class="icon"></span><span class="name">Claude Code</span><span class="usage">1 个专家在用</span></div>
+          <div class="actions">
+            <button class="ghost">重装/升级</button>
+            <button class="ghost primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>创建专家</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="scheme">
+      <p class="scheme-title"><b>方案 C</b>　纯图标</p>
+      <div class="card">
+        <div class="card-head">标识</div>
+        <div class="row">
+          <span class="label">名称</span>
+          <span class="value">Claude Code</span>
+          <button class="icon-btn" title="编辑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+        </div>
+        <div class="row">
+          <span class="label">模型</span>
+          <span class="value">12 个模型</span>
+          <button class="icon-btn" title="刷新模型列表"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg></button>
+        </div>
+        <div class="card-head" style="margin-top:8px">智能体运行框架</div>
+        <div class="row list-row" style="display:block">
+          <div class="list-top"><span class="icon"></span><span class="name">Claude Code</span><span class="usage">1 个专家在用</span></div>
+          <div class="actions">
+            <button class="icon-btn" title="重装/升级"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg></button>
+            <button class="icon-btn primary" title="创建专家"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="scheme">
+      <p class="scheme-title"><b>方案 D</b>　图标 + 文字 + 下划线</p>
+      <div class="card">
+        <div class="card-head">标识</div>
+        <div class="row">
+          <span class="label">名称</span>
+          <span class="value">Claude Code</span>
+          <button class="link-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>编辑</button>
+        </div>
+        <div class="row">
+          <span class="label">模型</span>
+          <span class="value">12 个模型</span>
+          <button class="link-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>刷新模型列表</button>
+        </div>
+        <div class="card-head" style="margin-top:8px">智能体运行框架</div>
+        <div class="row list-row" style="display:block">
+          <div class="list-top"><span class="icon"></span><span class="name">Claude Code</span><span class="usage">1 个专家在用</span></div>
+          <div class="actions">
+            <button class="link-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>重装/升级</button>
+            <button class="link-btn primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>创建专家</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <ul class="legend">
+    <li><span class="swatch border"></span>现状：有边框 + 灰底</li>
+    <li><span class="swatch plain"></span>方案 A / B / C：无边框、无底色，只有 hover 反馈</li>
+  </ul>
+</main>
+</body>
+</html>
