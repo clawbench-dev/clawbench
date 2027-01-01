@@ -118,7 +118,7 @@ describe('workflow run overview: controls split by kind (state / view / command 
     // 紧挨着它的是「查看快照」；「交互式 / 无人值守」模式 chip 靠右。
     expect(src).toContain('data-action="workflow-view-snapshot"')
     expect(src).toContain('data-action="workflow-unattended"')
-    expect(src).toContain('fbtn-ghost')
+    expect(src).toContain('class="fbtn fbtn--lg')
     const html = src
     expect(html.indexOf('data-action="workflow-view-snapshot"')).toBeLessThan(html.indexOf('data-action="workflow-unattended"'))
     // 命令（继续 / 暂停 / 取消运行）全部搬到头部命令组，不在底栏。

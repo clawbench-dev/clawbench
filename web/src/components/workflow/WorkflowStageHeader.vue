@@ -94,13 +94,23 @@
         <button
           v-if="canStartHandoff"
           type="button"
-          class="fbtn fbtn-ghost"
+          class="fbtn"
           data-action="workflow-start-handoff"
           :disabled="nodeActionBusy"
           :title="t('workflow.run.startHandoffTip')"
           v-tip
           @click="onStartHandoff"
-        >{{ nodeActionBusy ? t('workflow.run.startHandoffRunning') : t('workflow.run.startHandoff') }}</button>
+        >{{ handoffBusy ? t('workflow.run.startHandoffRunning') : t('workflow.run.startHandoff') }}</button>
+        <button
+          v-if="canResumeStep"
+          type="button"
+          class="fbtn fbtn-primary"
+          data-action="workflow-resume-step"
+          :disabled="nodeActionBusy"
+          :title="t('workflow.run.resumeStepTip')"
+          v-tip
+          @click="onResumeStep"
+        >{{ resumeStepBusy ? t('workflow.run.resumeStepRunning') : t('workflow.run.resumeStep') }}</button>
         <button
           v-if="isOverview && showResume"
           type="button"

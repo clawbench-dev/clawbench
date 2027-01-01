@@ -54,7 +54,7 @@
     <p v-if="error" class="mail-compose__error">{{ error }}</p>
 
     <div class="mail-compose__actions">
-      <button class="fbtn fbtn-ghost" :disabled="sending" @click="close">{{ t('mail.compose.cancel') }}</button>
+      <button class="fbtn" :disabled="sending" @click="close">{{ t('mail.compose.cancel') }}</button>
       <span class="mail-compose__spacer" />
       <button class="fbtn" data-action="mail-attach" :disabled="sending" @click="attachOpen = true">
         {{ t('mail.compose.attach') }}
