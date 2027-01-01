@@ -46,7 +46,9 @@ const i18n = createI18n({
           providerModelContextWindowReported: '端点上报：{value}',
           providerModelContextWindowCatalog: '模型目录其他提供商最常见值：{value}',
           providerModelContextWindowPlaceholder: 'token，如 128000',
-          providerModelVision: '支持看图',
+          providerModelContextWindowUnknown: '暂无最大上下文信息，可留空或手填',
+          providerModelSubHint: '勾选后可设置上下文窗口与视觉',
+          providerModelVision: '视觉',
           providerModelVisionHint: '提示',
           providerModelVisionManual: '当前：手动指定',
           providerModelVisionCatalogYes: '当前：模型目录判定支持',
@@ -272,6 +274,52 @@ describe('ProviderModelsPicker', () => {
     expect(wrapper.find('.models-result').exists()).toBe(false)
     // And the panel is not left believing a probe is still running.
     expect(wrapper.find('[data-model-test="m-a"]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('keeps the context window and vision toggle on a second line under the id', async () => {
+    const wrapper = mountPicker({ selected: ['m-a'] })
+    await flushPromises()
+
+    const row = wrapper.find('.models-row')
+    const sub = row.find('.models-row-sub')
+    expect(sub.exists()).toBe(true)
+    expect(sub.find('[data-model-window="m-a"]').exists()).toBe(true)
+    expect(sub.find('[data-model-vision="m-a"]').text()).toBe('视觉')
+    // The id row itself no longer carries them.
+    expect(row.find('.models-id').exists()).toBe(true)
+  })
+
+  it('labels the context-window input so the box is self-explanatory', async () => {
+    const wrapper = mountPicker({ selected: ['m-a'] })
+    await flushPromises()
+
+    const label = wrapper.find('.models-sub-label')
+    expect(label.text()).toBe('上下文窗口')
+    expect(label.attributes('for')).toBe('model-window-m-a')
+    expect(wrapper.find('[data-model-window="m-a"]').attributes('id')).toBe('model-window-m-a')
+  })
+
+  it('gives every row the same two-line shape, selected or not', async () => {
+    const wrapper = mountPicker({ selected: ['m-a'] })
+    await flushPromises()
+
+    const rows = wrapper.findAll('.models-row')
+    expect(rows).toHaveLength(2)
+    expect(rows.every((r) => r.find('.models-row-sub').exists())).toBe(true)
+    // The unselected row keeps the second line with a hint instead of collapsing.
+    expect(rows[1].find('.models-row-sub').text()).toBe('勾选后可设置上下文窗口与视觉')
+    expect(rows[1].find('[data-model-window]').exists()).toBe(false)
+  })
+
+  it('says so when no context window is known for a selected model', async () => {
+    const wrapper = mountPicker({ selected: ['m-a'] })
+    await flushPromises()
+    expect(wrapper.find('.models-sub-hint').text()).toBe('暂无最大上下文信息，可留空或手填')
+
+    mockGet.mockResolvedValue({ models: ['m-a'], modelWindows: { 'm-a': 1000000 }, source: 'live' })
+    const known = mountPicker({ selected: ['m-a'] })
+    await flushPromises()
+    expect(known.find('.models-sub-hint').exists()).toBe(false)
   })
 
   it('shows a vision toggle on selected rows, defaulting to the catalog and emitting overrides', async () => {

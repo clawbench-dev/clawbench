@@ -6289,6 +6289,8 @@ export default {
       providerModelContextWindowReported: 'Reported by endpoint: {value}',
       providerModelContextWindowCatalog: 'Most common value across catalog providers: {value}',
       providerModelContextWindowPlaceholder: 'tokens, e.g. 128000',
+      providerModelContextWindowUnknown: 'No context window known yet — leave empty or type one',
+      providerModelSubHint: 'Tick to set the context window and vision',
       providerModelVision: 'Vision',
       providerModelVisionHint: 'Whether this model can read images (the built-in agent\'s read tool and scanned-PDF page recognition use it). Defaults to the model catalog; click to set it by hand, and the manual value wins.',
       providerModelVisionManual: 'Current: set manually',
