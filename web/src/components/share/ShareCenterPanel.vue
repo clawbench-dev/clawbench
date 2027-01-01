@@ -188,10 +188,10 @@
                  without a sheet, which is where the remaining copy lives.
                  普通行而不是 ActionBar：ActionBar 的 bar 模式把每个按钮钉成
                  24px 方块（.ab--bar 规则），带文字的按钮会被压扁重叠。
-                 一行全是共享的 .fbtn 药丸，单动作只带图标的用 .fbtn-icon：
-                 同高同圆角同边框，只是宽度收成 24dp 方形。整行都是图标，不给
-                 某一个按钮单独配文字——那样又会读成两种形状。含义全靠 title
-                 （悬停提示）与 aria-label 承载，所以每个按钮都必须有。 -->
+                 整行是共享的 .icon-btn（24dp 方形，无边框无底色）：不再用带边框
+                 的 .fbtn 药丸。整行都是图标，不给某一个按钮单独配文字——那样又会
+                 读成两种形状。含义全靠 title（悬停提示）与 aria-label 承载，所以
+                 每个按钮都必须有。 -->
             <div class="share-actions" role="toolbar">
               <!-- Open the THING, not the link: the file/folder in the viewer,
                    the conversation in chat, the meeting record in its panel.
@@ -200,7 +200,7 @@
                    nothing left to land on. -->
               <button
                 v-if="canOpenSource(item)"
-                class="fbtn fbtn-icon"
+                class="icon-btn"
                 type="button"
                 data-action="open-source"
                 :title="t(sourceLabelKey(item))"
@@ -213,7 +213,7 @@
                 <component :is="MEETING_ICON" v-else :size="14" />
               </button>
               <button
-                class="fbtn fbtn-icon"
+                class="icon-btn"
                 type="button"
                 data-action="open-page"
                 :title="t('shareCenter.openPage')"
@@ -223,7 +223,7 @@
                 <ExternalLink :size="14" />
               </button>
               <button
-                class="fbtn fbtn-icon"
+                class="icon-btn"
                 type="button"
                 data-action="share-settings"
                 :title="t('shareCenter.securityTitle')"
@@ -243,7 +243,7 @@
                    openable — the switch governs the bytes, not the preview. -->
               <button
                 v-if="item.kind === 'file' && !item.sourceGone && allowDownload && !item.hasPassword"
-                class="fbtn fbtn-icon"
+                class="icon-btn"
                 type="button"
                 data-action="copy-direct"
                 :title="t('shareCenter.copyDirectLink')"
@@ -257,7 +257,7 @@
                    复制按钮，再来一个就是同一个动作两遍。 -->
               <button
                 v-if="canShare"
-                class="fbtn fbtn-icon"
+                class="icon-btn"
                 type="button"
                 :title="t('shareCenter.shareTo')"
                 :aria-label="t('shareCenter.shareTo')"
@@ -267,7 +267,7 @@
                 <Share2 :size="14" />
               </button>
               <button
-                class="fbtn fbtn-icon"
+                class="icon-btn"
                 type="button"
                 data-action="mail"
                 :title="t('shareCenter.mail')"
@@ -280,7 +280,7 @@
                    is the closest thing, and it only affects the post-meeting
                    link — a running room stays joinable. -->
               <button
-                class="fbtn fbtn-icon fbtn-danger"
+                class="icon-btn icon-btn--danger"
                 type="button"
                 data-action="revoke"
                 :title="t('shareCenter.revoke')"
@@ -324,11 +324,11 @@
         />
       </div>
       <template #footer>
-        <button class="fbtn" type="button" data-action="cancel-settings" @click="closeSecurity">
+        <button class="fbtn fbtn--lg" type="button" data-action="cancel-settings" @click="closeSecurity">
           {{ t('common.cancel') }}
         </button>
         <button
-          class="fbtn fbtn-primary"
+          class="fbtn fbtn--lg fbtn-primary"
           type="button"
           data-action="save-settings"
           :disabled="savingSettings"
@@ -1199,10 +1199,9 @@ useDataRefresh(['project'], () => {
   gap: 2px;
 }
 
-/* 这一行里的图标按钮（打开来源、复制直链、分享到其他应用）用的是共享药丸的
-   图标变体 .fbtn-icon，不再有本地副本：本地那份带 1px 边框的方块和旁边的
-   药丸是两套形状，截图里一眼就能看出来。访问记录的刷新按钮走全站统一的
-   `.icon-btn`（css/components.css）。 */
+/* 这一行里的图标按钮（打开来源、复制直链、分享到其他应用）统一走全站共享的
+   `.icon-btn`（css/components.css）——和访问记录的刷新按钮同一个原语，不再有
+   本地副本。 */
 
 .share-row-views {
   display: flex;

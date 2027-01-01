@@ -291,7 +291,7 @@ describe('MCPSetting', () => {
       { name: 'a', transport: 'stdio', command: 'node' },
       { name: 'b', transport: 'stdio', command: 'node' },
     ])
-    // The row's action buttons are icon-only (.fbtn-icon); target the remove
+    // The row's action buttons are icon-only (.icon-btn); target the remove
     // one by its data attribute, not by a label that no longer exists.
     const row = wrapper.findAll('.mcp-row')[0]
     const removeBtn = row.find('[data-mcp-remove]')
@@ -351,18 +351,18 @@ describe('MCPSetting', () => {
     for (const [selector, label] of expectations) {
       const btn = row.find(selector)
       expect(btn.exists(), `${selector} must exist`).toBe(true)
-      expect(btn.classes(), `${selector} must use the icon-only pill`).toContain('fbtn-icon')
+      expect(btn.classes(), `${selector} must use the shared icon button`).toContain('icon-btn')
       expect(btn.text(), `${selector} must carry no visible text`).toBe('')
       expect(btn.attributes('aria-label')).toBe(label)
       expect(btn.attributes('title'), `${selector} needs a tooltip hint`).toBeTruthy()
     }
   })
 
-  // 删除是破坏性动作，要和设置页其它删除按钮一样带红色家族（.fbtn-danger），
+  // 删除是破坏性动作，要和设置页其它行内删除按钮一样带红色家族（.icon-btn--danger），
   // 否则四个长得一样的灰图标里分不出哪一个是删掉配置。
   it('marks the remove action as destructive', () => {
     const wrapper = mountSetting([{ name: 'alpha', transport: 'stdio', command: 'node' }])
-    expect(wrapper.find('[data-mcp-remove]').classes()).toContain('fbtn-danger')
+    expect(wrapper.find('[data-mcp-remove]').classes()).toContain('icon-btn--danger')
   })
 
   it('opens the form prefilled and replaces the edited entry in place', async () => {

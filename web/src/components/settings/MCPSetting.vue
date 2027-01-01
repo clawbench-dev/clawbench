@@ -87,8 +87,8 @@
               ? t('settings.items.marketUpdateAvailable', { version: updateOf(srv.name) })
               : t('settings.items.marketUpdateAvailableNoVersion') }}
           </span>
-          <!-- 行里的动作按钮一律纯图标（.fbtn-icon）：名称、传输方式、版本徽章
-               已经把这一行说满了，再挂几个带字的药丸在窄屏上必然溢出。含义由
+          <!-- 行里的动作按钮一律纯图标（.icon-btn）：名称、传输方式、版本徽章
+               已经把这一行说满了，再挂几个带字的按钮在窄屏上必然溢出。含义由
                title / aria-label 承载。整组放进 .mcp-row-actions：挤不下时整组
                一起折到下一行，而不是拆散成一排散按钮。 -->
           <div class="mcp-row-actions">
@@ -96,7 +96,7 @@
                  the ledger is what knows where it came from. -->
             <button
               v-if="updateOf(srv.name)"
-              class="fbtn fbtn-icon mcp-update-btn"
+              class="icon-btn mcp-update-btn"
               :disabled="updatingName !== null"
               :title="updatingName === srv.name ? t('settings.items.marketUpdating') : t('settings.items.marketUpdate')"
               :aria-label="updatingName === srv.name ? t('settings.items.marketUpdating') : t('settings.items.marketUpdate')"
@@ -106,7 +106,7 @@
               <component :is="updatingName === srv.name ? LoaderCircle : CircleArrowUp" :size="14" :class="{ 'mcp-spin': updatingName === srv.name }" />
             </button>
             <button
-              class="fbtn fbtn-icon"
+              class="icon-btn"
               :title="t('settings.items.mcpEdit')"
               :aria-label="t('settings.items.mcpEdit')"
               data-mcp-edit
@@ -118,7 +118,7 @@
                  is the only check that distinguishes a working server from one
                  that merely starts. Saving a definition does not prove it works. -->
             <button
-              class="fbtn fbtn-icon mcp-test-btn"
+              class="icon-btn mcp-test-btn"
               :disabled="testingName !== null"
               :title="testingName === srv.name ? t('settings.items.mcpTesting') : t('settings.items.mcpTestHint')"
               :aria-label="testingName === srv.name ? t('settings.items.mcpTesting') : t('settings.items.mcpTest')"
@@ -128,7 +128,7 @@
               <component :is="testingName === srv.name ? LoaderCircle : PlugZap" :size="14" :class="{ 'mcp-spin': testingName === srv.name }" />
             </button>
             <button
-              class="fbtn fbtn-icon fbtn-danger"
+              class="icon-btn icon-btn--danger"
               :title="t('settings.items.mcpRemove')"
               :aria-label="t('settings.items.mcpRemove')"
               data-mcp-remove
@@ -204,8 +204,8 @@
       </div>
 
       <template #footer>
-        <button class="fbtn" @click="addDrawer.close()">{{ t('common.cancel') }}</button>
-        <button class="fbtn fbtn-primary" :disabled="!canAdd || saving" @click="addServer">
+        <button class="fbtn fbtn--lg" @click="addDrawer.close()">{{ t('common.cancel') }}</button>
+        <button class="fbtn fbtn--lg fbtn-primary" :disabled="!canAdd || saving" @click="addServer">
           {{ editingName ? t('settings.items.mcpSave') : t('settings.items.mcpAdd') }}
         </button>
       </template>
@@ -727,7 +727,8 @@ onMounted(() => {
   border-radius: var(--radius-sm);
   padding: 0 var(--space-2);
 }
-.mcp-row-head .fbtn {
+.mcp-row-head .fbtn,
+.mcp-row-head .icon-btn {
   /* The built-in row has a single action button as a direct child; it takes the
    * slack so the button sits flush right. The user rows put their buttons in
    * .mcp-row-actions, which carries the auto margin itself. */
@@ -742,7 +743,8 @@ onMounted(() => {
   margin-left: auto;
   flex-wrap: wrap;
 }
-.mcp-row-actions .fbtn {
+.mcp-row-actions .fbtn,
+.mcp-row-actions .icon-btn {
   /* Inside the group the auto margin is the group's job, not each button's. */
   margin-left: 0;
 }
