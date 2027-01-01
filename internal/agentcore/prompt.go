@@ -34,18 +34,18 @@ import (
 //  5. unavailable — tools the caller tried to attach and could not, so the
 //     model knows the capability is missing for a reason rather than assuming
 //     it forgot how to use it.
-//
-// loadedDeferred is the set of deferred tools whose declaration is already in
-// the request's tool list (per this run and the conversation memory): those
-// lines must NOT say "call tool_search to load its parameters", or the model
-// would search again for a tool it can already call.
-func buildSystemPrompt(agentPrompt, workDir string, toolList []tools.Tool, policy model.ToolPolicy, toolNotes []string, loadedDeferred map[string]bool) string {
-	return buildSystemPromptWithDelegation(agentPrompt, workDir, toolList, policy, toolNotes, loadedDeferred, nil)
+func buildSystemPrompt(agentPrompt, workDir string, toolList []tools.Tool, policy model.ToolPolicy, toolNotes []string) string {
+	return buildSystemPromptWithDelegation(agentPrompt, workDir, toolList, policy, toolNotes, nil, nil)
 }
 
 // buildSystemPromptWithDelegation is buildSystemPrompt plus the delegation
 // section. It is separate so the many call sites and tests of the original
 // signature stay untouched.
+//
+// loadedDeferred is the set of deferred tools whose declaration is already in
+// the request's tool list (per this run and the conversation memory): those
+// lines must NOT say "call tool_search to load its parameters", or the model
+// would search again for a tool it can already call.
 func buildSystemPromptWithDelegation(agentPrompt, workDir string, toolList []tools.Tool, policy model.ToolPolicy, toolNotes []string, loadedDeferred map[string]bool, delegations []DelegationModel) string {
 	var b strings.Builder
 

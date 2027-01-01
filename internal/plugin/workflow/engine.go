@@ -990,9 +990,9 @@ func appendNoAskNote(prompt string, run *Run, n Node) string {
 // 催卡提示（handoffNudgeText / handoffRepairNudgeText），不走这里。
 func resumeOpening(reason string) string {
 	switch reason {
-	case "answer":
+	case resumeReasonAnswer:
 		return "继续这一步。用户已回答你的提问，回答如下："
-	case "chat":
+	case resumeReasonChat:
 		return "继续这一步。用户看了你的产出后接着说（按它改，改完再交出一张交接卡）："
 	default:
 		return "请从刚才中断的位置继续执行。"
@@ -1305,10 +1305,10 @@ func (e *engine) applyCommand(run *Run, state *runState, cmd runCommand) error {
 			emitUser(runProjectPath(run), run.SessionID, cmd.answer)
 		}
 		// 节点这一轮交出过交接卡 → 用户是在对交接内容提意见（"chat"）；否则是回答提问。
-		reason := "answer"
+		reason := resumeReasonAnswer
 		if row != nil && row.MessageID > 0 && row.SessionID != "" {
 			if handoffFromMessage(row.SessionID, row.MessageID) != nil {
-				reason = "chat"
+				reason = resumeReasonChat
 			}
 		}
 		appendManual(run, cmd.nodeID, cmd.answer)

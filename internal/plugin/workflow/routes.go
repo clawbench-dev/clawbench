@@ -741,7 +741,7 @@ func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub, proj
 			writeWorkflowError(w, r, err)
 			return
 		}
-	case "answer":
+	case resumeReasonAnswer:
 		var in struct {
 			NodeID string `json:"nodeId"`
 			Answer string `json:"answer"`

@@ -35,8 +35,9 @@ const EncodingSniffSize = 32 * 1024
 // EncodingAuto is the sentinel the API accepts for "detect it".
 const EncodingAuto = "auto"
 
-// Canonical encoding labels that have special handling (BOM stripping and
-// UTF-16 endianness), shared by the table, detection and codec switches.
+// Canonical labels for the three UTF encodings. They are the names the API
+// accepts/returns and the ones DetectEncoding and the codec switches compare
+// against, so they live in one place instead of being repeated as literals.
 const (
 	EncodingUTF8    = "UTF-8"
 	EncodingUTF16LE = "UTF-16LE"
@@ -193,21 +194,8 @@ func DetectEncoding(data []byte) string {
 	if len(head) > EncodingSniffSize {
 		head = head[:EncodingSniffSize]
 	}
-	if len(head) >= 3 && head[0] == 0xEF && head[1] == 0xBB && head[2] == 0xBF {
-		return EncodingUTF8
-	}
-	// A UTF-32 BOM starts with the UTF-16LE/BE pattern; don't mistake it for
-	// UTF-16 (UTF-32 is not supported, so fall through to the other rules).
-	isUTF32BOM := len(head) >= 4 &&
-		((head[0] == 0xFF && head[1] == 0xFE && head[2] == 0x00 && head[3] == 0x00) ||
-			(head[0] == 0x00 && head[1] == 0x00 && head[2] == 0xFE && head[3] == 0xFF))
-	if !isUTF32BOM {
-		if len(head) >= 2 && head[0] == 0xFF && head[1] == 0xFE {
-			return EncodingUTF16LE
-		}
-		if len(head) >= 2 && head[0] == 0xFE && head[1] == 0xFF {
-			return EncodingUTF16BE
-		}
+	if enc, ok := bomEncoding(head); ok {
+		return enc
 	}
 	if len(head) == 0 {
 		return EncodingUTF8
@@ -215,18 +203,58 @@ func DetectEncoding(data []byte) string {
 	if utf8LooksValid(trimIncompleteRune(head)) {
 		return EncodingUTF8
 	}
-	if r, err := chardet.NewTextDetector().DetectBest(head); err == nil {
-		if canonical, _, ok := lookupEncoding(r.Charset); ok {
-			floor := minDetectConfidenceSingleByte
-			if isMultiByteCJK(canonical) {
-				floor = minDetectConfidenceMultiByte
-			}
-			if r.Confidence >= floor {
-				return canonical
-			}
-		}
+	if enc, ok := chardetEncoding(head); ok {
+		return enc
 	}
 	return "GB18030"
+}
+
+// bomEncoding returns the encoding a leading BOM declares, if any. A UTF-32
+// BOM starts with the UTF-16LE/BE pattern; it is not mistaken for UTF-16
+// (UTF-32 is not supported, so detection falls through to the other rules).
+func bomEncoding(head []byte) (string, bool) {
+	for _, b := range bomTable {
+		if bytes.HasPrefix(head, b.bom) {
+			return b.name, b.name != ""
+		}
+	}
+	return "", false
+}
+
+// bomTable is ordered longest first so the UTF-32 LE BOM (which starts with
+// the UTF-16LE BOM bytes) wins over the shorter UTF-16 entry; UTF-32 is not a
+// supported encoding, so it maps to "" and detection falls through.
+var bomTable = []struct {
+	bom  []byte
+	name string
+}{
+	{[]byte{0xFF, 0xFE, 0x00, 0x00}, ""},
+	{[]byte{0x00, 0x00, 0xFE, 0xFF}, ""},
+	{[]byte{0xEF, 0xBB, 0xBF}, EncodingUTF8},
+	{[]byte{0xFF, 0xFE}, EncodingUTF16LE},
+	{[]byte{0xFE, 0xFF}, EncodingUTF16BE},
+}
+
+// chardetEncoding asks the charset detector for its best guess, accepting it
+// only when the guess is an encoding we can decode and its confidence clears
+// the family's floor (see minDetectConfidence*).
+func chardetEncoding(head []byte) (string, bool) {
+	r, err := chardet.NewTextDetector().DetectBest(head)
+	if err != nil {
+		return "", false
+	}
+	canonical, _, ok := lookupEncoding(r.Charset)
+	if !ok {
+		return "", false
+	}
+	floor := minDetectConfidenceSingleByte
+	if isMultiByteCJK(canonical) {
+		floor = minDetectConfidenceMultiByte
+	}
+	if r.Confidence < floor {
+		return "", false
+	}
+	return canonical, true
 }
 
 // decoderFor builds the transformer that turns raw bytes into UTF-8.

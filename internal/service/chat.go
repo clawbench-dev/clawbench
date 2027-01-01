@@ -33,21 +33,6 @@ const chatMessageColumns = "id, role, content, files, backend, streaming, create
 
 // scanChatMessage reads one chat_history row in chatMessageColumns order,
 // applies the bool and files-JSON conversions, and stamps sessionID.
-// drainStringRows reads a single-column string result set into a slice,
-// closing the rows on return and surfacing any iteration error.
-func drainStringRows(rows *sql.Rows) ([]string, error) {
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
-}
-
 func scanChatMessage(scan func(dest ...any) error, sessionID string) (model.ChatMessage, error) {
 	var msg model.ChatMessage
 	var filesJSON sql.NullString
@@ -4323,12 +4308,9 @@ func HardDeleteSession(sessionID string) error {
 	// The member rows are also the session ids their turns record deferred
 	// tools under (group_member_turn passes the member row id as the
 	// ClawbenchSessionID), so collect them for the in-memory cleanup below.
-	var memberIDs []string
-	if rows, qErr := tx.Query("SELECT id FROM chat_sessions WHERE group_id = ? AND session_type = ?", sessionID, groupMemberSessionType); qErr == nil {
-		memberIDs, err = drainStringRows(rows)
-		if err != nil {
-			return err
-		}
+	memberIDs, err := queryStringColumnTx(context.Background(), tx, "SELECT id FROM chat_sessions WHERE group_id = ? AND session_type = ?", sessionID, groupMemberSessionType)
+	if err != nil {
+		return fmt.Errorf("collect group member sessions: %w", err)
 	}
 	_, _ = tx.Exec("DELETE FROM chat_sessions WHERE group_id = ? AND session_type = ?", sessionID, groupMemberSessionType)
 	// A group's undelivered private notes belong to the group; without this
