@@ -151,9 +151,9 @@ const { t } = useI18n()
 
 const isAppAgent = computed(() => props.appAgent === true)
 
-/** 技能来源分组（过滤用）：ClawBench 自带 / 应用自带 / 我的目录 / Git / 市场 / 项目 / 其他专家。 */
+/** 技能来源分组（过滤用）：自我提升 / 系统内置 / 应用自带 / 我的目录 / Git / 市场 / 项目 / 其他专家。 */
 function kindOf(s: AgentSkillRow): string {
-  if (s.source_kind === 'user' && s.source_label === 'self-improve') return 'builtin'
+  if (s.source_kind === 'user' && s.source_label === 'self-improve') return 'selfimprove'
   if (s.source_kind === 'shipped') return 'builtin'
   if (s.source_kind === 'app') return 'app'
   if (s.source_kind === 'user') return 'dir'
@@ -165,6 +165,7 @@ function kindOf(s: AgentSkillRow): string {
 }
 
 const kinds = computed<CapabilityKind[]>(() => [
+  { id: 'selfimprove', label: t('settings.items.capFilterSelfImprove') },
   { id: 'builtin', label: t('settings.items.capFilterBuiltin') },
   { id: 'app', label: t('settings.items.capFilterApp') },
   { id: 'dir', label: t('settings.items.capFilterMyDir') },

@@ -370,7 +370,7 @@ type Agent struct {
 	// half is SkillUnpicked.
 	//
 	// 勾没勾的判定（见 skill 包的 picked）：在 SkillAllow 里 → 勾；在
-	// SkillUnpicked 里 → 不勾；两边都没写 → 按默认表（ClawBench 自带、应用自带、
+	// SkillUnpicked 里 → 不勾；两边都没写 → 按默认表（系统内置、自我提升维护的技能、应用自带、
 	// 你主动加的默认勾上；扫描发现的默认不勾）。所以新加的技能不用写任何专家
 	// 记录就自动勾上，扫描发现的那一类要手动勾。
 	//

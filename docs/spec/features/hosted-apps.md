@@ -512,7 +512,7 @@ Use these receipts instead of the earlier card when describing progress.
 `apps/<id>/skills/` 下的技能目录，扫描器按目录约定发现，不需要清单声明。上传的
 压缩包把 `skills/` 一起打进去就行。
 
-- 新增来源 `SourceApp`，去重优先级在用户/项目/git/市场之后、出厂自带之前：用户自己写的/配置的技能永远赢。
+- 新增来源 `SourceApp`，去重优先级在用户/项目/git/市场之后、系统内置之前：用户自己写的/配置的技能永远赢。
 - **老应用（没声明 `agents`）**：技能进全局清单，按统一勾选规则默认勾上（应用自带 =
   主动加的），用户可以在某个专家取消。不再有「不看勾选强制注入」的例外。
 - **声明了 `agents` 的应用**：技能只属于这些专家，清单里的 `skills` 只是初始勾选

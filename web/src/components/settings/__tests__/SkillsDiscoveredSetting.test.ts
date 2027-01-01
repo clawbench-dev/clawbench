@@ -74,10 +74,11 @@ const i18n = createI18n({
           skillsSourceOther: 'Agent {agent}',
           skillsSourceApp: 'App · {name}',
           skillsSourceShared: 'Generic',
-          skillsSourceShipped: 'Shipped with ClawBench',
-          skillsSourceBuiltin: 'ClawBench built-in',
+          skillsSourceShipped: 'Built-in',
+          skillsSourceSelfImprove: 'Self-improvement',
           capFilterAll: 'All',
-          capFilterBuiltin: 'ClawBench built-in',
+          capFilterBuiltin: 'Built-in',
+          capFilterSelfImprove: 'Self-improvement',
           capFilterApp: 'App',
           capFilterMyDir: 'My directories',
           capFilterGit: 'Git repos',
@@ -352,21 +353,34 @@ describe('SkillsDiscoveredSetting', () => {
     expect(items[0].text()).toContain('theirs')
   })
 
-  // A self-improvement-managed skill is `user` + label `self-improve`. The
-  // drawer already called it ClawBench built-in; the global page called it a
-  // user directory. One label function now, so they cannot disagree again.
-  it('labels a self-improvement-managed skill as ClawBench built-in, like the drawer', async () => {
+  // A self-improvement-managed skill is `user` + label `self-improve`. It gets
+  // its own source label and filter chip, separate from the shipped (built-in)
+  // ones: the loop rewrites it, a shipped skill is read-only.
+  it('labels a self-improvement-managed skill as self-improvement, like the drawer', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => skillsResponse([
       row({ name: 'tidy', source_kind: 'user', source_label: 'self-improve', agent_id: undefined }),
     ])))
     const wrapper = mountCard()
     await flushPromises()
 
-    expect(wrapper.find('.skills-item-source').text()).toBe('ClawBench built-in')
+    expect(wrapper.find('.skills-item-source').text()).toBe('Self-improvement')
     expect(wrapper.text()).not.toContain('User directory')
-    // It also sorts under the built-in chip, not under "my directories".
-    expect(wrapper.find('.cap-chips__chip[data-filter="builtin"]').exists()).toBe(true)
+    // It sorts under its own chip, not under "my directories" or "built-in".
+    expect(wrapper.find('.cap-chips__chip[data-filter="selfimprove"]').exists()).toBe(true)
+    expect(wrapper.find('.cap-chips__chip[data-filter="builtin"]').exists()).toBe(false)
     expect(wrapper.find('.cap-chips__chip[data-filter="dir"]').exists()).toBe(false)
+  })
+
+  it('labels a shipped skill as built-in and keeps it out of the self-improvement chip', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => skillsResponse([
+      row({ name: 'manual', source_kind: 'shipped', source_label: 'shipped', agent_id: undefined }),
+    ])))
+    const wrapper = mountCard()
+    await flushPromises()
+
+    expect(wrapper.find('.skills-item-source').text()).toBe('Built-in')
+    expect(wrapper.find('.cap-chips__chip[data-filter="builtin"]').exists()).toBe(true)
+    expect(wrapper.find('.cap-chips__chip[data-filter="selfimprove"]').exists()).toBe(false)
   })
 
   it('rescan posts to the rescan endpoint and reloads', async () => {

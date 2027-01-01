@@ -86,7 +86,7 @@ type agentRecord struct {
 	SourceApp  string    `json:"sourceApp"`
 	MCPServers mcpPolicy `json:"mcpServers"`
 	// SkillAllow 是这个专家显式勾上的技能名；SkillUnpicked 是显式取消的。
-	// 两边都没写的技能按来源默认表判断（ClawBench 自带、应用自带、用户主动加
+	// 两边都没写的技能按来源默认表判断（系统内置、自我提升维护的技能、应用自带、用户主动加
 	// 的默认勾上；扫描发现的默认不勾）。
 	SkillAllow    []string `json:"skillAllow"`
 	SkillUnpicked []string `json:"skillUnpicked"`

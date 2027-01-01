@@ -56,7 +56,7 @@ const i18n = createI18n({
           mcpAgentSearchPlaceholder: '搜索服务名称…',
           mcpAgentNoneMatch: '没有匹配「{query}」的服务。',
           capFilterAll: '全部',
-          capFilterBuiltin: 'ClawBench 自带',
+          capFilterBuiltin: '系统内置',
           capFilterApp: '应用自带',
           capFilterMineMcp: '我配的',
           capFilterSelectAll: '全选 {count} 项',

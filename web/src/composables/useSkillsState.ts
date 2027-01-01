@@ -146,6 +146,7 @@ export function canonicalSkillName(name: string): string {
  * keep two copies and disagreed: a self-improvement-managed skill
  * (`user` + label `self-improve`, see internal/skill/registry.go) showed as
  * "ClawBench built-in" in the drawer and "user directory" on the global page.
+ * (The drawer's bucket for it is now 「自我提升」.)
  * The drawer was right — it is ClawBench's own, not a file the user wrote.
  */
 export function skillSourceLabel(
@@ -160,7 +161,7 @@ export function skillSourceLabel(
       return t('settings.items.skillsSourceProject')
     case 'user':
       return s.source_label === 'self-improve'
-        ? t('settings.items.skillsSourceBuiltin')
+        ? t('settings.items.skillsSourceSelfImprove')
         : t('settings.items.skillsSourceUser')
     case 'git':
       return t('settings.items.skillsSourceGit', { name: s.source_label })
