@@ -16282,7 +16282,7 @@ paths:
       operationId: workflowsList
       responses:
         "200":
-          description: 工作流列表（每行带 scope：project / global）
+          description: 工作流列表（每行带 scope：project / global；usesInput 表示流程里有没有节点用到 {{input}}）
     post:
       tags: [Workflows]
       summary: 新建工作流
@@ -16360,9 +16360,22 @@ paths:
       tags: [Workflows]
       summary: 手动运行
       operationId: workflowsRun
+      description: >-
+        可选 input：本次运行的初始输入（节点里 {{input}} 的来源，前端在点「运行」
+        时弹窗填好一起带进来）。创建后直接开始跑，没有「待开始」状态。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                input:
+                  type: string
+                  description: 本次运行的初始输入（{{input}} 的来源），可空
       responses:
         "200":
-          description: 运行已创建（runId + sessionId）
+          description: 运行已创建并开始（runId + sessionId）
   /api/workflows/{id}/layout:
     post:
       tags: [Workflows]
@@ -16453,27 +16466,6 @@ paths:
           description: 已切换
         "409":
           description: 运行已结束
-  /api/workflow-runs/{id}/start:
-    post:
-      tags: [Workflows]
-      summary: 给待开始的手动运行填初始输入并开始跑
-      description: >-
-        手动创建且没带输入运行会停在 pending（初始输入改在运行会话里填）。这里传
-        input（节点里 {{input}} 的来源）并启动调度；input 为空表示「不填，直接开始」。
-      operationId: workflowRunsStart
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                input:
-                  type: string
-                  description: 本次运行的初始输入（{{input}} 的来源），可空
-      responses:
-        "200":
-          description: 已开始
   /api/workflow-runs/{id}/answer:
     post:
       tags: [Workflows]

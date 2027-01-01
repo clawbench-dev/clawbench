@@ -88,6 +88,8 @@ var dataMigrations = []namedDataMigration{
 	// 新模型里不会再产生，但一直挂在 error 列上，界面把它当「当前暂停原因」画成
 	// 红色横幅。排在 migWorkflowPauseReason 之后（先归一再清残留）。
 	{migWorkflowStaleRunError, MigrateWorkflowStaleRunErrors},
+	// 删掉停在 pending 的手动运行（「待开始」状态已删，初始输入改在弹窗里填）。
+	{migWorkflowPendingRuns, MigrateWorkflowPendingRuns},
 }
 
 // dataMigrationNames 是上表的名字集合，供测试遍历。

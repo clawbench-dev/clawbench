@@ -170,7 +170,8 @@ watch(() => dlg.state.value.visible, async (v) => {
 
 function handleConfirm() {
   if (dlg.state.value.type === 'prompt') {
-    dlg.resolve(inputVal.value || null)
+    // allowEmpty: an empty field is a real answer (resolves ''), not cancel.
+    dlg.resolve(inputVal.value || (dlg.state.value.allowEmpty ? '' : null))
   } else if (dlg.state.value.type === 'confirm') {
     dlg.resolve(true)
   } else {

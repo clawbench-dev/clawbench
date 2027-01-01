@@ -223,38 +223,9 @@ describe('WorkflowRunPanel', () => {
     wrapper.unmount()
   })
 
-  // 手动运行建出来先停在「待开始」：状态条说清怎么开始，初始输入卡片在时间轴
-  // 最上方（概览页不再挂聊天输入栏），命令在底部命令栏。
-  it('shows the start card at the top of the timeline while pending', async () => {
-    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
-    mockGetRun.mockResolvedValue({
-      id: 'run-1',
-      sessionId: 's1',
-      status: 'pending',
-      totalNodes: 2,
-      doneNodes: 0,
-      skippedNodes: 0,
-      round: 0,
-      nodes: [],
-    })
-    const wrapper = mountPanel({ enabled: true })
-    await flushPromises()
-    await flushPromises()
-
-    expect(wrapper.find('[data-role="workflow-stage-hint"]').text()).toBe('workflow.run.pendingHint')
-    const card = wrapper.find('[data-role="workflow-start-card"]')
-    expect(card.exists()).toBe(true)
-    expect(card.find('[data-action="workflow-run-start"]').exists()).toBe(true)
-    // 状态行只读：开始 / 暂停不在状态行上（开始归输入卡片，暂停不适用于待开始）；
-    // 待开始只有头部命令组里的「取消运行」。
-    const bar = wrapper.find('[data-role="workflow-statusbar"]')
-    expect(bar.find('[data-action="workflow-run-start"]').exists()).toBe(false)
-    expect(bar.find('[data-action="workflow-run-pause"]').exists()).toBe(false)
-    expect(wrapper.find('[data-role="workflow-run-commands"] [data-action="workflow-run-cancel"]').exists()).toBe(true)
-    wrapper.unmount()
-  })
-
-  it('drops the start card once the run has left pending', async () => {
+  // 「待开始」状态已删：初始输入改在点「运行」时的弹窗里填。运行面板不再有
+  // 输入卡片，状态条上也没有「怎么开始」的提示。
+  it('has no start card and no pending hint any more', async () => {
     mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
     mockGetRun.mockResolvedValue({
       id: 'run-1',
@@ -270,6 +241,8 @@ describe('WorkflowRunPanel', () => {
     await flushPromises()
     await flushPromises()
     expect(wrapper.find('[data-role="workflow-start-card"]').exists()).toBe(false)
+    expect(wrapper.find('[data-action="workflow-run-start"]').exists()).toBe(false)
+    expect(wrapper.find('[data-role="workflow-stage-hint"]').exists()).toBe(false)
     wrapper.unmount()
   })
 

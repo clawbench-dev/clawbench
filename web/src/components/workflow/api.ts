@@ -81,7 +81,6 @@ export interface WorkflowGraphSettings {
 // ───────────────────────────── 运行 ─────────────────────────────
 
 export type RunStatus =
-  | 'pending'
   | 'running'
   | 'paused'
   | 'succeeded'
@@ -202,6 +201,8 @@ export interface WorkflowSummary {
   agents: string[]
   preview?: { nodes: WorkflowPreviewNode[]; edges: WorkflowPreviewEdge[] }
   lastRun?: WorkflowLastRun
+  /** 流程里有没有节点用到 {{input}}：点「运行」时据此决定要不要弹初始输入框。 */
+  usesInput?: boolean
   /** 非空表示来自托管应用（只读，卸载应用时收回）。 */
   sourceApp?: string
   sourceKey?: string
@@ -279,6 +280,7 @@ function summarize(detail: Record<string, unknown>): WorkflowSummary {
       : [...new Set(graphNodes.filter((n) => n.type === 'agent' && n.agentId).map((n) => n.agentId as string))],
     preview: (detail.preview as WorkflowSummary['preview']) ?? previewFromGraph(graph),
     lastRun: (detail.lastRun as WorkflowLastRun) ?? undefined,
+    usesInput: detail.usesInput === true,
     sourceApp: typeof detail.sourceApp === 'string' && detail.sourceApp ? detail.sourceApp : undefined,
     sourceKey: typeof detail.sourceKey === 'string' && detail.sourceKey ? detail.sourceKey : undefined,
     scope: detail.scope === 'global' ? 'global' : 'project',
@@ -320,8 +322,10 @@ export async function createWorkflow(input: CreateWorkflowInput): Promise<Workfl
   return getWorkflow(String(detail.id))
 }
 
-export async function saveWorkflow(id: string, input: { name?: string; description?: string; graph: WorkflowGraph; scope?: WorkflowScope }): Promise<void> {
-  await apiPut(`/api/workflows/${encodeURIComponent(id)}`, input)
+export async function saveWorkflow(id: string, input: { name?: string; description?: string; graph: WorkflowGraph; scope?: WorkflowScope }): Promise<WorkflowDetail> {
+  const detail = await apiPut<Record<string, unknown>>(`/api/workflows/${encodeURIComponent(id)}`, input)
+  const graph = (detail?.graph ?? input.graph) as WorkflowGraph
+  return { ...summarize(detail ?? {}), id, graph }
 }
 
 /** 只改作用域（项目 / 全局）：后端 PATCH 只动传了的字段，不用带图。 */
@@ -461,11 +465,6 @@ export async function chatWithNode(
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/chat`, body)
 }
 
-/** 给一条还停在「待开始」的手动运行填初始输入并开始跑（空串 = 不填，直接开始）。 */
-export async function startPendingRun(runId: string, input = ''): Promise<void> {
-  await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/start`, { input })
-}
-
 export async function resumeRun(runId: string): Promise<void> {
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/resume`, {})
 }
@@ -554,7 +553,7 @@ export function runStatusTone(status: RunStatus | NodeStatus | string): 'running
 }
 
 export function isActiveRun(status: RunStatus | string): boolean {
-  return status === 'pending' || status === 'running' || status === 'paused'
+  return status === 'running' || status === 'paused'
 }
 
 

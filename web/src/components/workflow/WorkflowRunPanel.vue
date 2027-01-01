@@ -22,12 +22,6 @@
 
     <!-- 默认视图：节点图全景；点节点后才进入该节点的会话（下面 v-else 的插槽）。 -->
     <template v-if="enabled && !nodeChat">
-      <!-- 待开始：初始输入卡片在时间轴最上方（概览页不再挂聊天输入栏）。 -->
-      <WorkflowRunStartCard
-        v-if="run && run.status === 'pending' && !readOnly"
-        :run="run"
-        @refresh="reload(true)"
-      />
       <RunStructure
         v-if="run"
         class="wf-run-structure"
@@ -58,7 +52,6 @@
  *  - 统一头部 WorkflowStageHeader（概览与节点视图共用）：阶段条 + 运行状态 +
  *    整条运行的命令组（继续 / 暂停 / 取消运行）+ 提示横幅
  *  - 结构视图（RunStructure，静默轮询）
- *  - 待开始时的初始输入卡片（WorkflowRunStartCard）
  *
  * 底部条是独立的 WorkflowRunFooter，由宿主挂在 ChatInputBar 之后
  * （整块面板的最底部），运行详情经 `run-change` 交过去；概览页的会话列表
@@ -72,7 +65,6 @@ import { appLog } from '@/utils/appLog'
 import { store } from '@/stores/app'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import RunStructure from './RunStructure.vue'
-import WorkflowRunStartCard from './WorkflowRunStartCard.vue'
 import WorkflowStageHeader from './WorkflowStageHeader.vue'
 import { setWorkflowSpeakerRuns } from './speakers'
 import { useRunPolling } from './useRunPolling'
@@ -104,12 +96,6 @@ const props = defineProps<{
     /** 那次执行的节点会话 id（消息的 speaker）。 */
     sessionId?: string
   } | null
-  /**
-   * 只读壳（归档的工作流运行会话）：不画任何可写控件——待开始的输入卡片
-   * （会 POST start）、底部命令栏（由宿主 WorkflowRunFooter 自己按这个 prop
-   * 隐藏）。只读信息（状态条、结构视图、消息）照常渲染。
-   */
-  readOnly?: boolean
 }>()
 
 /**
@@ -190,10 +176,10 @@ watch(
     // 否则会话列表行看不到「1 个已暂停」。
     if (prev && status === prev[0] && (run.value?.pausedCount ?? 0) === prev[1]) return
     store.state.sessionListVersion++
-    // running / pending 不重放：那一小段还在实时流里，重拉会把正在输出的气泡
-    // 换成快照。等待态与终态才需要（第一次拿到就已经是等待态也要，这正是
-    // 「切过来时订阅还没建好、卡片事件被丢」的那个窗口）。
-    if (status === 'running' || status === 'pending') return
+    // running 不重放：那一小段还在实时流里，重拉会把正在输出的气泡换成快照。
+    // 等待态与终态才需要（第一次拿到就已经是等待态也要，这正是「切过来时
+    // 订阅还没建好、卡片事件被丢」的那个窗口）。
+    if (status === 'running') return
     emit('refresh-history')
   },
 )

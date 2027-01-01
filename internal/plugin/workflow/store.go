@@ -327,7 +327,7 @@ func insertRun(r *Run) error {
 		return err
 	}
 	// 新运行一建出来就广播：列表里那条运行行立刻能拿到状态/轮次/节点，
-	// 不用等别的刷新（pending 运行也有一条记录，别让列表空着）。
+	// 不用等别的刷新。
 	broadcastRunUpdate(r.ID)
 	return nil
 }
@@ -567,7 +567,7 @@ func setRunStatusIf(runID string, from []RunStatus, to RunStatus, extra runUpdat
 func activeRunsForTask(triggerRef string) (int, error) {
 	var n int
 	err := readDB().QueryRow(
-		`SELECT COUNT(*) FROM workflow_runs WHERE trigger_ref = ? AND status IN ('pending','running','paused')`,
+		`SELECT COUNT(*) FROM workflow_runs WHERE trigger_ref = ? AND status IN ('running','paused')`,
 		triggerRef,
 	).Scan(&n)
 	return n, err
@@ -1001,7 +1001,7 @@ func resetRunningNodesPending(runID string) {
 // activeRunIDsForWorkflow 返回某流程所有未结束的运行 id（删除流程前取消）。
 func activeRunIDsForWorkflow(workflowID string) ([]string, error) {
 	rows, err := readDB().Query(
-		`SELECT id FROM workflow_runs WHERE workflow_id = ? AND status IN ('pending','running','paused')`,
+		`SELECT id FROM workflow_runs WHERE workflow_id = ? AND status IN ('running','paused')`,
 		workflowID,
 	)
 	if err != nil {
@@ -1022,7 +1022,7 @@ func activeRunIDsForWorkflow(workflowID string) ([]string, error) {
 // activeRunIDsForSession 返回某条运行会话对应的未结束运行 id（会话归档/删除时取消）。
 func activeRunIDsForSession(sessionID string) ([]string, error) {
 	rows, err := readDB().Query(
-		`SELECT id FROM workflow_runs WHERE session_id = ? AND status IN ('pending','running','paused')`,
+		`SELECT id FROM workflow_runs WHERE session_id = ? AND status IN ('running','paused')`,
 		sessionID,
 	)
 	if err != nil {

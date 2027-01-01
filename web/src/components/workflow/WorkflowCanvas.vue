@@ -41,6 +41,7 @@ import { isSummaryModelConfigured } from '@/utils/aiSummaryModel'
 import WorkflowNodeView from './WorkflowNode.vue'
 import WorkflowEdgeView from './WorkflowEdge.vue'
 import { buildWorkflowRenamePromptOptions } from './renamePrompt'
+import { askWorkflowRunInput } from './startRunDialog'
 import NodeInspector from './NodeInspector.vue'
 import WorkflowAvatarStack from './WorkflowAvatarStack.vue'
 import EdgeInspector from './EdgeInspector.vue'
@@ -176,6 +177,8 @@ const showFlowSettings = ref(false)
 const scope = ref<WorkflowScope>('project')
 /** 来自应用的工作流只读：能看、能检查、能运行，不能改（要改就复制一份）。 */
 const appOwned = ref(false)
+/** 流程里有没有节点用到 {{input}}（服务端下发）：决定点「运行」要不要弹输入框。 */
+const workflowUsesInput = ref(false)
 /** 快照模式（只读页）：按某次运行冻结的图渲染，任何东西都不能改。 */
 const snapshotMode = computed(() => !!props.snapshotRunId)
 /** 快照页顶部的说明：快照时间（那次运行的开始时间）。 */
@@ -389,6 +392,7 @@ async function load() {
       applyGraphSettings(detail.graph)
       scope.value = detail.scope === 'global' ? 'global' : 'project'
       appOwned.value = !!detail.sourceApp
+      workflowUsesInput.value = detail.usesInput === true
     }
     const flow = graphToFlow(graph)
     suppressDirty = true
@@ -846,12 +850,13 @@ async function save(): Promise<boolean> {
   }
   saving.value = true
   try {
-    await saveWorkflow(props.workflowId, {
+    const detail = await saveWorkflow(props.workflowId, {
       name: trimmedName,
       description: description.value,
       scope: scope.value,
       graph: currentGraph.value,
     })
+    workflowUsesInput.value = detail?.usesInput === true
     savedGraphSnapshot = saveableSnapshot()
     dirty.value = false
     await refreshIssues()
@@ -873,11 +878,11 @@ async function save(): Promise<boolean> {
 const starting = ref(false)
 
 /**
- * 点「运行」：建一条「待开始」的运行并进入它的会话。
+ * 点「运行」：流程里有节点用到 `{{input}}` 时先弹窗填本次输入（留空 = 不填），
+ * 填好带进创建请求直接开跑；没用到 input 的流程不弹窗，直接开始。
  *
- * 初始输入（节点里 `{{input}}` 的来源）不在画布上填——改到运行会话里填，
- * 这样从画布点「运行」和从新建会话里选流程，落到的是同一个输入入口。
- * 运行在用户填完（或明确点「直接开始」）之前不会开跑。
+ * 弹窗在保存之后才弹：保存返回的详情带最新的 usesInput（刚在画布上给节点
+ * 加上的 `{{input}}` 不该被旧标记漏掉）。
  */
 async function startRunNow() {
   if (starting.value) return
@@ -889,9 +894,11 @@ async function startRunNow() {
     return
   }
   if (dirty.value && !(await save())) return
+  const input = await askWorkflowRunInput(workflowUsesInput.value)
+  if (input === null) return
   starting.value = true
   try {
-    const { sessionId } = await startRun(props.workflowId, '')
+    const { sessionId } = await startRun(props.workflowId, input)
     dirty.value = false
     emit('run-started', sessionId)
   } catch (err) {

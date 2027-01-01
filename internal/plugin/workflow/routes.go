@@ -60,6 +60,9 @@ type workflowSummary struct {
 	Agents      []string      `json:"agents"`
 	Preview     *graphPreview `json:"preview,omitempty"`
 	LastRun     *runBrief     `json:"lastRun,omitempty"`
+	// UsesInput 报告流程里有没有节点用到 {{input}}：前端据此决定点「运行」
+	// 时要不要弹初始输入框（没有就用不到输入，直接开跑）。
+	UsesInput bool `json:"usesInput"`
 	// SourceApp 非空表示来自托管应用（只读，卸载应用时收回）。
 	SourceApp string `json:"sourceApp,omitempty"`
 	SourceKey string `json:"sourceKey,omitempty"`
@@ -126,6 +129,8 @@ type workflowDetail struct {
 	Graph       Graph    `json:"graph"`
 	NodeCount   int      `json:"nodeCount"`
 	Agents      []string `json:"agents"`
+	// UsesInput 同列表行：流程里有没有节点用到 {{input}}。
+	UsesInput bool `json:"usesInput"`
 	// SourceApp 非空表示来自托管应用（只读，卸载应用时收回）。
 	SourceApp string `json:"sourceApp,omitempty"`
 	SourceKey string `json:"sourceKey,omitempty"`
@@ -234,6 +239,7 @@ func listWorkflowSummaries(w http.ResponseWriter, r *http.Request, project strin
 			ID: wf.ID, Name: wf.Name, Description: wf.Description,
 			NodeCount: len(wf.Graph.Nodes), EdgeCount: len(wf.Graph.Edges),
 			Agents: graphAgents(wf.Graph), Preview: previewOf(wf.Graph),
+			UsesInput: graphUsesInput(wf.Graph),
 			SourceApp: wf.SourceApp, SourceKey: wf.SourceKey,
 			Scope:     wf.Scope(),
 			CreatedAt: wf.CreatedAt, UpdatedAt: wf.UpdatedAt,
@@ -467,12 +473,8 @@ func startWorkflowRun(w http.ResponseWriter, r *http.Request, project string, wf
 		writeWorkflowError(w, r, err)
 		return
 	}
-	// 没带输入的手动运行先停在 pending：初始输入改在运行会话里填（填完或
-	// 明确点「直接开始」才走 POST /api/workflow-runs/{id}/start）。带了输入的
-	// 调用方（脚本 / 旧客户端）照旧直接开始。
-	if strings.TrimSpace(in.Input) != "" {
-		StartRun(run)
-	}
+	// 初始输入由前端在点「运行」时弹窗填好一起带进来，这里直接开跑。
+	StartRun(run)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"runId": run.ID, "sessionId": run.SessionID})
 }
 
@@ -521,6 +523,7 @@ func toWorkflowDetail(wf *Workflow) workflowDetail {
 	return workflowDetail{
 		ID: wf.ID, Name: wf.Name, Description: wf.Description, Graph: wf.Graph,
 		NodeCount: len(wf.Graph.Nodes), Agents: graphAgents(wf.Graph),
+		UsesInput: graphUsesInput(wf.Graph),
 		SourceApp: wf.SourceApp, SourceKey: wf.SourceKey,
 		Scope:     wf.Scope(),
 		CreatedAt: wf.CreatedAt, UpdatedAt: wf.UpdatedAt,
@@ -726,18 +729,6 @@ func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub, proj
 			return
 		}
 		if err := SetRunUnattended(run.ID, in.Enabled); err != nil {
-			writeWorkflowError(w, r, err)
-			return
-		}
-	case "start":
-		var in struct {
-			Input string `json:"input"`
-		}
-		if err := httpx.DecodeOptionalJSON(r, &in); err != nil {
-			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
-			return
-		}
-		if err := StartRunWithInput(run.ID, in.Input); err != nil {
 			writeWorkflowError(w, r, err)
 			return
 		}

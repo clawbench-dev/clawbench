@@ -143,7 +143,7 @@ func TestService_CreateRunAndExecuteAgentWorkflow(t *testing.T) {
 	run, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: "wf_flow", Input: "跑一下"})
 	require.NoError(t, err)
 	require.Equal(t, TriggerManual, run.Trigger)
-	require.Equal(t, RunPending, run.Status)
+	require.Equal(t, RunRunning, run.Status)
 	require.NotEmpty(t, run.SessionID)
 	require.Equal(t, 2, run.TotalNodes)
 	require.Equal(t, "专家流", titleForSession(t, run.SessionID))
@@ -248,7 +248,7 @@ func TestService_StartRun_Guards(t *testing.T) {
 	engineRegistry.Unlock()
 	still, err := getRun(run.ID)
 	require.NoError(t, err)
-	require.Equal(t, RunPending, still.Status)
+	require.Equal(t, RunRunning, still.Status)
 
 	// 空输入：写一条「运行开始」。
 	var mu sync.Mutex
@@ -810,7 +810,7 @@ func TestService_HelperFunctions(t *testing.T) {
 	notifyTaskSettled(&Run{ID: "x", Trigger: TriggerCron}, runResult{status: RunSucceeded})
 
 	// cancelRunsForWorkflow 取消该流程未结束的运行。
-	active := &Run{ID: "r_active", WorkflowID: "wf_del", Snapshot: agentGraph("a"), Status: RunPending, ProjectID: projectID}
+	active := &Run{ID: "r_active", WorkflowID: "wf_del", Snapshot: agentGraph("a"), Status: RunRunning, ProjectID: projectID}
 	require.NoError(t, insertRun(active))
 	cancelRunsForWorkflow("wf_del")
 	got, _ = getRun(active.ID)

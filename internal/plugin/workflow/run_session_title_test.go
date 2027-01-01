@@ -52,12 +52,12 @@ func TestRunSessionAutoTitleFromInput(t *testing.T) {
 		Graph: agentGraph("a"),
 	}))
 
-	run, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: "wf_title"})
+	run, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: "wf_title", Input: "写一篇都市重生题材的爽文，主角是落魄程序员"})
 	require.NoError(t, err)
 	// 刚建出来是占位标题（流程名）。
 	require.Equal(t, "流程 1", titleForSession(t, run.SessionID))
 
-	require.NoError(t, StartRunWithInput(run.ID, "写一篇都市重生题材的爽文，主角是落魄程序员"))
+	StartRun(run)
 	waitRunSettled(t, run.ID)
 
 	// AI 改名在后台协程：轮询等它写回运行会话标题。
@@ -93,9 +93,9 @@ func TestRunSessionTitle_SecondRunKeepsFirstTitle(t *testing.T) {
 		Graph: agentGraph("a"),
 	}))
 
-	run1, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: "wf_title2"})
+	run1, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: "wf_title2", Input: "第一次的输入"})
 	require.NoError(t, err)
-	require.NoError(t, StartRunWithInput(run1.ID, "第一次的输入"))
+	StartRun(run1)
 	waitRunSettled(t, run1.ID)
 	firstTitle := titleForSession(t, run1.SessionID)
 	require.NotEqual(t, "流程 2", firstTitle, "本地标题按输入文字起，不再是流程名")
@@ -103,7 +103,8 @@ func TestRunSessionTitle_SecondRunKeepsFirstTitle(t *testing.T) {
 	run2, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: "wf_title2"})
 	require.NoError(t, err)
 	require.Equal(t, "流程 2", titleForSession(t, run2.SessionID), "第一条已改过名，第二条不撞名就用流程名")
-	require.NoError(t, StartRunWithInput(run2.ID, "第二次的输入"))
+	run2.Input = "第二次的输入"
+	StartRun(run2)
 	waitRunSettled(t, run2.ID)
 	require.Equal(t, "第二次的输入", titleForSession(t, run2.SessionID))
 

@@ -202,7 +202,7 @@ func TestRoutes_RunActions(t *testing.T) {
 
 	// 暂停 → 继续。
 	pausedRun := &Run{
-		ID: "r_route_pause", WorkflowID: "wf_run", Snapshot: agentGraph("a"), Status: RunPending,
+		ID: "r_route_pause", WorkflowID: "wf_run", Snapshot: agentGraph("a"), Status: RunRunning,
 		ProjectID: projectID, SessionID: "s_route_pause", TotalNodes: 1, Unattended: true,
 	}
 	require.NoError(t, insertRun(pausedRun))
@@ -217,7 +217,7 @@ func TestRoutes_RunActions(t *testing.T) {
 
 	// 取消。
 	cancelRun := &Run{
-		ID: "r_route_cancel", WorkflowID: "wf_run", Snapshot: agentGraph("a"), Status: RunPending,
+		ID: "r_route_cancel", WorkflowID: "wf_run", Snapshot: agentGraph("a"), Status: RunRunning,
 		ProjectID: projectID, SessionID: "s_route_cancel", TotalNodes: 1,
 	}
 	require.NoError(t, insertRun(cancelRun))
@@ -540,9 +540,9 @@ func TestEngine_StartNodeRowPrevAndTouchSession(t *testing.T) {
 	touchSession("missing-session")
 }
 
-// 手动运行现在建出来先停在 pending：不带输入调 /run 不会自己开跑，
-// 等 POST /api/workflow-runs/{id}/start 填上初始输入（或空串明确直接开始）。
-func TestRoutes_RunWaitsForInitialInput(t *testing.T) {
+// 手动运行不再有「待开始」：不带输入调 /run 也直接开跑，初始输入由前端
+// 在点「运行」时的弹窗里填好一起带进来。
+func TestRoutes_RunStartsImmediatelyWithoutInput(t *testing.T) {
 	useWorkflowRunDB(t)
 	quietStreamsAll(t)
 	useFakeAgents(t)
@@ -553,7 +553,7 @@ func TestRoutes_RunWaitsForInitialInput(t *testing.T) {
 	r := newRouter()
 	MountWorkflowRoutes(r.mount())
 
-	// 不带输入：运行停在 pending，没有任何节点开始跑。
+	// 不带输入：照样直接开跑，输入为空。
 	w := r.serve(t, newReq(t, http.MethodPost, "/api/workflows/wf_input/run", project, map[string]any{}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var created struct {
@@ -562,34 +562,80 @@ func TestRoutes_RunWaitsForInitialInput(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &created))
 	require.NotEmpty(t, created.RunID)
-	run, err := getRun(created.RunID)
-	require.NoError(t, err)
-	require.Equal(t, RunPending, run.Status, "没填输入前不该开始跑")
-	require.Empty(t, run.Input)
-
-	// 填输入并开始：运行起来，输入记进 workflow_runs.input。
-	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+created.RunID+"/start", project, map[string]any{"input": "写一份周报"}))
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	done := waitRunSettled(t, created.RunID)
 	require.Equal(t, RunPaused, done.Status, "error=%s", done.Error)
-	require.Equal(t, "写一份周报", done.Input)
+	require.Empty(t, done.Input)
 
-	// 已经开始过的运行再 start → 409。
-	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+created.RunID+"/start", project, map[string]any{"input": "再来"}))
-	require.Equal(t, http.StatusConflict, w.Code)
-
-	// 明确不填直接开始：POST start 带空串也能跑。
-	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows/wf_input/run", project, map[string]any{}))
-	require.Equal(t, http.StatusOK, w.Code)
+	// 带输入：输入记进 workflow_runs.input。
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows/wf_input/run", project, map[string]any{"input": "写一份周报"}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var second struct {
 		RunID string `json:"runId"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &second))
-	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+second.RunID+"/start", project, map[string]any{}))
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	done = waitRunSettled(t, second.RunID)
 	require.Equal(t, RunPaused, done.Status, "error=%s", done.Error)
-	require.Empty(t, done.Input)
+	require.Equal(t, "写一份周报", done.Input)
+
+	// 待开始状态已删：旧的 POST /api/workflow-runs/{id}/start 不再存在。
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+created.RunID+"/start", project, map[string]any{"input": "再来"}))
+	require.Equal(t, http.StatusNotFound, w.Code)
+}
+
+// 列表与详情带 usesInput：前端据此决定点「运行」要不要弹初始输入框。
+func TestRoutes_WorkflowUsesInputFlag(t *testing.T) {
+	useWorkflowRunDB(t)
+	quietStreamsAll(t)
+	project := newProjectDir(t)
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+	withInput := agentGraph("a")
+	withInput.Nodes[0].Prompt = "做一件事 {{input}}"
+	noInput := agentGraph("a")
+	noInput.Nodes[0].Prompt = "做一件事"
+	require.NoError(t, insertWorkflow(&Workflow{ID: "wf_uses", ProjectID: projectID, Name: "用了", Graph: withInput}))
+	require.NoError(t, insertWorkflow(&Workflow{ID: "wf_no_uses", ProjectID: projectID, Name: "没用", Graph: noInput}))
+	r := newRouter()
+	MountWorkflowRoutes(r.mount())
+
+	w := r.serve(t, newReq(t, http.MethodGet, "/api/workflows", project, nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var list struct {
+		Workflows []struct {
+			ID        string `json:"id"`
+			UsesInput bool   `json:"usesInput"`
+		} `json:"workflows"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+	flags := map[string]bool{}
+	for _, wf := range list.Workflows {
+		flags[wf.ID] = wf.UsesInput
+	}
+	require.True(t, flags["wf_uses"])
+	require.False(t, flags["wf_no_uses"])
+
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows/wf_uses", project, nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var detail struct {
+		UsesInput bool `json:"usesInput"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &detail))
+	require.True(t, detail.UsesInput)
+}
+
+// graphUsesInput：任意节点用到 {{input}}（含带空格的写法）就算用到。
+func TestGraphUsesInput(t *testing.T) {
+	mk := func(prompts ...string) Graph {
+		g := agentGraph("a")
+		g.Nodes = nil
+		for i, p := range prompts {
+			g.Nodes = append(g.Nodes, Node{ID: string(rune('a' + i)), Type: NodeTypeAgent, Name: p, Prompt: p})
+		}
+		return g
+	}
+	require.False(t, graphUsesInput(mk("做一件事", "再收个尾")))
+	require.True(t, graphUsesInput(mk("做一件事", "参考 {{input}} 收尾")), "入口节点没用、后面的节点用了也算")
+	require.True(t, graphUsesInput(mk("参考 {{ input }} 做", "再收个尾")))
 }
 
 // 带输入调 /run 的调用方（脚本 / 旧客户端）照旧直接开始。

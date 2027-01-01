@@ -60,6 +60,7 @@ function setDialogState(overrides: Partial<{
   singleLine: boolean
   enterInsertsNewline: boolean
   hint: string
+  allowEmpty: boolean
   extraText: string
   extraPrimedText: string
   onExtraAction: (() => void) | null
@@ -86,6 +87,7 @@ function setDialogState(overrides: Partial<{
     enterInsertsNewline: false,
     hint: '',
     confirmOnEnter: true,
+    allowEmpty: false,
     resolve: vi.fn(),
     ...overrides,
   }
@@ -296,6 +298,19 @@ describe('DialogOverlay', () => {
     // Note: v-model may not sync the input value in jsdom,
     // so the resolve may get '' → null. Test the code path, not jsdom limitations.
     expect(resolveFn).toHaveBeenCalled()
+  })
+
+  it('prompt dialog: allowEmpty resolves an empty field as a real answer', async () => {
+    const resolveFn = vi.fn()
+    setDialogState({ type: 'prompt', message: 'Enter:', value: '', allowEmpty: true, resolve: resolveFn })
+
+    wrapper = mountDialog()
+    await nextTick()
+
+    $('.dlg-ok')!.click()
+    await nextTick()
+
+    expect(resolveFn).toHaveBeenCalledWith('')
   })
 
   it('prompt dialog: confirm resolves null when input is empty', async () => {

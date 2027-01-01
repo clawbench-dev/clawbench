@@ -150,10 +150,11 @@ const openFlow = async (name) => {
 }
 const startRun = async () => {
   await page.locator('[data-action="workflow-run"]').click()
+  // 用到 {{input}} 的流程会先弹初始输入框，留空点「开始运行」。
+  const ok = page.locator('.dlg-ok')
+  await ok.waitFor({ state: 'visible', timeout: 15000 })
+  await ok.click()
   await page.locator('.wf-run-panel').waitFor({ state: 'visible', timeout: 20000 })
-  const start = page.locator('[data-action="workflow-run-start"]')
-  await start.waitFor({ state: 'visible', timeout: 15000 })
-  await start.click()
 }
 
 try {

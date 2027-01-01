@@ -99,6 +99,7 @@ import { useAgents } from '@/composables/useAgents'
 import { useSessionIdentity } from '@/composables/useSessionIdentity'
 import { useToast } from '@/composables/useToast'
 import { startRun as startWorkflowRun } from '@/components/workflow/api'
+import { askWorkflowRunInput } from '@/components/workflow/startRunDialog'
 import { useTabDrawer } from '@/composables/useTabDrawer'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
 import { store } from '@/stores/app.ts'
@@ -190,19 +191,20 @@ function handleSwitchMode(mode) {
 }
 
 /**
- * 选中一条流程：建一条待开始的运行，然后直接进入那条运行会话。
+ * 选中一条流程：流程里有节点用到 {{input}} 时先弹窗填本次输入（留空 = 不填），
+ * 填好带进创建请求直接开跑；没用到 input 的不弹窗直接开始。
  *
- * 初始输入在运行会话的输入框里填（和从画布点「运行」是同一个入口）：这里
- * 不传输入，运行停在「待开始」等用户填完发送（或点「不填，直接开始」）。
  * 运行本身就是一条普通会话，所以和新建单聊一样只是切会话；失败（比如流程
  * 里还有没选智能体的节点）时抽屉留着不动，用 toast 说清原因，用户能换一条
  * 或者去「新建流程」里补配置。
  */
-async function handleWorkflowPicked(workflowId) {
+async function handleWorkflowPicked(workflowId, usesInput = false) {
   if (!workflowId || startingWorkflow.value) return
+  const input = await askWorkflowRunInput(usesInput === true)
+  if (input === null) return
   startingWorkflow.value = true
   try {
-    const { sessionId } = await startWorkflowRun(workflowId, '')
+    const { sessionId } = await startWorkflowRun(workflowId, input)
     if (!sessionId) return
     creatingWorkflow.value = false
     agentSelectorDrawer.close()

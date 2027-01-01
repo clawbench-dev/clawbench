@@ -125,7 +125,7 @@ describe('workflow run overview: controls split by kind (state / view / command 
     expect(src).not.toContain('data-action="workflow-run-pause"')
     expect(src).not.toContain('data-action="workflow-run-resume"')
     expect(src).not.toContain('data-action="workflow-run-cancel"')
-    // 待开始输入仍在时间轴顶部卡片，不在底栏。
+    // 运行不再有「待开始」输入卡片，底栏里也没有开始按钮。
     expect(src).not.toContain('data-action="workflow-run-start"')
     // 运行面板自己不再渲染这条底栏（它包着消息区，排不到输入框下面）。
     const panel = readWebFile('src/components/workflow/WorkflowRunPanel.vue')

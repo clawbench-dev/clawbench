@@ -61,15 +61,15 @@ function edge(id: string, from: string, to: string, extra: Record<string, unknow
 }
 
 /**
- * 点「运行」→ 进入运行会话（待开始）→ 在时间轴顶部的输入卡片里点「开始运行」
- * （输入框留空 = 不填直接开始）。
+ * 点「运行」→ 流程里有节点用到 {{input}}，先弹初始输入框 → 留空点「开始运行」
+ * （空输入也能开始）→ 进入运行会话。
  */
 async function clickRun(page: { locator: (sel: string) => any }) {
   await page.locator('[data-action="workflow-run"]').click()
+  const ok = page.locator('.dlg-ok')
+  await ok.waitFor({ state: 'visible', timeout: 15000 })
+  await ok.click()
   await page.locator('.wf-run-panel').waitFor({ state: 'visible', timeout: 20000 })
-  const start = page.locator('[data-action="workflow-run-start"]')
-  await start.waitFor({ state: 'visible', timeout: 15000 })
-  await start.click()
 }
 
 async function createFlow(name: string, graph: Graph = LINEAR_GRAPH): Promise<{ id: string; name: string }> {

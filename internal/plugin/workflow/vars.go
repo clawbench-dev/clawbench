@@ -176,3 +176,17 @@ func clipText(s string, limit int) string {
 	}
 	return string(runes[:limit]) + fmt.Sprintf("\n…（已截断，原文 %d 字符）", len(runes))
 }
+
+// graphUsesInput 报告这张图里有没有节点用到了本次运行输入（{{input}}）。
+//
+// 手动运行点「运行」时靠它决定要不要弹输入框：没有任何节点用到 input，
+// 输入填了也没处去，直接开跑。范围是**任意节点**（不只是入口节点），与
+// resolvePrompt 替换变量的范围一致（{{input}} 与 {{ input }} 两种写法）。
+func graphUsesInput(g Graph) bool {
+	for _, n := range g.Nodes {
+		if strings.Contains(n.Prompt, "{{input}}") || strings.Contains(n.Prompt, "{{ input }}") {
+			return true
+		}
+	}
+	return false
+}

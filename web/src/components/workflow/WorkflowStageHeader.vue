@@ -385,7 +385,6 @@ const overviewHint = computed(() => {
     return t('workflow.run.pausedHint')
   }
   if (r.status === 'cancelled') return t('workflow.run.cancelledHint')
-  if (r.status === 'pending') return t('workflow.run.pendingHint')
   if ((r.pausedCount ?? 0) > 0 && waitingNodes(r).length > 0) {
     return t('workflow.run.pausedNodesOverview', { list: pausedNodeList(r) })
   }
@@ -416,7 +415,7 @@ const showPause = computed(() => props.run.status === 'running')
 const pauseLabel = computed(() => (phase.value === 'waiting' ? t('workflow.run.pauseAll') : t('workflow.run.pause')))
 /** 停着能继续：暂停 / 取消都给「继续」（取消只是不显示等待样式）。 */
 const showResume = computed(() => props.run.status === 'paused' || props.run.status === 'cancelled')
-const showCancel = computed(() => props.run.status === 'running' || props.run.status === 'pending' || props.run.status === 'paused')
+const showCancel = computed(() => props.run.status === 'running' || props.run.status === 'paused')
 /** 节点视图、正在看的那一步已暂停：停着或部分暂停（别的分支在跑）都给「现在交接」。 */
 const canStartHandoff = computed(
   () =>

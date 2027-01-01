@@ -35,7 +35,7 @@ func TestPhase_FromStatusAndPausedCount(t *testing.T) {
 	require.Equal(t, "paused", RunPaused.Phase(0), "整条暂停不因 paused 节点数变成 waiting")
 	require.Equal(t, "cancelled", RunCancelled.Phase(0))
 	require.Equal(t, "succeeded", RunSucceeded.Phase(0))
-	require.Equal(t, "pending", RunPending.Phase(0))
+
 }
 
 // TestRoutes_RunDetail_PhaseField：运行详情下发 phase 与 waitReason；部分暂停是 waiting。

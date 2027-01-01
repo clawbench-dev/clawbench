@@ -53,7 +53,7 @@
           class="wf-pick-row"
           :data-workflow-id="wf.id"
           :disabled="workflowBusy"
-          @click="handlePickWorkflow(wf.id)"
+          @click="handlePickWorkflow(wf.id, wf.usesInput === true)"
         >
           <span class="wf-pick-icon"><Network :size="15" /></span>
           <span class="wf-pick-main">
@@ -315,8 +315,9 @@ const emit = defineEmits<{
   (e: 'select', agentId: string | string[]): void
   /** User flipped the single/group/workflow segmented switch (create page only). */
   (e: 'switch-mode', mode: 'single' | 'group' | 'workflow'): void
-  /** A flow was picked: the host starts a run and opens its session. */
-  (e: 'pick-workflow', workflowId: string): void
+  /** A flow was picked: the host starts a run and opens its session.
+   *  `usesInput` tells the host whether to ask for the run input first. */
+  (e: 'pick-workflow', workflowId: string, usesInput: boolean): void
   /** "New flow" was picked: the host opens the workflow tab's template picker. */
   (e: 'create-workflow'): void
 }>()
@@ -350,10 +351,10 @@ async function loadWorkflowsForPicker() {
   }
 }
 
-function handlePickWorkflow(workflowId: string) {
+function handlePickWorkflow(workflowId: string, usesInput: boolean) {
   if (Date.now() - openTime < 400) return
   // 关抽屉由调用方决定：起运行失败（流程还没配完）时要留在原地让人换一条。
-  emit('pick-workflow', workflowId)
+  emit('pick-workflow', workflowId, usesInput)
 }
 
 /** Search text for the picker. Filters what is rendered AND what ↑/↓ walks. */

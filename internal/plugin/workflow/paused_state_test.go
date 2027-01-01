@@ -205,7 +205,7 @@ func TestResumeAndPause_ClearStaleRunError(t *testing.T) {
 
 	// 整条运行暂停（还没起调度）：error 也清空，原因由 wait_reason / 节点行说。
 	pend := &Run{
-		ID: "r_pause_err", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunPending,
+		ID: "r_pause_err", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunRunning,
 		ProjectID: projectID, SessionID: "sess_pe", TotalNodes: 1, Error: stale,
 	}
 	require.NoError(t, insertRun(pend))

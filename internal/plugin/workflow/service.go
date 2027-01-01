@@ -159,7 +159,7 @@ func CreateRun(p StartParams) (*Run, error) {
 		Snapshot:     wf.Graph,
 		State:        RunState{},
 		Input:        p.Input,
-		Status:       RunPending,
+		Status:       RunRunning,
 		Trigger:      p.Trigger,
 		TriggerRef:   p.TriggerRef,
 		TotalNodes:   len(wf.Graph.Nodes),
@@ -302,7 +302,7 @@ func startRun(run *Run, alreadyRunning bool) {
 	// paused 抢成 running（那条路还要重置未完成节点），再由这里接手。
 	running := RunRunning
 	if !alreadyRunning {
-		ok, err := setRunStatusIf(run.ID, []RunStatus{RunPending, RunRunning}, running, runUpdate{})
+		ok, err := setRunStatusIf(run.ID, []RunStatus{RunRunning}, running, runUpdate{})
 		if err != nil {
 			slog.Warn("workflow: mark running failed", "run", run.ID, "err", err)
 		} else if !ok {
@@ -338,34 +338,6 @@ func startRun(run *Run, alreadyRunning bool) {
 		}()
 		executeRun(ctx, run, h.cmds)
 	}()
-}
-
-// StartRunWithInput 给一条还在「待开始」的运行填上本次输入并启动调度。
-//
-// 手动运行现在建出来先停在 pending：初始输入（节点里 {{input}} 的来源）改在
-// 运行会话里填——从画布点「运行」还是从新建会话里选流程，都落到同一个输入
-// 入口。填完（或明确点「不填，直接开始」传空串）才真正开始跑。定时触发的
-// 运行不走这里（创建时就带着任务提示词直接 StartRun）。
-func StartRunWithInput(runID, input string) error {
-	run, err := getRun(runID)
-	if err != nil {
-		return err
-	}
-	if run == nil {
-		return errNotFound
-	}
-	if run.Status != RunPending {
-		return &GraphError{Status: 409, Msg: "run already started"}
-	}
-	if strings.TrimSpace(input) != "" {
-		in := strings.TrimSpace(input)
-		if err := updateRun(run.ID, runUpdate{Input: &in}); err != nil {
-			return err
-		}
-		run.Input = in
-	}
-	StartRun(run)
-	return nil
 }
 
 // leaveWait 在运行重新进入调度前清掉等待锚点（active 计时从这一刻续上）。
@@ -540,7 +512,7 @@ func CancelRun(runID string) error {
 		for _, sid := range mustAllNodeSessions(run.ID) {
 			service.CancelSession(sid)
 		}
-		ok, setErr := setRunStatusIf(run.ID, []RunStatus{RunPaused, RunPending}, RunCancelled,
+		ok, setErr := setRunStatusIf(run.ID, []RunStatus{RunPaused}, RunCancelled,
 			runUpdate{State: stateWithOpenNodesPaused(&run.State), Error: strPtr(""), WaitReason: strPtr(""), FinishedAt: strPtr(now())})
 		if setErr != nil {
 			return setErr
@@ -570,7 +542,7 @@ func CancelRun(runID string) error {
 	for _, n := range mustNodesWithSession(run.ID) {
 		service.CancelSession(n.SessionID)
 	}
-	ok, err := setRunStatusIf(run.ID, []RunStatus{RunPending, RunRunning, RunPaused}, RunCancelled,
+	ok, err := setRunStatusIf(run.ID, []RunStatus{RunRunning, RunPaused}, RunCancelled,
 		runUpdate{State: stateWithOpenNodesPaused(&run.State), Error: strPtr(""), WaitReason: strPtr(""), FinishedAt: strPtr(now())})
 	if err != nil {
 		return err
@@ -687,16 +659,6 @@ func PauseRun(runID string) error {
 	if run.Status == RunCancelled {
 		_, serr := setRunStatusIf(run.ID, []RunStatus{RunCancelled}, RunCancelled, runUpdate{})
 		return serr
-	}
-	if run.Status != RunRunning {
-		ok, serr := setRunStatusIf(run.ID, []RunStatus{RunPending}, RunPaused, runUpdate{WaitReason: strPtr(WaitReasonManual), Error: strPtr("")})
-		if serr != nil {
-			return serr
-		}
-		if ok {
-			emitSystem(runProjectPath(run), run.SessionID, "运行已暂停")
-		}
-		return nil
 	}
 	// 先落 paused（wait_reason = manual），再取消调度：executeRun 据此把结局
 	// 判成暂停而不是取消。

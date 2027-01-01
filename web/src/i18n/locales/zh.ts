@@ -8334,7 +8334,6 @@ export default {
       submitFailed: '回答没送出去，请重试',
     },
     status: {
-      pending: '待开始',
       running: '运行中',
       // 部分暂停：运行还在跑（别的分支照跑），但有节点停住等你处理。
       waiting: '部分暂停 · 等你处理',
@@ -8610,12 +8609,11 @@ export default {
       loading: '正在读取运行…',
       loadFailed: '运行加载失败',
       noRun: '还没有运行记录',
-      pendingHint: '在下方卡片填写本次运行的输入后点「开始运行」；也可以点「不填，直接开始」。',
       startCardTitle: '这次要做什么',
       startRun: '开始运行',
       modeLockedHint: '已结束的运行不能切模式',
-      startWithoutInput: '不填，直接开始',
       inputPlaceholder: '这次要做什么？（节点里用 input 变量引用它）',
+      startDialogHint: '留空也能开始；这段话就是节点里 input 变量引用到的输入。',
       clarifyPlaceholder: '回答它的问题，或者说「可以开始了」',
       pause: '暂停',
       pauseAll: '全部暂停',
