@@ -7,8 +7,8 @@
       code="<ModalDialog :open=&quot;open&quot; title=&quot;重命名&quot; size=&quot;narrow&quot; @close=&quot;open = false&quot;>
   <div class=&quot;my-body&quot;>…</div>
   <template #footer>
-    <button class=&quot;fbtn&quot; @click=&quot;open = false&quot;>取消</button>
-    <button class=&quot;fbtn fbtn-primary&quot;>确认</button>
+    <button class=&quot;fbtn fbtn--lg&quot; @click=&quot;open = false&quot;>取消</button>
+    <button class=&quot;fbtn fbtn--lg fbtn-primary&quot;>确认</button>
   </template>
 </ModalDialog>"
     >
@@ -40,7 +40,7 @@
       code="<BottomSheet :open=&quot;open&quot; title=&quot;选择主题&quot; auto @close=&quot;open = false&quot;>
   内容
   <template #footer>
-    <button class=&quot;fbtn fbtn-primary&quot;>完成</button>
+    <button class=&quot;fbtn fbtn--lg fbtn-primary&quot;>完成</button>
   </template>
 </BottomSheet>"
     >
