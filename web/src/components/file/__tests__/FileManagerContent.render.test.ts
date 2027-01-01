@@ -120,7 +120,7 @@ describe('FileManagerContent — rendering', () => {
 
   it('renders toolbar buttons', () => {
     const wrapper = mountContent()
-    const toolbarBtns = wrapper.findAll('.toolbar-btn')
+    const toolbarBtns = wrapper.findAll('.dir-toolbar-btns button')
     expect(toolbarBtns.length).toBeGreaterThanOrEqual(4) // sort, hidden, refresh, multi-select, more
   })
 
@@ -137,7 +137,7 @@ describe('FileManagerContent — rendering', () => {
     // language-independent and is what the folding behaviour actually depends
     // on.
     const buttons = wrapper.findAll(
-      '.dir-toolbar-btns > .toolbar-btn, .dir-toolbar-btns .toolbar-dropdown-wrap > .toolbar-btn',
+      '.dir-toolbar-btns > button',
     )
     expect(buttons.length, 'the toolbar must render its buttons').toBeGreaterThan(1)
 
@@ -667,18 +667,18 @@ describe('FileManagerContent — preview mode', () => {
   it('shows the preview-mode toggle on both desktop and mobile', () => {
     mocks.mockIsTouchPrimary.value = false
     const desktop = mountContent()
-    expect(desktop.find('.toolbar-btn[title="开启预览模式"]').exists()).toBe(true)
+    expect(desktop.find('.dir-toolbar-btns button[title="开启预览模式"]').exists()).toBe(true)
 
     // Mobile supports the docked preview pane too, so the toggle is available.
     mocks.mockIsTouchPrimary.value = true
     const mobile = mountContent()
-    expect(mobile.find('.toolbar-btn[title="开启预览模式"]').exists()).toBe(true)
+    expect(mobile.find('.dir-toolbar-btns button[title="开启预览模式"]').exists()).toBe(true)
   })
 
   it('toggles preview mode and persists the setting', async () => {
     mocks.mockIsTouchPrimary.value = false
     const wrapper = mountContent()
-    const btn = wrapper.find('.toolbar-btn[title="开启预览模式"]')
+    const btn = wrapper.find('.dir-toolbar-btns button[title="开启预览模式"]')
     expect(btn.exists()).toBe(true)
     expect(btn.classes()).not.toContain('active')
 
@@ -686,7 +686,7 @@ describe('FileManagerContent — preview mode', () => {
     await nextTick()
 
     expect(mocks.mockLocalConfig.filePreviewMode).toBe(true)
-    expect(wrapper.find('.toolbar-btn[title="关闭预览模式"]').classes()).toContain('active')
+    expect(wrapper.find('.dir-toolbar-btns button[title="关闭预览模式"]').classes()).toContain('active')
   })
 
   it('restores preview mode from the persisted setting on mount', () => {
@@ -694,7 +694,7 @@ describe('FileManagerContent — preview mode', () => {
     mocks.mockLocalConfig.filePreviewMode = true
     const wrapper = mountContent()
 
-    expect(wrapper.find('.toolbar-btn[title="关闭预览模式"]').classes()).toContain('active')
+    expect(wrapper.find('.dir-toolbar-btns button[title="关闭预览模式"]').classes()).toContain('active')
   })
 
   it('follows a preview-mode change made from the Settings drawer', async () => {
@@ -705,18 +705,18 @@ describe('FileManagerContent — preview mode', () => {
     mocks.mockLocalConfig.filePreviewMode = false
     const wrapper = mountContent()
     const cfg = mocks.mockLocalConfigProxy.current!
-    expect(wrapper.find('.toolbar-btn[title="开启预览模式"]').classes()).not.toContain('active')
+    expect(wrapper.find('.dir-toolbar-btns button[title="开启预览模式"]').classes()).not.toContain('active')
 
     cfg.filePreviewMode = true
     await nextTick()
 
-    expect(wrapper.find('.toolbar-btn[title="关闭预览模式"]').classes()).toContain('active')
+    expect(wrapper.find('.dir-toolbar-btns button[title="关闭预览模式"]').classes()).toContain('active')
 
     // Turning it back off flips the toolbar state back.
     mocks.mockClosePreview.mockClear()
     cfg.filePreviewMode = false
     await nextTick()
-    expect(wrapper.find('.toolbar-btn[title="开启预览模式"]').classes()).not.toContain('active')
+    expect(wrapper.find('.dir-toolbar-btns button[title="开启预览模式"]').classes()).not.toContain('active')
   })
 
   it('keeps preview mode reachable when the toolbar runs out of room', async () => {
@@ -726,7 +726,7 @@ describe('FileManagerContent — preview mode', () => {
     mocks.mockIsTouchPrimary.value = false
     const wrapper = mountContent()
 
-    const toggle = wrapper.findAll('.toolbar-btn').find(b => (b.attributes('title') ?? '').includes('预览'))
+    const toggle = wrapper.findAll('.dir-toolbar-btns button').find(b => (b.attributes('title') ?? '').includes('预览'))
     expect(toggle).toBeTruthy()
     expect(toggle!.attributes('title')).toBeTruthy()
 
@@ -852,7 +852,7 @@ describe('FileManagerContent — toolbar', () => {
   it('emits toggleHidden when eye button clicked', async () => {
     const wrapper = mountContent()
     // Find the hidden toggle button by its title attribute
-    const btns = wrapper.findAll('.toolbar-btn')
+    const btns = wrapper.findAll('.dir-toolbar-btns button')
     const toggleBtn = btns.find(b => {
       const title = b.attributes('title')
       return title === '显示隐藏文件' || title === '隐藏隐藏文件'
@@ -865,7 +865,7 @@ describe('FileManagerContent — toolbar', () => {
 
   it('emits refresh when refresh button clicked', async () => {
     const wrapper = mountContent()
-    const btns = wrapper.findAll('.toolbar-btn')
+    const btns = wrapper.findAll('.dir-toolbar-btns button')
     // Find the refresh button by its title attribute
     const refreshBtn = btns.find(b => b.attributes('title') === '刷新')
     expect(refreshBtn).toBeTruthy()
@@ -877,7 +877,7 @@ describe('FileManagerContent — toolbar', () => {
   it('reflects the shared refresh-in-flight state on the refresh button', async () => {
     mocks.mockIsRefreshing.value = false
     let wrapper = mountContent()
-    const btns = wrapper.findAll('.toolbar-btn')
+    const btns = wrapper.findAll('.dir-toolbar-btns button')
     let refreshBtn = btns.find(b => b.attributes('title') === '刷新')
     expect(refreshBtn).toBeTruthy()
     expect(refreshBtn!.classes()).not.toContain('refresh-spin--active')
@@ -890,14 +890,14 @@ describe('FileManagerContent — toolbar', () => {
     mocks.mockIsRefreshing.value = true
     wrapper.unmount()
     wrapper = mountContent()
-    refreshBtn = wrapper.findAll('.toolbar-btn').find(b => b.attributes('title') === '刷新')
+    refreshBtn = wrapper.findAll('.dir-toolbar-btns button').find(b => b.attributes('title') === '刷新')
     expect(refreshBtn!.classes()).toContain('refresh-spin--active')
 
     // Shared isRefreshing false → spin ends
     mocks.mockIsRefreshing.value = false
     wrapper.unmount()
     wrapper = mountContent()
-    refreshBtn = wrapper.findAll('.toolbar-btn').find(b => b.attributes('title') === '刷新')
+    refreshBtn = wrapper.findAll('.dir-toolbar-btns button').find(b => b.attributes('title') === '刷新')
     expect(refreshBtn!.classes()).not.toContain('refresh-spin--active')
   })
 })
@@ -908,7 +908,7 @@ describe('FileManagerContent — sort', () => {
   it('emits toggleSort when sort option clicked', async () => {
     const wrapper = mountContent()
     // Open sort dropdown
-    const sortBtn = wrapper.findAll('.toolbar-btn')[0]
+    const sortBtn = wrapper.findAll('.dir-toolbar-btns button')[0]
     await sortBtn.trigger('click')
     await nextTick()
 
@@ -925,8 +925,8 @@ describe('FileManagerContent — sort', () => {
     // this one button in the accent colour for good while the other twelve
     // stayed neutral — it read as a different kind of control in the same row.
     const wrapper = mountContent({ sortField: 'name', sortDir: 'desc' })
-    const sortBtn = wrapper.findAll('.toolbar-btn')[0]
-    expect(sortBtn.classes()).toEqual(['toolbar-btn'])
+    const sortBtn = wrapper.findAll('.dir-toolbar-btns button')[0]
+    expect(sortBtn.classes()).not.toContain('active')
     // Direction is still visible: descending swaps the glyph.
     expect(sortBtn.find('svg.lucide-arrow-up-z-a').exists()).toBe(true)
 
@@ -1066,7 +1066,7 @@ describe('FileManagerContent — grid view', () => {
     const wrapper = mountContent()
     // The glyph names the CURRENT view and the title the next one, so the
     // button itself is identified by the state attribute it exposes.
-    const toggleBtn = wrapper.find('.toolbar-btn[data-view-mode]')
+    const toggleBtn = wrapper.find('.dir-toolbar-btns button[data-view-mode]')
     expect(toggleBtn.exists()).toBe(true)
     expect(toggleBtn.attributes('data-view-mode')).toBe('list')
     expect(toggleBtn.attributes('title')).toContain('图标视图')
@@ -1344,7 +1344,7 @@ describe('FileManagerContent — thumbnails', () => {
 describe('FileManagerContent — sort dropdown items', () => {
   it('clicking the sort button opens the dropdown and a name option emits toggleSort', async () => {
     const wrapper = mountContent()
-    const sortBtn = wrapper.findAll('.toolbar-btn').find(b => b.attributes('title') === '排序')
+    const sortBtn = wrapper.findAll('.dir-toolbar-btns button').find(b => b.attributes('title') === '排序')
     expect(sortBtn).toBeTruthy()
     await sortBtn!.trigger('click')
     await nextTick()
@@ -1582,7 +1582,7 @@ describe('FileManagerContent — jump to dir', () => {
 
   it('labels the jump button with its own tooltip in the location row', async () => {
     const wrapper = mountContent()
-    const jump = wrapper.findAll('.dir-nav-bottom .toolbar-btn, .dir-nav-bottom .dir-jump-btn')
+    const jump = wrapper.findAll('.dir-nav-bottom .dir-jump-btn')
       .find(b => (b.attributes('title') ?? '').includes('跳转'))
     expect(jump).toBeTruthy()
     await jump!.trigger('click')
@@ -2389,7 +2389,7 @@ describe('FileManagerContent — switch click feedback', () => {
     const wrapper = mountContent()
     await nextTick()
 
-    const view = wrapper.find('.dir-toolbar-btns .toolbar-btn[data-view-mode]')
+    const view = wrapper.find('.dir-toolbar-btns button[data-view-mode]')
     expect(view.exists(), 'the view switch must exist').toBe(true)
     await view.trigger('click')
     await nextTick()

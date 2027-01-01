@@ -477,8 +477,8 @@
 
     <!-- Fixed bottom bar -->
     <div class="form-footer">
-      <button class="fbtn" @click="$emit('close')">{{ t('common.cancel') }}</button>
-      <button class="fbtn fbtn-primary" :disabled="saving" @click="submit">
+      <button class="fbtn fbtn--lg" @click="$emit('close')">{{ t('common.cancel') }}</button>
+      <button class="fbtn fbtn--lg fbtn-primary" :disabled="saving" @click="submit">
         <Save v-if="!saving" :size="14" />
         <LoadingIndicator v-else class="action-btn-spinner" size="sm" inline />
         {{ mode === 'create' ? t('task.form.create') : t('task.form.save') }}

@@ -515,7 +515,7 @@ describe('FileManagerContent — doRename', () => {
 describe('FileManagerContent — multi-select', () => {
   it('renders multi-select button in toolbar', () => {
     const wrapper = mountContent()
-    const btns = wrapper.findAll('.toolbar-btn')
+    const btns = wrapper.findAll('.dir-toolbar-btns button')
     // The CheckSquare button for multi-select should exist
     expect(btns.length).toBeGreaterThanOrEqual(4)
   })
@@ -1745,7 +1745,7 @@ describe('FileManagerContent — create file/folder', () => {
 
   it('doNewFile via toolbar button opens an Untitled editor (emits newFile)', async () => {
     const wrapper = mountContent()
-    const btns = wrapper.findAll('.toolbar-btn')
+    const btns = wrapper.findAll('.dir-toolbar-btns button')
     const newFileBtn = btns.find(b => b.attributes('title') === '新建文件')
     expect(newFileBtn).toBeTruthy()
     await newFileBtn!.trigger('click')
@@ -1758,7 +1758,7 @@ describe('FileManagerContent — create file/folder', () => {
 
   it('doNewFolder via toolbar button creates a folder and emits refresh', async () => {
     const wrapper = mountContent()
-    const btns = wrapper.findAll('.toolbar-btn')
+    const btns = wrapper.findAll('.dir-toolbar-btns button')
     const newFolderBtn = btns.find(b => b.attributes('title') === '新建文件夹')
     expect(newFolderBtn).toBeTruthy()
     await newFolderBtn!.trigger('click')
@@ -2486,7 +2486,7 @@ describe('FileManagerContent — multi-select action bar', () => {
     expect(toolbar.exists()).toBe(true)
     expect(toolbar.find('.ms-select-all-btn').exists()).toBe(true)
     // Exit button is the first icon button in the multi-select toolbar.
-    const exitBtn = toolbar.find('.toolbar-btn')
+    const exitBtn = toolbar.find('button')
     await exitBtn.trigger('click')
     await nextTick()
     expect(wrapper.vm.multiSelectState.active).toBe(false)
@@ -2896,7 +2896,7 @@ describe('FileManagerContent — dropdowns', () => {
     // its own click counted as "outside" too — the menu opened and closed in
     // the same click, so it could never be opened.
     const wrapper = mountContent()
-    const trigger = wrapper.find('.dir-toolbar-btns > .toolbar-btn')
+    const trigger = wrapper.find('.dir-toolbar-btns > button')
     expect(trigger.exists()).toBe(true)
     // The handler runs on `document`, and this mount is not attached to it, so
     // the event is handed over directly — the point is the target, not the

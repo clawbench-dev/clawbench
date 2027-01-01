@@ -36,7 +36,7 @@ describe('FileManagerContent — resident search', () => {
     // The search bar is always present — there is no mode to enter.
     expect(wrapper.find('.fs-input-row').exists()).toBe(true)
     // No toolbar search toggle and no in-bar close button.
-    const titles = wrapper.findAll('.toolbar-btn').map(b => b.attributes('title') ?? '')
+    const titles = wrapper.findAll('.dir-toolbar-btns button').map(b => b.attributes('title') ?? '')
     expect(titles.some(t => t.includes('搜索文件'))).toBe(false)
     expect(wrapper.find('.fs-close-btn').exists()).toBe(false)
   })
@@ -141,7 +141,7 @@ describe('FileManagerContent — resident search', () => {
     // Browse toolbar: the sort button is present, the multi-select bar is not.
     // It lives in `.toolbar-dropdown-wrap` (which anchors its popup), so the
     // shared ActionBar rules reach it as a descendant, not a direct child.
-    expect(wrapper.find('.dir-toolbar-btns .toolbar-btn').exists()).toBe(true)
+    expect(wrapper.find('.dir-toolbar-btns button').exists()).toBe(true)
     expect(wrapper.find('.ms-toolbar-btns').exists()).toBe(false)
 
     wrapper.vm.multiSelectState.active = true
