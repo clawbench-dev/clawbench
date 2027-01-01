@@ -510,9 +510,6 @@ async function save() {
   flex: none;
   color: var(--text-muted);
 }
-.delegation-entry__remove {
-  align-self: center;
-}
 .delegation-entry__prompt {
   width: 100%;
   box-sizing: border-box;
@@ -534,6 +531,7 @@ async function save() {
 .delegation-entry__test,
 .delegation-entry__remove {
   flex: none;
+  align-self: center;
 }
 .delegation-entry__spin {
   animation: delegation-spin 1s linear infinite;
