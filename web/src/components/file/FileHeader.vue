@@ -7,7 +7,7 @@
     <div v-if="canNavigateBack || canGoBackFile || canGoForwardFile" class="file-header-nav">
       <button
         v-if="canNavigateBack || canGoBackFile"
-        class="file-header-btn file-header-back-btn"
+        class="icon-btn file-header-back-btn"
         type="button"
         :title="backLabel || t('file.overlay.back')"
         :aria-label="backLabel || t('file.overlay.back')"
@@ -17,7 +17,7 @@
       </button>
       <button
         v-if="canGoForwardFile"
-        class="file-header-btn"
+        class="icon-btn"
         type="button"
         :title="t('file.overlay.forward')"
         :aria-label="t('file.overlay.forward')"
@@ -42,95 +42,81 @@
            Office binaries carry no `content` (they are rendered from their raw
            URL), so they are admitted by type: the reload they need re-fetches
            the document rather than text. -->
-      <RefreshButton v-if="(hasTextContent || isOfficeFile) && !isUntitled" data-toolbar-id="refresh" icon="RotateCw" class="file-header-btn" :loading="refreshing" :disabled="refreshing" :title="t('nav.refresh')" @click.stop="handleRefresh">
+      <RefreshButton v-if="(hasTextContent || isOfficeFile) && !isUntitled" data-toolbar-id="refresh" icon="RotateCw"  :loading="refreshing" :disabled="refreshing" :title="t('nav.refresh')" @click.stop="handleRefresh">
       </RefreshButton>
-
       <!-- Collapse / restore the chat pane used to live here. It is now the
            panel title bar's maximize button, which does the same thing for
            every tab instead of only the file viewer. -->
-
       <!-- TOC button (only for file types that support TOC) -->
-      <button v-if="hasToc" data-toolbar-id="toc" class="file-header-btn" :class="{ active: tocOpen }" @click.stop="handleToggleToc" :title="t('file.header.toc')">
+      <button v-if="hasToc" data-toolbar-id="toc"  :class="{ active: tocOpen }" @click.stop="handleToggleToc" :title="t('file.header.toc')">
         <List :size="14" />
       </button>
-
       <!-- Search button (only for file types that support search) -->
-      <button v-if="hasSearch && !visualEditing" data-toolbar-id="search" class="file-header-btn" :class="{ active: searchOpen }" @click.stop="handleToggleSearch" :title="t('file.header.search')">
+      <button v-if="hasSearch && !visualEditing" data-toolbar-id="search"  :class="{ active: searchOpen }" @click.stop="handleToggleSearch" :title="t('file.header.search')">
         <Search :size="14" />
       </button>
-
       <!-- Element inspect mode (rendered HTML only): hover to outline, click to
            quote the element. Placed with the other view tools (search / fit)
            rather than at the tail, so a narrow header does not fold it away —
            it is the only entry point to the mode. -->
-      <button v-if="isHtml && isMarkdownRendered" data-toolbar-id="inspectHtml" class="file-header-btn" :class="{ active: htmlInspectActive }" :aria-pressed="htmlInspectActive" @click.stop="handleToggleHtmlInspect" :title="t('file.header.inspectElement')" :aria-label="t('file.header.inspectElement')">
+      <button v-if="isHtml && isMarkdownRendered" data-toolbar-id="inspectHtml"  :class="{ active: htmlInspectActive }" :aria-pressed="htmlInspectActive" @click.stop="handleToggleHtmlInspect" :title="t('file.header.inspectElement')" :aria-label="t('file.header.inspectElement')">
         <ScanSearch :size="14" />
       </button>
-
       <!-- Fit-width / reset zoom button (for PDF) -->
-      <button v-if="hasFitWidth" data-toolbar-id="fitWidth" class="file-header-btn" @click.stop="handleFitWidth" :title="t('file.header.fitWidth')">
+      <button v-if="hasFitWidth" data-toolbar-id="fitWidth"  @click.stop="handleFitWidth" :title="t('file.header.fitWidth')">
         <MoveHorizontal :size="14" />
       </button>
-
       <!-- Quote in chat: opens the shared quote composer with this file attached,
            matching the issue/PR detail header. Not a toggle — the composer is the
            single entry point, and an attached file is removed from its chip in
            the chat input. -->
       <!-- Translate the previewed document. Read-only views only: an editor's
            content must not be swapped under the user's cursor. -->
-      <button v-if="canTranslate" ref="translateBtnRef" data-toolbar-id="translate" class="file-header-btn" :disabled="translateBusy" @click.stop="emit('translate')" :title="t('file.header.translate')" :aria-label="t('file.header.translate')">
+      <button v-if="canTranslate" ref="translateBtnRef" data-toolbar-id="translate"  :disabled="translateBusy" @click.stop="emit('translate')" :title="t('file.header.translate')" :aria-label="t('file.header.translate')">
         <LoadingIndicator v-if="translateBusy" size="sm" inline />
         <Languages v-else :size="14" />
       </button>
-      <button v-if="!isUntitled" ref="attachBtnRef" data-toolbar-id="attach" class="file-header-btn" @click.stop="handleQuoteInChat" :title="t('file.header.quoteInChat')" :aria-label="t('file.header.quoteInChat')">
+      <button v-if="!isUntitled" ref="attachBtnRef" data-toolbar-id="attach"  @click.stop="handleQuoteInChat" :title="t('file.header.quoteInChat')" :aria-label="t('file.header.quoteInChat')">
         <MessageSquare :size="14" />
       </button>
-
       <!-- Send by email: stages this file (or packs it, for a directory) and
            opens the mail panel's composer with it attached. Inline rather than
            in the More menu — it is an action on the open file, the same class
            of thing as 引用对话 next to it; ActionBar folds it away on its own
            when the header runs out of room. -->
-      <button v-if="!isUntitled && !editing && mailEnabled" data-toolbar-id="sendByMail" class="file-header-btn" @click.stop="handleSendByMail" :title="t('file.header.sendByMail')" :aria-label="t('file.header.sendByMail')">
+      <button v-if="!isUntitled && !editing && mailEnabled" data-toolbar-id="sendByMail"  @click.stop="handleSendByMail" :title="t('file.header.sendByMail')" :aria-label="t('file.header.sendByMail')">
         <Mail :size="14" />
       </button>
-
       <!-- Lightbox view button (image / svg files only): opens the image full-size
            in the shared Lightbox (zoom + sibling navigation). Attach lives on the
            same header — no need for a per-image header. -->
-      <button v-if="isImageFile" data-toolbar-id="viewImage" class="file-header-btn" @click.stop="handleViewImage" :title="t('imageBlock.view')">
+      <button v-if="isImageFile" data-toolbar-id="viewImage"  @click.stop="handleViewImage" :title="t('imageBlock.view')">
         <Maximize2 :size="14" />
       </button>
-
       <!-- Toggle view button (source/rendered). Always an eye icon: highlighted
            when the rendered preview is shown, dimmed for the source view. It is
            disabled while editing so the edit button stays the sole relevant control. -->
-      <button v-if="canToggleView" data-toolbar-id="toggleView" class="file-header-btn" :class="{ active: effectiveViewMode === 'rendered' }" :disabled="editing" @click.stop="handleToggleView" :title="effectiveViewMode === 'rendered' ? t('file.header.sourceView') : t('file.header.renderedView')">
+      <button v-if="canToggleView" data-toolbar-id="toggleView"  :class="{ active: effectiveViewMode === 'rendered' }" :disabled="editing" @click.stop="handleToggleView" :title="effectiveViewMode === 'rendered' ? t('file.header.sourceView') : t('file.header.renderedView')">
         <Eye :size="14" />
       </button>
-
       <!-- Edit toggle button — always directly beside the preview toggle -->
-      <button v-if="isEditable" data-toolbar-id="edit" class="file-header-btn" :class="{ active: editing }" @click.stop="handleToggleEdit" :title="editing ? t('file.header.finishEditing') : t('file.header.edit')">
+      <button v-if="isEditable" data-toolbar-id="edit"  :class="{ active: editing }" @click.stop="handleToggleEdit" :title="editing ? t('file.header.finishEditing') : t('file.header.edit')">
         <Pencil :size="14" />
       </button>
-
       <!-- Visual (WYSIWYG) markdown editing — the second editing mode. Only
            offered while not editing: once inside, the existing edit toggle owns
            the exit flow, and switching editors mid-session would have to carry
            unsaved text between two different document models. -->
-      <button v-if="canWysiwygEdit" data-toolbar-id="wysiwygEdit" class="file-header-btn" @click.stop="handleWysiwygEdit" :title="t('file.header.wysiwygEdit')">
+      <button v-if="canWysiwygEdit" data-toolbar-id="wysiwygEdit"  @click.stop="handleWysiwygEdit" :title="t('file.header.wysiwygEdit')">
         <PenLine :size="14" />
       </button>
-
       <!-- Word wrap / line numbers / sticky scroll moved to the More menu
            (permanentMenuIds): they are editor preferences, set once and rarely
            touched, and all three are also available in Settings → File display. -->
-
       <!-- Download button -->
-      <button v-if="!isUntitled" data-toolbar-id="download" class="file-header-btn" @click.stop="handleDownload" :title="t('common.download')">
+      <button v-if="!isUntitled" data-toolbar-id="download"  @click.stop="handleDownload" :title="t('common.download')">
         <Download :size="14" />
       </button>
-
       <!-- Low-frequency actions (details, delete, editor preferences) live in
            the same "more" menu ActionBar builds for the buttons that do not
            fit, so there is exactly one overflow affordance. -->
@@ -209,7 +195,7 @@
       <button
         type="button"
         data-toolbar-id="closeOverlay"
-        class="file-header-btn is-danger overlay-close-btn"
+        class="icon-btn is-danger overlay-close-btn"
         :title="t('common.close')"
         :aria-label="t('common.close')"
         @click.stop="$emit('overlayClose')"
@@ -748,28 +734,6 @@ function handleFileNameDragEnd() {
 }
 
 
-/* Size, radius, colour and hover come from the shared ActionBar row rules
-   (size="header"). This block keeps only the parts specific to this header. */
-.file-header-btn {
-    border: none;
-    background: transparent;
-    font-size: var(--font-size-xs);
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-.file-header-btn:disabled {
-    opacity: var(--opacity-disabled);
-    cursor: not-allowed;
-    pointer-events: none;
-}
-@media (hover: hover) {
-    .file-header-btn:disabled:hover {
-        background: transparent;
-        color: var(--text-secondary);
-    }
-}
 /* Dropdown */
 .dropdown-wrapper {
     position: relative;

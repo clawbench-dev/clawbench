@@ -15,7 +15,6 @@
         <span v-if="transportLabel && !tunnelUnavailable" class="proxy-transport-tag tunnel-transport" :title="t('proxy.transportLabel')">{{ transportLabel }}</span>
       </div>
       <RefreshButton
-        class="header-btn"
         data-action="proxy-refresh"
         :size="14"
         :loading="refreshing"
@@ -28,7 +27,7 @@
            than switching tabs directly so App.vue can record the proxy panel as
            the return origin — Back (Android hardware / edge swipe) then lands
            here instead of on whatever tab preceded the jump. -->
-      <button class="header-btn" data-action="proxy-open-settings" :title="t('proxy.openSettings')" @click="handleOpenSettings">
+      <button data-action="proxy-open-settings" :title="t('proxy.openSettings')" @click="handleOpenSettings">
         <SettingsIcon :size="14" />
       </button>
     </ActionBar>
@@ -1139,24 +1138,6 @@ onMounted(() => {
   font-weight: var(--font-weight-medium);
   line-height: 1;
   white-space: nowrap;
-}
-
-.create-btn,
-.header-btn {
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  transition: background var(--duration-base) ease, color var(--duration-base) ease;
-  position: relative;
-}
-
-.header-btn:disabled {
-  opacity: var(--opacity-muted);
-  cursor: not-allowed;
 }
 
 /* Tunnel tip banner (android background tip / web app recommendation) */

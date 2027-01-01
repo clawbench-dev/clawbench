@@ -10,13 +10,12 @@
         <span v-if="items.length > 0" class="share-count">{{ t('shareCenter.count', { count: items.length }) }}</span>
       </div>
       <ActionBar class="share-header-actions" mode="menu" align="end" size="header" v-tip>
-        <!-- Both buttons carry ONLY `header-btn`: size, radius, colour, hover
-             and press all come from the shared ActionBar row rules, and the
-             bar decides whether the labels fit. Restating any of it here is
-             how the refresh button ended up with a browser-drawn border while
-             the button next to it had none. -->
+        <!-- Both buttons are plain buttons inside the ActionBar: size, radius,
+             colour, hover and the border reset all come from the shared row
+             rules, and the bar decides whether the labels fit. Restating any of
+             it in a per-page class is how the refresh button ended up with a
+             browser-drawn border while the button next to it had none. -->
         <RefreshButton
-          class="header-btn"
           :loading="loading"
           :disabled="loading"
           :title="t('shareCenter.refresh')"
@@ -24,7 +23,7 @@
         >
         </RefreshButton>
         <button
-          class="header-btn is-danger"
+          class="is-danger"
           :disabled="items.length === 0 || loading || clearing"
           :title="t('shareCenter.clearAllTip')"
           data-action="clear-all"
@@ -888,25 +887,6 @@ useDataRefresh(['project'], () => {
 /* Wider than its content so the ActionBar can decide whether the labels fit. */
 .share-header-actions {
   flex: 1 1 auto;
-}
-
-/* Only what the shared ActionBar row rules do NOT set. Size, radius, colour,
-   hover and press all come from `.ab--header button` in css/components.css
-   (size="header"); restating them here is what made the refresh button and the
-   clear button disagree about having a border. */
-.header-btn {
-  border: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  gap: var(--space-2);
-}
-
-.header-btn:disabled {
-  opacity: var(--opacity-muted);
-  cursor: not-allowed;
 }
 
 /* ── Filters ── */

@@ -294,7 +294,7 @@ test.describe('HTML preview: refresh', () => {
       expect(before, 'the preview must load by URL, not srcdoc').toContain('?t=')
 
       // Nothing on disk changes between the two reads — that is the point.
-      await page.locator('.file-header-btn[title="Refresh"], .file-header-btn[title="刷新"]')
+      await page.locator('.header-actions button[title="Refresh"], .header-actions button[title="刷新"]')
         .first().click()
 
       await expect.poll(() => iframe.getAttribute('src'), { timeout: 10000 })

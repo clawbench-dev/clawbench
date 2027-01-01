@@ -10,7 +10,6 @@
       </div>
       <ActionBar class="wf-list-actions" mode="menu" align="end" size="header" v-tip>
         <RefreshButton
-          class="header-btn"
           data-action="workflow-list-refresh"
           :size="14"
           :loading="refreshing"
@@ -19,7 +18,7 @@
           @click="refresh"
         />
         <button
-          class="header-btn is-primary"
+          class="is-primary"
           type="button"
           data-action="workflow-new"
           :disabled="creating"
@@ -547,16 +546,6 @@ defineExpose({ reload: load })
 
 .wf-search-row :deep(.search-pill input) {
   font-size: var(--font-size-sm);
-}
-
-/* Only what the shared ActionBar row rules do NOT set (same as the other
-   panels' `.header-btn`). */
-.header-btn {
-  border: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .workflow-list-skeleton {

@@ -1451,7 +1451,7 @@ describe('ForgePanelContent unread tab', () => {
     mockLoad.mockClear()
 
     // The header refresh button is the last one in the header row.
-    const refresh = wrapper.findAll('.forge-header-btn').at(-1)!
+    const refresh = wrapper.findAll('.forge-header-actions button').at(-1)!
     await refresh.trigger('click')
     await flushPromises()
 

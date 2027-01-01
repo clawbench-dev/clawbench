@@ -323,16 +323,18 @@ describe('FileHeader', () => {
     expect(wrapper.find('.file-header-encoding').exists()).toBe(false)
   })
 
-  it('renders header actions with file-header-btn class', () => {
+  it('renders header actions as plain buttons inside the shared ActionBar', () => {
     const wrapper = mountHeader()
-    const btns = wrapper.findAll('.file-header-btn')
+    const btns = wrapper.findAll('.header-actions > button')
     expect(btns.length).toBeGreaterThan(0)
+    // The per-page class is gone: ActionBar owns the button reset now.
+    expect(wrapper.find('.file-header-btn').exists()).toBe(false)
   })
 
   describe('refresh button placement', () => {
     it('is the first inline toolbar button', () => {
       const wrapper = mountHeader()
-      const inline = wrapper.findAll('.header-actions > .file-header-btn')
+      const inline = wrapper.findAll('.header-actions > button')
       expect(inline[0].attributes('title')).toBe('Refresh')
     })
 
@@ -346,7 +348,7 @@ describe('FileHeader', () => {
 
     it('precedes TOC and search for a markdown file', () => {
       const wrapper = mountHeader({ file: { name: 'readme.md', path: '/tmp/readme.md', content: '# hi' }, viewMode: 'rendered' })
-      const inline = wrapper.findAll('.header-actions > .file-header-btn')
+      const inline = wrapper.findAll('.header-actions > button')
       const titles = inline.map(b => b.attributes('title') ?? '')
       expect(titles[0]).toBe('Refresh')
       expect(titles.indexOf('Refresh')).toBeLessThan(titles.indexOf('TOC'))
@@ -405,7 +407,7 @@ describe('FileHeader', () => {
       const wrapper = mountHeader({
         file: { name: 'app.apk', path: '/tmp/app.apk', content: null, isBinary: true, size: 100 },
       })
-      const inlineTitles = wrapper.findAll('.header-actions > .file-header-btn')
+      const inlineTitles = wrapper.findAll('.header-actions > button')
         .map(b => b.attributes('title') ?? '')
       for (const { title } of PERMANENT_CASES) {
         expect(inlineTitles, `"${title}" must not be an inline toolbar button`).not.toContain(title)
@@ -444,28 +446,28 @@ describe('FileHeader', () => {
   describe('toggleView button', () => {
     it('renders an eye icon with the active class when the rendered preview is shown', () => {
       const wrapper = mountHeader({ file: { name: 'readme.md', path: '/tmp/readme.md', content: '# hi' }, viewMode: 'rendered', editing: false })
-      const btn = wrapper.findAll('.header-actions .file-header-btn').find(b => b.attributes('title') === 'Source')
+      const btn = wrapper.findAll('.header-actions button').find(b => b.attributes('title') === 'Source')
       expect(btn).toBeTruthy()
       expect(btn!.classes()).toContain('active')
     })
 
     it('renders an eye icon without the active class when the source view is shown', () => {
       const wrapper = mountHeader({ file: { name: 'readme.md', path: '/tmp/readme.md', content: '# hi' }, viewMode: 'source', editing: false })
-      const btn = wrapper.findAll('.header-actions .file-header-btn').find(b => b.attributes('title') === 'Rendered')
+      const btn = wrapper.findAll('.header-actions button').find(b => b.attributes('title') === 'Rendered')
       expect(btn).toBeTruthy()
       expect(btn!.classes()).not.toContain('active')
     })
 
     it('is disabled while editing', () => {
       const wrapper = mountHeader({ file: { name: 'readme.md', path: '/tmp/readme.md', content: '# hi' }, viewMode: 'source', editing: true })
-      const btn = wrapper.findAll('.header-actions .file-header-btn').find(b => b.attributes('title') === 'Rendered')
+      const btn = wrapper.findAll('.header-actions button').find(b => b.attributes('title') === 'Rendered')
       expect(btn).toBeTruthy()
       expect((btn!.element as HTMLButtonElement).disabled).toBe(true)
     })
 
     it('sits directly beside the edit button with no other buttons in between', () => {
       const wrapper = mountHeader({ file: { name: 'readme.md', path: '/tmp/readme.md', content: '# hi' }, viewMode: 'source', editing: false })
-      const btns = wrapper.findAll('.header-actions .file-header-btn')
+      const btns = wrapper.findAll('.header-actions button')
       const toggleIndex = btns.findIndex(b => b.attributes('title') === 'Rendered')
       const editIndex = btns.findIndex(b => b.attributes('title') === 'Edit')
       expect(toggleIndex).toBeGreaterThanOrEqual(0)
@@ -486,7 +488,7 @@ describe('FileHeader', () => {
 
     it('is not rendered inline in the toolbar', () => {
       const wrapper = mountHeader({ file: { name: 'app.apk', path: '/tmp/app.apk', content: null, isBinary: true, size: 100 } })
-      const inline = wrapper.findAll('.header-actions > .file-header-btn').find(b => b.attributes('title') === 'Open as text')
+      const inline = wrapper.findAll('.header-actions > button').find(b => b.attributes('title') === 'Open as text')
       expect(inline).toBeUndefined()
     })
 
@@ -546,7 +548,7 @@ describe('FileHeader', () => {
   it('shows the spinning feedback when the shared refresh state is active', async () => {
     mockIsRefreshing.value = false
     let wrapper = mountHeader()
-    let refreshBtn = wrapper.findAll('.header-actions .file-header-btn').find(b => b.attributes('title') === 'Refresh')
+    let refreshBtn = wrapper.findAll('.header-actions button').find(b => b.attributes('title') === 'Refresh')
     expect(refreshBtn).toBeTruthy()
     expect(refreshBtn!.classes()).not.toContain('refresh-spin--active')
 
@@ -560,14 +562,14 @@ describe('FileHeader', () => {
     mockIsRefreshing.value = true
     wrapper.unmount()
     wrapper = mountHeader()
-    refreshBtn = wrapper.findAll('.header-actions .file-header-btn').find(b => b.attributes('title') === 'Refresh')
+    refreshBtn = wrapper.findAll('.header-actions button').find(b => b.attributes('title') === 'Refresh')
     expect(refreshBtn!.classes()).toContain('refresh-spin--active')
 
     // Shared isRefreshing false → spin ends
     mockIsRefreshing.value = false
     wrapper.unmount()
     wrapper = mountHeader()
-    refreshBtn = wrapper.findAll('.header-actions .file-header-btn').find(b => b.attributes('title') === 'Refresh')
+    refreshBtn = wrapper.findAll('.header-actions button').find(b => b.attributes('title') === 'Refresh')
     expect(refreshBtn!.classes()).not.toContain('refresh-spin--active')
   })
 
@@ -590,7 +592,7 @@ describe('FileHeader', () => {
 
     it('is not rendered inline in the toolbar', () => {
       const wrapper = mountHeader()
-      const inline = wrapper.findAll('.header-actions > .file-header-btn').find(b => b.attributes('title') === 'Details')
+      const inline = wrapper.findAll('.header-actions > button').find(b => b.attributes('title') === 'Details')
       expect(inline).toBeUndefined()
     })
 
@@ -657,7 +659,7 @@ describe('FileHeader', () => {
     const wrapper = mountHeader({ file: { name: 'main.ts', path: '/tmp/main.ts', content: 'code' } })
     // Locate the TOC button by its title (the button order varies with the
     // inline/collapsed toolbar split). Code files with content always show TOC.
-    const tocBtn = wrapper.findAll('.header-actions .file-header-btn').find(b => b.attributes('title') === 'TOC')
+    const tocBtn = wrapper.findAll('.header-actions button').find(b => b.attributes('title') === 'TOC')
     expect(tocBtn).toBeTruthy()
     await tocBtn!.trigger('click')
     expect(wrapper.emitted('toggleToc')).toBeTruthy()
@@ -778,13 +780,13 @@ describe('FileHeader', () => {
       const imgVm = imgWrapper.vm as any
       expect(imgVm.$.setupState.isImageFile).toBe(true)
       expect(renderedToolbarIds(imgWrapper)).toContain('viewImage')
-      expect(imgWrapper.find('.file-header-btn[title="View image"]').exists()).toBe(true)
+      expect(imgWrapper.find('.header-actions button[title="View image"]').exists()).toBe(true)
 
       const tsWrapper = mountHeader()
       const tsVm = tsWrapper.vm as any
       expect(tsVm.$.setupState.isImageFile).toBe(false)
       expect(renderedToolbarIds(tsWrapper)).not.toContain('viewImage')
-      expect(tsWrapper.find('.file-header-btn[title="View image"]').exists()).toBe(false)
+      expect(tsWrapper.find('.header-actions button[title="View image"]').exists()).toBe(false)
     })
 
     it('opens the lightbox with the image URL on view click', async () => {
@@ -871,7 +873,7 @@ describe('FileHeader', () => {
 
     it('applies active class on edit button when editing', async () => {
       const wrapper = mountHeader({ editing: true })
-      const activeBtn = wrapper.findAll('.header-actions .file-header-btn').find(b => b.classes().includes('active'))
+      const activeBtn = wrapper.findAll('.header-actions button').find(b => b.classes().includes('active'))
       expect(activeBtn).toBeTruthy()
     })
   })
@@ -1248,7 +1250,7 @@ describe('FileHeader', () => {
 
     it('renders the forward button only when in-file history can go forward', async () => {
       const wrapper = mountHeader({ canNavigateBack: true, canGoForwardFile: true })
-      const buttons = wrapper.findAll('.file-header-nav .file-header-btn')
+      const buttons = wrapper.findAll('.file-header-nav button')
       expect(buttons).toHaveLength(2)
       expect(buttons[0].find('svg.lucide-arrow-left').exists()).toBe(true)
       expect(buttons[1].find('svg.lucide-arrow-right').exists()).toBe(true)

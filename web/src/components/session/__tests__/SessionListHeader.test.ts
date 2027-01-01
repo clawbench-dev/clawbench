@@ -33,21 +33,21 @@ describe('SessionListHeader', () => {
 
   it('renders default action buttons (search + create)', async () => {
     const wrapper = mountHeader()
-    const search = wrapper.find('.header-action-btn[data-action="search"]')
-    const create = wrapper.find('.header-action-btn[data-action="create"]')
+    const search = wrapper.find('[data-action="search"]')
+    const create = wrapper.find('[data-action="create"]')
     expect(search.exists()).toBe(true)
     expect(create.exists()).toBe(true)
   })
 
   it('emits open-search when search clicked', async () => {
     const wrapper = mountHeader()
-    await wrapper.find('.header-action-btn[data-action="search"]').trigger('click')
+    await wrapper.find('[data-action="search"]').trigger('click')
     expect(wrapper.emitted('open-search')).toBeTruthy()
   })
 
   it('emits create when create clicked', async () => {
     const wrapper = mountHeader()
-    await wrapper.find('.header-action-btn[data-action="create"]').trigger('click')
+    await wrapper.find('[data-action="create"]').trigger('click')
     expect(wrapper.emitted('create')).toBeTruthy()
   })
 
@@ -90,7 +90,7 @@ describe('SessionListHeader', () => {
     const buttons = wrapper.findAll('.session-header-actions button')
     const classes = buttons.map((b) => b.classes())
     const trailingIdx = classes.findIndex((c) => c.includes('trailing-stub'))
-    const searchIdx = classes.findIndex((c) => c.includes('header-action-btn'))
+    const searchIdx = buttons.findIndex((b) => b.attributes('data-action') === 'search')
     expect(trailingIdx).toBeGreaterThan(-1)
     expect(searchIdx).toBeGreaterThan(-1)
     // Trailing slot is the last button; every built-in (search/create/refresh)
@@ -138,20 +138,20 @@ describe('SessionListHeader', () => {
 
   it('when pinned, keeps search/create and also shows a refresh button', () => {
     const wrapper = mountHeader({ pinned: true })
-    expect(wrapper.find('.header-action-btn[data-action="search"]').exists()).toBe(true)
-    expect(wrapper.find('.header-action-btn[data-action="create"]').exists()).toBe(true)
-    expect(wrapper.find('.header-action-btn[data-action="refresh"]').exists()).toBe(true)
+    expect(wrapper.find('[data-action="search"]').exists()).toBe(true)
+    expect(wrapper.find('[data-action="create"]').exists()).toBe(true)
+    expect(wrapper.find('[data-action="refresh"]').exists()).toBe(true)
   })
 
   it('emits refresh when the pinned refresh button is clicked', async () => {
     const wrapper = mountHeader({ pinned: true })
-    await wrapper.find('.header-action-btn[data-action="refresh"]').trigger('click')
+    await wrapper.find('[data-action="refresh"]').trigger('click')
     expect(wrapper.emitted('refresh')).toBeTruthy()
   })
 
   it('shows the spinning feedback driven by the refreshing prop', async () => {
     const wrapper = mountHeader({ pinned: true })
-    const btn = wrapper.find('.header-action-btn[data-action="refresh"]')
+    const btn = wrapper.find('[data-action="refresh"]')
     expect(btn.classes()).not.toContain('refresh-spin--active')
 
     await btn.trigger('click')
@@ -180,8 +180,8 @@ describe('SessionListHeader — action buttons', () => {
     await nextTick()
     const content = wrapper.find('.session-header-actions')
     expect(content.classes()).not.toContain('ab--labels')
-    expect(wrapper.findAll('.header-action-btn .action-label').length).toBe(0)
-    const buttons = wrapper.findAll('.header-action-btn')
+    expect(wrapper.findAll('.session-header-actions .action-label').length).toBe(0)
+    const buttons = wrapper.findAll('.session-header-actions button')
     expect(buttons.length).toBeGreaterThanOrEqual(2)
     for (const b of buttons) {
       expect(b.attributes('title') || '', 'every button needs a tooltip').toBeTruthy()
@@ -191,7 +191,7 @@ describe('SessionListHeader — action buttons', () => {
   it('names the refresh action too when the sidebar is pinned', async () => {
     const wrapper = mountHeader({ pinned: true })
     await nextTick()
-    const refresh = wrapper.find('.header-action-btn[data-action="refresh"]')
+    const refresh = wrapper.find('[data-action="refresh"]')
     expect(refresh.find('.action-label').exists()).toBe(false)
     expect(refresh.attributes('title')).toBeTruthy()
   })
@@ -204,16 +204,16 @@ describe('SessionListHeader — slot buttons', () => {
     // adds neither a label nor a label-revealing class to them.
     const wrapper = mount(SessionListHeader, {
       slots: {
-        actions: '<button class="header-action-btn" title="已分享"><svg /></button>',
-        'actions-end': '<button class="header-action-btn" title="固定"><svg /></button>',
+        actions: '<button title="已分享"><svg /></button>',
+        'actions-end': '<button title="固定"><svg /></button>',
       },
     })
     await nextTick()
     const bar = wrapper.find('.session-header-actions')
     expect(bar.classes()).not.toContain('ab--labels')
-    expect(wrapper.findAll('.header-action-btn .action-label').length).toBe(0)
+    expect(wrapper.findAll('.session-header-actions .action-label').length).toBe(0)
     // Both injected buttons survive alongside the two built-in ones.
-    expect(wrapper.findAll('.header-action-btn').length).toBe(4)
+    expect(wrapper.findAll('.session-header-actions button').length).toBe(4)
   })
 })
 

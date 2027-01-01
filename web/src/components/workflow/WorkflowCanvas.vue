@@ -1042,7 +1042,6 @@ defineExpose({ requestBack, confirmLeave })
           <button
             v-if="!snapshotMode"
             type="button"
-            class="header-btn"
             data-action="workflow-refresh"
             :title="t('workflow.canvas.refresh')"
             :aria-label="t('workflow.canvas.refresh')"
@@ -1053,7 +1052,6 @@ defineExpose({ requestBack, confirmLeave })
           <button
             v-if="!snapshotMode"
             type="button"
-            class="header-btn"
             data-action="workflow-relayout"
             :disabled="locked || relayoutBusy"
             :title="t('workflow.canvas.relayout')"
@@ -1065,7 +1063,6 @@ defineExpose({ requestBack, confirmLeave })
           <button
             v-if="!snapshotMode"
             type="button"
-            class="header-btn"
             :class="{ active: showSnapshots }"
             data-action="workflow-snapshots"
             :aria-pressed="showSnapshots"
@@ -1078,7 +1075,6 @@ defineExpose({ requestBack, confirmLeave })
           <button
             v-if="!snapshotMode"
             type="button"
-            class="header-btn"
             :class="{ active: showFlowSettings }"
             data-action="workflow-flow-settings"
             :disabled="locked"
@@ -1093,7 +1089,6 @@ defineExpose({ requestBack, confirmLeave })
             <button
               ref="checkBtn"
               type="button"
-              class="header-btn"
               data-action="workflow-check"
               :disabled="saving"
               :title="issueCount ? `${t('workflow.check.button')} (${issueCount})` : t('workflow.check.button')"
@@ -1105,7 +1100,6 @@ defineExpose({ requestBack, confirmLeave })
             <button
               v-if="!appOwned"
               type="button"
-              class="header-btn"
               data-action="workflow-save"
               :disabled="saving || !dirty"
               :title="saving ? t('workflow.canvas.saving') : t('common.save')"
@@ -1116,7 +1110,7 @@ defineExpose({ requestBack, confirmLeave })
             </button>
             <button
               type="button"
-              class="header-btn is-primary"
+              class="is-primary"
               data-action="workflow-run"
               :disabled="saving"
               :title="runBlockedHint || t('workflow.canvas.run')"
@@ -1420,17 +1414,6 @@ defineExpose({ requestBack, confirmLeave })
 .wf-header-actions {
   flex: 1 1 auto;
   min-width: 0;
-}
-
-/* Only what the shared ActionBar row rules do NOT set (same as the other
-   panels' .header-btn). */
-.header-btn {
-  border: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
 }
 
 .wf-run-banner {

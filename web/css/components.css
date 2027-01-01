@@ -1866,10 +1866,28 @@
    of this row — they live beside the bar, in the header row itself. */
 .ab--header button:not([data-ab-more]),
 .ab--bar button:not([data-ab-more]) {
+    /* The button reset lives HERE, once. Every bar used to restate it in a
+       per-page class (`.header-btn`, `.file-header-btn`, `.mail-icon-btn`, …):
+       border: none (a bare <button> keeps the UA border), the flex centring
+       (inline-block would sit the glyph on the text baseline), cursor and the
+       colour transition. Those classes only ever declared this, so they are
+       gone. */
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    cursor: pointer;
+    transition: background-color var(--duration-base) ease, color var(--duration-base) ease;
     width: var(--ab-btn-size);
     height: var(--ab-btn-size);
     border-radius: var(--ab-btn-radius);
     flex-shrink: 0;
+}
+
+.ab--header button:not([data-ab-more]):disabled,
+.ab--bar button:not([data-ab-more]):disabled {
+    opacity: var(--opacity-disabled);
+    cursor: not-allowed;
 }
 /* Icon size travels with the row: a 15px glyph in a 26px square and a 14px one
    in a 28px pill are the same optical weight. */

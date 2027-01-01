@@ -118,7 +118,7 @@ describe('SessionSidebar', () => {
   // app". Both are tooltip-only affordances, so the glyph is the whole message.
   it('uses the panel-collapse glyph, not a bare X', () => {
     const src = readWebFile('src/components/session/SessionSidebar.vue')
-    const start = src.indexOf('class="header-action-btn sidebar-close-btn"')
+    const start = src.indexOf('class="sidebar-close-btn"')
     expect(start, 'the close button must exist').toBeGreaterThan(-1)
     const end = src.indexOf('</button>', start)
     const button = src.slice(start, end)
