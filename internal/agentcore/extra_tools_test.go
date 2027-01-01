@@ -108,7 +108,7 @@ func TestSubagent_InheritsExtraTools(t *testing.T) {
 	extra := &fakeExtraTool{name: "mcp__demo__echo"}
 	parent := &taskTool{r: &runner{spec: Spec{ExtraTools: []tools.Tool{extra}}}}
 
-	child := parent.childSpec("do it", 1)
+	child := parent.childSpec("do it", 1, nil)
 	if len(child.ExtraTools) != 1 {
 		t.Fatalf("a sub-agent must inherit the parent's extra tools, got %d", len(child.ExtraTools))
 	}

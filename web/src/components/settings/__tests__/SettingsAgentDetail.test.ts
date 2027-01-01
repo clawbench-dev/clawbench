@@ -88,6 +88,10 @@ vi.mock('vue-i18n', async (importOriginal) => {
         'settings.items.agentConfigOptionsSection': 'Session defaults',
         'settings.items.agentConfigOptionsDesc': 'Defaults for the agent options',
         'settings.items.agentConfigOptionsCount': `${params?.selected ?? 0} of ${params?.total ?? 0} set`,
+        'settings.items.agentDelegationModels': 'Delegation models',
+        'settings.items.agentDelegationModelsDesc': 'Models sub-tasks can run on',
+        'settings.items.agentDelegationModelsCount': `${params?.n ?? 0} configured`,
+        'settings.items.agentDelegationModelsUnset': 'Not configured',
         'settings.items.agentToolPolicyRowDesc': 'What this agent may read, write and run',
         'settings.items.agentToolPolicyNoneValue': 'No tools granted',
         'settings.items.agentAboutSection': 'About this agent',
@@ -435,6 +439,33 @@ describe('SettingsAgentDetail', () => {
     const wrapper = mountDetail({ builtinBackend: true, toolPolicy: { allow: [] } })
     expect(wrapper.find('[data-action="agent-tool-policy"]').text())
       .toContain('No tools granted')
+  })
+
+  it('shows the delegation-model row only for the built-in agent and opens its sheet', async () => {
+    const wrapper = mountDetail({
+      builtinBackend: true,
+      delegationModels: [
+        { model: 'p1:cheap', prompt: 'broad searches' },
+        { model: 'p2:strong', prompt: '' }, // half-filled: not counted
+      ],
+    })
+    const row = wrapper.find('[data-action="agent-delegation-models"]')
+    expect(row.exists()).toBe(true)
+    expect(row.text()).toContain('1 configured')
+
+    await row.trigger('click')
+    expect(wrapper.findComponent({ name: 'AgentDelegationModelsDrawer' }).props('open')).toBe(true)
+  })
+
+  it('says the delegation models are unset when none is configured', () => {
+    const wrapper = mountDetail({ builtinBackend: true })
+    expect(wrapper.find('[data-action="agent-delegation-models"]').text())
+      .toContain('Not configured')
+  })
+
+  it('has no delegation-model row for an external agent', () => {
+    const wrapper = mountDetail({ builtinBackend: false })
+    expect(wrapper.find('[data-action="agent-delegation-models"]').exists()).toBe(false)
   })
 
   // The tool grant is ClawBench's own; an external CLI ships its tools, so the

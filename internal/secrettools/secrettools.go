@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"clawbench/internal/model"
+
 	"clawbench/internal/agentcore/tools"
 	"clawbench/internal/secretredact"
 	"clawbench/internal/secretrequest"
@@ -260,6 +262,10 @@ type httpTool struct {
 
 func (httpTool) Name() string { return ToolHTTP }
 
+// RequiredCapability: secret_http reaches the network, the same reach exec
+// already grants — a run without exec does not get it.
+func (httpTool) RequiredCapability() string { return model.CapExec }
+
 func (httpTool) Snippet() string {
 	return "Make an HTTP request with $NAME credential placeholders filled in server-side"
 }
@@ -484,6 +490,9 @@ type runTool struct {
 }
 
 func (runTool) Name() string { return ToolRun }
+
+// RequiredCapability: secret_run runs a shell — a run without exec does not get it.
+func (runTool) RequiredCapability() string { return model.CapExec }
 
 func (runTool) Snippet() string {
 	return "Run a shell command with saved credentials available as $NAME environment variables"

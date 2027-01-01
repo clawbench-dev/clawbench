@@ -305,16 +305,18 @@ func TestRun_RecoverableTruncationCompactsThenContinues(t *testing.T) {
 		},
 		summaryReplies: []string{"SUMMARY"},
 	}
-	// Window 4000: trigger = 75% (3000), keep budget = 40% (1600).
+	// Window 4200: trigger = 75% (3150), keep budget = 40% (1680).
 	// Two exchanges of 2000 chars each ≈ 2 × ~500 = ~1000 tokens per exchange,
-	// ~2000 total: below the trigger, above the keep budget.
+	// ~2000 total: below the trigger, above the keep budget. The window is
+	// sized with headroom over the tool declarations too (they grow with the
+	// tool schema): the point is a gate that stays quiet until the truncation.
 	terminal, kinds := collect(t, Run(context.Background(), Spec{
 		Client:          client,
 		Prompt:          "go",
 		History:         manyTurns(2, 2000),
 		WorkDir:         t.TempDir(),
 		Policy:          model.ToolPolicy{Allow: []string{model.CapFSRead}},
-		ContextWindow:   4000,
+		ContextWindow:   4200,
 		MaxOutputTokens: 1000,
 		Summarize:       withSummary(client),
 	}))

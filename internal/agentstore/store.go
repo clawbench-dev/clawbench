@@ -87,7 +87,7 @@ func LoadAgentsFromDB() ([]*model.Agent, error) { //nolint:gocognit,gocyclo // m
 			auto_approve, disabled, project_id,
 			provider_id, preferred_config_options, mcp_servers, tool_policy,
 			skill_allow, skill_unpicked, skip_project_context,
-			source_app, source_key, tool_policy_custom, kb_collections
+			source_app, source_key, tool_policy_custom, kb_collections, delegation_models
 		FROM agents ORDER BY id
 	`)
 	if err != nil {
@@ -98,7 +98,7 @@ func LoadAgentsFromDB() ([]*model.Agent, error) { //nolint:gocognit,gocyclo // m
 	var agents []*model.Agent
 	for rows.Next() {
 		a := &model.Agent{}
-		var configOptionsJSON, mcpServersJSON, toolPolicyJSON, skillAllowJSON, skillUnpickedJSON, kbCollectionsJSON string
+		var configOptionsJSON, mcpServersJSON, toolPolicyJSON, skillAllowJSON, skillUnpickedJSON, kbCollectionsJSON, delegationModelsJSON string
 		var autoApprove, disabled, skipProjectContext, toolPolicyCustom int
 		var projectID, providerID sql.NullInt64
 
@@ -111,7 +111,7 @@ func LoadAgentsFromDB() ([]*model.Agent, error) { //nolint:gocognit,gocyclo // m
 			&autoApprove, &disabled, &projectID,
 			&providerID, &configOptionsJSON, &mcpServersJSON, &toolPolicyJSON,
 			&skillAllowJSON, &skillUnpickedJSON, &skipProjectContext,
-			&a.SourceApp, &a.SourceKey, &toolPolicyCustom, &kbCollectionsJSON,
+			&a.SourceApp, &a.SourceKey, &toolPolicyCustom, &kbCollectionsJSON, &delegationModelsJSON,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scan agent: %w", err)
@@ -164,6 +164,14 @@ func LoadAgentsFromDB() ([]*model.Agent, error) { //nolint:gocognit,gocyclo // m
 				a.KBCollections = policy.Normalized()
 			}
 		}
+		// Unreadable delegation list degrades to "none": sub-tasks then run on
+		// the parent's own model, the same as before the column existed.
+		if delegationModelsJSON != "" && delegationModelsJSON != jsonNull {
+			var list []model.DelegationModel
+			if err := json.Unmarshal([]byte(delegationModelsJSON), &list); err == nil {
+				a.DelegationModels = model.NormalizeDelegationModels(list)
+			}
+		}
 
 		agents = append(agents, a)
 	}
@@ -205,8 +213,9 @@ func SaveAgent(db dbutil.Writer, agent *model.Agent) error {
 			sort_order,
 			auto_approve, disabled, project_id,
 			provider_id, preferred_config_options, mcp_servers, tool_policy,
-			skill_allow, skill_unpicked, skip_project_context, source_app, source_key, tool_policy_custom, kb_collections)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			skill_allow, skill_unpicked, skip_project_context, source_app, source_key, tool_policy_custom, kb_collections,
+			delegation_models)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name,
 			specialty = excluded.specialty,
@@ -234,6 +243,7 @@ func SaveAgent(db dbutil.Writer, agent *model.Agent) error {
 			source_key = excluded.source_key,
 			tool_policy_custom = excluded.tool_policy_custom,
 			kb_collections = excluded.kb_collections,
+			delegation_models = excluded.delegation_models,
 			updated_at = CURRENT_TIMESTAMP
 	`, agentInsertArgs(agent, cols)...)
 	if err != nil {
@@ -365,12 +375,13 @@ func sameStrings(a, b []string) bool {
 }
 
 type agentJSONColumns struct {
-	configOptions string
-	mcpServers    string
-	toolPolicy    string
-	skillAllow    string
-	skillUnpicked string
-	kbCollections string
+	configOptions    string
+	mcpServers       string
+	toolPolicy       string
+	skillAllow       string
+	skillUnpicked    string
+	kbCollections    string
+	delegationModels string
 }
 
 // encodeAgentJSONColumns marshals the JSON-backed agent columns and normalizes
@@ -412,14 +423,19 @@ func encodeAgentJSONColumns(agent *model.Agent) (agentJSONColumns, error) {
 	if err != nil {
 		return agentJSONColumns{}, fmt.Errorf("marshal kb_collections: %w", err)
 	}
+	delegationModels, err := json.Marshal(model.NormalizeDelegationModels(agent.DelegationModels))
+	if err != nil {
+		return agentJSONColumns{}, fmt.Errorf("marshal delegation_models: %w", err)
+	}
 
 	return agentJSONColumns{
-		configOptions: string(configOptionsJSON),
-		mcpServers:    mcpServers,
-		toolPolicy:    toolPolicy,
-		skillAllow:    string(skillAllow),
-		skillUnpicked: string(skillUnpicked),
-		kbCollections: string(kbCollections),
+		configOptions:    string(configOptionsJSON),
+		mcpServers:       mcpServers,
+		toolPolicy:       toolPolicy,
+		skillAllow:       string(skillAllow),
+		skillUnpicked:    string(skillUnpicked),
+		kbCollections:    string(kbCollections),
+		delegationModels: string(delegationModels),
 	}, nil
 }
 
@@ -435,6 +451,7 @@ func agentInsertArgs(agent *model.Agent, cols agentJSONColumns) []any {
 		nullableIDArg(agent.ProjectID), nullableIDArg(agent.ProviderID), cols.configOptions,
 		cols.mcpServers, cols.toolPolicy, cols.skillAllow, cols.skillUnpicked, boolToInt(agent.SkipProjectContext),
 		agent.SourceApp, agent.SourceKey, boolToInt(agent.ToolPolicyCustom), cols.kbCollections,
+		cols.delegationModels,
 	}
 }
 
@@ -809,6 +826,9 @@ type AgentPatch struct {
 	// project scope above).
 	ProviderID      *int64
 	ClearProviderID bool
+	// DelegationModels replaces the agent's delegation-model list (built-in
+	// backend only). Nil leaves it untouched; an empty slice clears it.
+	DelegationModels *[]model.DelegationModel
 }
 
 // PatchAgentFields updates only the non-nil fields in the AgentPatch struct.
@@ -974,6 +994,13 @@ func agentPolicySetClauses(patch AgentPatch) ([]string, []any, error) {
 			return nil, nil, fmt.Errorf("marshal kb_collections: %w", err)
 		}
 		addSet("kb_collections", string(encoded))
+	}
+	if patch.DelegationModels != nil {
+		encoded, err := json.Marshal(model.NormalizeDelegationModels(*patch.DelegationModels))
+		if err != nil {
+			return nil, nil, fmt.Errorf("marshal delegation_models: %w", err)
+		}
+		addSet("delegation_models", string(encoded))
 	}
 	return clauses, args, nil
 }
@@ -1310,6 +1337,9 @@ func DuplicateAgent(sourceID, newName string) (*model.Agent, error) {
 			Picked:   append([]int64(nil), source.KBCollections.Picked...),
 			Unpicked: append([]int64(nil), source.KBCollections.Unpicked...),
 		},
+		// The delegation-model list describes the same backend+models, so the
+		// copy keeps it (deep-copied: a duplicate must not share the slice).
+		DelegationModels: append([]model.DelegationModel(nil), source.DelegationModels...),
 	}
 	// Per-model generic config-option defaults (issue #746) ARE copied: the
 	// clone runs the same backend and models, and the options are advertised by

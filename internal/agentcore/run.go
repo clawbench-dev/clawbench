@@ -131,6 +131,15 @@ type Spec struct {
 	// not registered at all, so recursion stops by absence rather than by a
 	// call-time refusal the model can argue with.
 	Depth int
+	// Delegations are the resolved delegation models: each one's id (what the
+	// model passes as task's `model` argument), its condition, and the client
+	// + limits that sub-task must run with. The backend resolves them because
+	// only it knows the providers; agentcore just swaps them in.
+	//
+	// Only EFFECTIVE entries (model and condition both present) reach here.
+	// Empty means "no delegation model": the task tool has no `model` argument
+	// and the prompt has no delegation section.
+	Delegations []DelegationModel
 	// Budget is the turn's shared spend ledger. A nil value is replaced by a
 	// fresh one in Run; a sub-agent receives its parent's ledger so the two
 	// cannot each spend the full cap.
@@ -843,7 +852,7 @@ func (r *runner) prepareConversation() string {
 	// that runs before this turn's first request (see contextTokens).
 	r.prior = r.spec.PriorContextTokens
 
-	system := buildSystemPrompt(r.spec.SystemPrompt, r.spec.WorkDir, r.toolList, r.spec.Policy, r.spec.ToolNotes, r.loadedDeferred)
+	system := buildSystemPromptWithDelegation(r.spec.SystemPrompt, r.spec.WorkDir, r.toolList, r.spec.Policy, r.spec.ToolNotes, r.loadedDeferred, r.spec.Delegations)
 	r.system = system
 	return system
 }
@@ -852,7 +861,7 @@ func (r *runner) prepareConversation() string {
 // set changed (a tool_search loaded new tools). Without it the <tools> section
 // keeps telling the model to search for a tool it can already call.
 func (r *runner) rebuildSystemPrompt() string {
-	r.system = buildSystemPrompt(r.spec.SystemPrompt, r.spec.WorkDir, r.toolList, r.spec.Policy, r.spec.ToolNotes, r.loadedDeferred)
+	r.system = buildSystemPromptWithDelegation(r.spec.SystemPrompt, r.spec.WorkDir, r.toolList, r.spec.Policy, r.spec.ToolNotes, r.loadedDeferred, r.spec.Delegations)
 	return r.system
 }
 
@@ -1402,6 +1411,12 @@ func (r *runner) buildTools() {
 	}
 	for _, t := range r.spec.ExtraTools {
 		if t == nil || t.Name() == "" || seen[t.Name()] {
+			continue
+		}
+		// A caller-supplied tool that names a capability is dropped when THIS
+		// run does not hold it: ExtraTools are assembled for the parent's
+		// policy, and a sub-task may have narrowed its own (mode "read").
+		if g, ok := t.(tools.CapabilityGated); ok && !policy.Has(g.RequiredCapability()) {
 			continue
 		}
 		seen[t.Name()] = true

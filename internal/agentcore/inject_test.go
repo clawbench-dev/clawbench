@@ -247,7 +247,7 @@ func TestRun_CancelSealsMailbox(t *testing.T) {
 func TestChildSpec_DropsParentInjections(t *testing.T) {
 	box := NewInjectionMailbox()
 	tool := &taskTool{r: &runner{spec: Spec{Injections: box, Policy: model.ToolPolicy{}}}}
-	child := tool.childSpec("do something", 1)
+	child := tool.childSpec("do something", 1, nil)
 	if child.Injections != nil {
 		t.Fatal("a sub-agent must not inherit the parent's injection mailbox")
 	}

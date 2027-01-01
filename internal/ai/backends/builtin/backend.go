@@ -564,7 +564,56 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 		// Compaction tunables from config.yaml (chat.compaction.*). A zero
 		// value keeps the package defaults, so an old config behaves as before.
 		CompactSettings: compactionSettings(),
+		// Delegation models: each entry resolved into its own client, window,
+		// output cap and summarizer. An entry that cannot be resolved is
+		// skipped (the model is then simply not offered), never a turn error.
+		Delegations: resolveDelegations(agent, req.SessionID),
 	}, nil
+}
+
+// resolveDelegations resolves the agent's effective delegation models into
+// ready-to-use clients and limits.
+//
+// Only entries with BOTH a model and a condition are considered (a half-filled
+// entry is not offered). An entry whose provider is gone or whose endpoint
+// cannot be built is skipped: a broken delegation model must never break the
+// turn that merely has it configured.
+func resolveDelegations(agent *model.Agent, sessionID string) []agentcore.DelegationModel {
+	effective := model.EffectiveDelegationModels(agent.DelegationModels)
+	if len(effective) == 0 {
+		return nil
+	}
+	out := make([]agentcore.DelegationModel, 0, len(effective))
+	for _, d := range effective {
+		// A provider-scoped id whose provider row is gone is a BROKEN entry:
+		// buildClient would fall back to the agent's bound provider, which is a
+		// silent switch to a different endpoint. Skip it instead.
+		if pid, _, scoped := model.ParseProviderScopedModelID(d.Model); scoped && model.GetProvider(pid) == nil {
+			slog.Warn("builtin: delegation model skipped, provider is gone",
+				"agent", agent.ID, "model", d.Model)
+			continue
+		}
+		client, modelID, err := buildClient(agent, d.Model, sessionID)
+		if err != nil {
+			slog.Warn("builtin: delegation model skipped",
+				"agent", agent.ID, "model", d.Model, "error", err)
+			continue
+		}
+		provider, _ := agent.ResolveProviderForModel(d.Model)
+		window := model.ModelTokenWindowForProvider(d.Model, provider)
+		out = append(out, agentcore.DelegationModel{
+			ID:              d.Model,
+			Prompt:          d.Prompt,
+			Client:          client,
+			ContextWindow:   window,
+			MaxOutputTokens: model.OutputTokenBudgetForProvider(provider, modelID),
+			Summarize:       summarizer(client, window),
+		})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // compactionSettings maps the published compaction settings onto the engine's

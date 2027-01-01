@@ -424,6 +424,12 @@ type Agent struct {
 	// (work-dir restriction, budgets) are always user-owned and never affect
 	// this flag.
 	ToolPolicyCustom bool `json:"-"`
+
+	// DelegationModels is the agent's list of delegation models: models a
+	// sub-task may run on, each with the user's condition for using it (see
+	// model.DelegationModel). Built-in backend only; every other backend
+	// ignores it. Empty = no delegation model.
+	DelegationModels []DelegationModel `json:"delegationModels,omitempty"`
 }
 
 // SkillAllowSet returns the canonical names this agent explicitly ticked, as a

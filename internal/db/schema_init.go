@@ -2616,6 +2616,18 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
+	// Migrate: per-agent delegation models (models a sub-task may run on, each
+	// with the user's condition). Default '[]' = none, so a row written before
+	// the column existed behaves exactly as before: sub-tasks run on the
+	// parent's own model.
+	var hasAgentDelegationModels int
+	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='delegation_models'").Scan(&hasAgentDelegationModels)
+	if hasAgentDelegationModels == 0 {
+		if _, err := store.WriteExec(`ALTER TABLE agents ADD COLUMN delegation_models TEXT NOT NULL DEFAULT '[]'`); err != nil {
+			return fmt.Errorf("failed to add delegation_models column to agents: %w", err)
+		}
+	}
+
 	// Migrate: agents materialized from an installed app's manifest. The pair
 	// is the ownership key used by app upgrade/uninstall, so it must survive a
 	// backend switch (the id does too, but the pair is what the sync looks up).

@@ -7,6 +7,7 @@ import (
 
 	"clawbench/internal/agentcore/llm"
 	"clawbench/internal/agentcore/tools"
+	"clawbench/internal/model"
 )
 
 const (
@@ -26,7 +27,32 @@ const (
 	// drift.
 	taskArgDescription = "description"
 	taskArgPrompt      = "prompt"
+	taskArgModel       = "model"
+	taskArgMode        = "mode"
 )
+
+// DelegationModel is one resolved delegation target: a model a sub-task may
+// run on, plus the user's condition for using it.
+//
+// The backend fills this in (it is the only layer that knows providers and
+// endpoints); this package only swaps the fields over on a child Spec. The
+// client's own Model() is not consulted for the argument value — ID is the
+// model id the user configured and the id the model passes back.
+type DelegationModel struct {
+	// ID is the model id the task tool's `model` argument accepts. It is the
+	// user's configured pick (provider-scoped for the built-in agent).
+	ID string
+	// Prompt is the user's condition: when to use this model.
+	Prompt string
+	// Client is the model endpoint for this delegation model.
+	Client llm.Client
+	// ContextWindow is this model's context window in tokens (0 = unknown).
+	ContextWindow int
+	// MaxOutputTokens caps one reply on this model (0 = client default).
+	MaxOutputTokens int
+	// Summarize is this model's compaction summarizer.
+	Summarize SummarizeFunc
+}
 
 // subagentRole is appended to the parent's system prompt for a child run.
 //
@@ -96,11 +122,50 @@ func (t *taskTool) Guidelines() []string {
 		"When you send several tasks at once, give each one its own scope (different directories or modules) " +
 			"and say in its prompt what the others are working on, so they do not overwrite each other. " +
 			"Keep the prompts compact: a reply that hits the output limit runs NONE of its tool calls.",
+		"A sub-task can be given LESS permission than you have: pass mode \"read\" for research and " +
+			"code reading that needs no changes (no writing, no shell), mode \"write\" to allow file edits " +
+			"but no shell. Omit mode when the task needs a shell or you are unsure. A sub-task never gets " +
+			"more permission than you.",
 	}
 }
 
 // Spec declares the tool to the model.
+//
+// The optional arguments are declared ONLY when they mean something: `mode`
+// always (it only narrows), `model` only when the agent has at least one
+// effective delegation model — its enum is the delegation ids themselves, so
+// an id that is not configured is refused by argument validation before the
+// tool runs, and a model with no delegation model is never told about one.
 func (t *taskTool) Spec() tools.Spec {
+	props := map[string]any{
+		taskArgDescription: map[string]any{
+			"type":        "string",
+			"description": "A short (3-6 word) label for the task, shown on the card.",
+		},
+		taskArgPrompt: map[string]any{
+			"type":        "string",
+			"description": "The complete brief: background, scope, and the expected output.",
+		},
+		taskArgMode: map[string]any{
+			"type": "string",
+			"enum": []any{model.ModeRead, model.ModeWrite},
+			"description": "Optional permission for this sub-task: \"read\" = read files only (no writing, no shell); " +
+				"\"write\" = read and write files but no shell. Omit to use the same permissions as you. " +
+				"A sub-task can never get more permissions than you have.",
+		},
+	}
+	if t.r != nil && len(t.r.spec.Delegations) > 0 {
+		ids := make([]any, 0, len(t.r.spec.Delegations))
+		for _, d := range t.r.spec.Delegations {
+			ids = append(ids, d.ID)
+		}
+		props[taskArgModel] = map[string]any{
+			"type": "string",
+			"enum": ids,
+			"description": "Optional: run this sub-task on one of the configured delegation models " +
+				"(see the <delegation> section of your instructions). Omit to use your own model.",
+		}
+	}
 	return tools.Spec{
 		Name: taskToolName,
 		Description: "Delegate one self-contained task to a fresh sub-agent. " +
@@ -109,18 +174,9 @@ func (t *taskTool) Spec() tools.Spec {
 			"Independent tasks can be delegated in the SAME reply as several task calls and then run at the same time; " +
 			"send one task on its own when it depends on the previous report.",
 		Parameters: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				taskArgDescription: map[string]any{
-					"type":        "string",
-					"description": "A short (3-6 word) label for the task, shown on the card.",
-				},
-				taskArgPrompt: map[string]any{
-					"type":        "string",
-					"description": "The complete brief: background, scope, and the expected output.",
-				},
-			},
-			"required": []string{taskArgDescription, taskArgPrompt},
+			"type":       "object",
+			"properties": props,
+			"required":   []string{taskArgDescription, taskArgPrompt},
 		},
 	}
 }
@@ -130,6 +186,8 @@ func (t *taskTool) Run(env tools.Env, raw json.RawMessage) tools.Result {
 	var args struct {
 		Description string `json:"description"`
 		Prompt      string `json:"prompt"`
+		Model       string `json:"model"`
+		Mode        string `json:"mode"`
 	}
 	if len(raw) == 0 {
 		return taskError("no arguments were provided")
@@ -148,8 +206,13 @@ func (t *taskTool) Run(env tools.Env, raw json.RawMessage) tools.Result {
 		return taskError(fmt.Sprintf("this turn has already used its %d sub-agents", limit))
 	}
 
-	child := t.childSpec(args.Prompt, ordinal)
-	report, stopReason, runErr := t.runChild(env, child)
+	delegation, ok := t.delegationByID(args.Model)
+	if args.Model != "" && !ok {
+		return taskError(fmt.Sprintf("model %q is not a configured delegation model", args.Model))
+	}
+	child := t.childSpec(args.Prompt, ordinal, delegation)
+	child.Policy = childPolicyForMode(child.Policy, args.Mode)
+	report, stopReason, runErr := t.runChild(env, child, delegation != nil)
 	report = truncateSubagentReport(strings.TrimSpace(report))
 
 	if runErr != nil {
@@ -216,7 +279,7 @@ func (r *runner) takeSubagentSlot(callID string) (int, bool) {
 // The parent's history, compaction summary and timeout are deliberately
 // dropped: a child starts clean (isolation is the point) and is bounded by the
 // parent's context. Its policy is copied, never widened.
-func (t *taskTool) childSpec(prompt string, ordinal int) Spec {
+func (t *taskTool) childSpec(prompt string, ordinal int, delegation *DelegationModel) Spec {
 	child := t.r.spec
 	child.Prompt = prompt
 	child.History = nil
@@ -233,8 +296,23 @@ func (t *taskTool) childSpec(prompt string, ordinal int) Spec {
 	// conversation be answered inside a task card.
 	child.Injections = nil
 	child.Depth = t.r.spec.Depth + 1
+	// A sub-agent cannot delegate again (the task tool is absent at this
+	// depth), so the delegation list would only add a prompt section the child
+	// has no tool to act on.
+	child.Delegations = nil
 	child.Timeout = 0
 	child.SystemPrompt = t.r.spec.SystemPrompt + "\n\n" + subagentRole
+	if delegation != nil {
+		// Swap the whole model identity, not just the endpoint: the window and
+		// output cap gate compaction and the reply budget, and the summarizer
+		// must talk to the same endpoint. Reasoning effort is cleared because
+		// the parent's level may not be supported by this model.
+		child.Client = delegation.Client
+		child.ContextWindow = delegation.ContextWindow
+		child.MaxOutputTokens = delegation.MaxOutputTokens
+		child.Summarize = delegation.Summarize
+		child.ThinkingEffort = ""
+	}
 	if t.r.spec.SessionID != "" {
 		// A distinct cache key: the child's conversation shares no prefix with
 		// the parent's, so reusing the key would only pollute the provider's
@@ -249,7 +327,7 @@ func (t *taskTool) childSpec(prompt string, ordinal int) Spec {
 // Terminal, usage and compaction events are swallowed: forwarding a child's
 // done would end the parent's turn, and forwarding its compaction would write
 // the child's boundary into the parent's stored summary.
-func (t *taskTool) runChild(env tools.Env, child Spec) (string, string, error) {
+func (t *taskTool) runChild(env tools.Env, child Spec, delegated bool) (string, string, error) {
 	var (
 		report     strings.Builder
 		usage      llm.Usage
@@ -294,10 +372,14 @@ func (t *taskTool) runChild(env tools.Env, child Spec) (string, string, error) {
 		}
 	}
 
-	// The child's spend belongs to the turn even when it failed. Under the
-	// parent's usage lock: several children report from their own goroutines
-	// at the same time, and a bare `+=` lost one report's numbers.
-	t.r.addUsage(usage)
+	// The child's spend belongs to the turn even when it failed — EXCEPT a
+	// delegation-model child, whose usage is deliberately not booked at all
+	// (not summed into the turn, not attributed to the main model).
+	// Under the parent's usage lock: several children report from their own
+	// goroutines at the same time, and a bare `+=` lost one report's numbers.
+	if !delegated {
+		t.r.addUsage(usage)
+	}
 
 	// The child's terminal event was swallowed, so close its reasoning block
 	// explicitly; otherwise the UI keeps a spinner with no body.
@@ -332,4 +414,28 @@ func truncateSubagentReport(s string) string {
 		return s
 	}
 	return string(runes[:MaxSubagentReportRunes]) + "\n\n[The sub-agent's report was truncated.]"
+}
+
+// delegationByID finds the delegation model the model asked for. An empty id
+// means "use my own model": nil, true.
+func (t *taskTool) delegationByID(id string) (*DelegationModel, bool) {
+	if id == "" {
+		return nil, true
+	}
+	for i := range t.r.spec.Delegations {
+		if t.r.spec.Delegations[i].ID == id {
+			return &t.r.spec.Delegations[i], true
+		}
+	}
+	return nil, false
+}
+
+// childPolicyForMode narrows the child's policy according to the task's mode.
+// Empty mode keeps the parent's policy as-is; a mode can only REMOVE
+// capabilities (ForMode intersects with what the parent already has).
+func childPolicyForMode(parent model.ToolPolicy, mode string) model.ToolPolicy {
+	if strings.TrimSpace(mode) == "" {
+		return parent
+	}
+	return parent.ForMode(mode)
 }

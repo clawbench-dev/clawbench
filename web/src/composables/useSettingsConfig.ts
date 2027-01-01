@@ -1135,7 +1135,7 @@ export async function patchAgentField(
   // Objects are allowed for structured fields (mcp_servers carries the checklist
   // object), arrays for list fields (skill_allow / skill_unpicked).
   // Everything else stays scalar, which is what the call sites rely on.
-  value: string | boolean | number | null | Record<string, unknown> | string[],
+  value: string | boolean | number | null | Record<string, unknown> | string[] | Array<Record<string, unknown>>,
 ): Promise<void> {
   await apiPatch('/api/agents', { id: agentId, [field]: value })
   const { updateAgentField, loadAgents } = useAgents()
@@ -1181,6 +1181,12 @@ export async function patchAgentField(
   // so mirroring the payload could leave a tick the server did not store.
   // Re-fetch.
   if (field === 'skill_allow' || field === 'skill_unpicked') {
+    await loadAgents(true)
+    return
+  }
+  // delegation_models: the server trims, dedupes and rejects duplicates, so
+  // mirroring the raw payload could show a list the server did not store.
+  if (field === 'delegation_models') {
     await loadAgents(true)
     return
   }

@@ -40,6 +40,13 @@ import (
 // lines must NOT say "call tool_search to load its parameters", or the model
 // would search again for a tool it can already call.
 func buildSystemPrompt(agentPrompt, workDir string, toolList []tools.Tool, policy model.ToolPolicy, toolNotes []string, loadedDeferred map[string]bool) string {
+	return buildSystemPromptWithDelegation(agentPrompt, workDir, toolList, policy, toolNotes, loadedDeferred, nil)
+}
+
+// buildSystemPromptWithDelegation is buildSystemPrompt plus the delegation
+// section. It is separate so the many call sites and tests of the original
+// signature stay untouched.
+func buildSystemPromptWithDelegation(agentPrompt, workDir string, toolList []tools.Tool, policy model.ToolPolicy, toolNotes []string, loadedDeferred map[string]bool, delegations []DelegationModel) string {
 	var b strings.Builder
 
 	if s := strings.TrimSpace(agentPrompt); s != "" {
@@ -49,6 +56,7 @@ func buildSystemPrompt(agentPrompt, workDir string, toolList []tools.Tool, polic
 
 	b.WriteString(section("tools", renderToolList(toolList, loadedDeferred)))
 	b.WriteString(section("rules", renderRules(toolList, policy, workDir != "")))
+	b.WriteString(section("delegation", renderDelegation(delegations)))
 	b.WriteString(section("environment", renderEnvironment(workDir)))
 	b.WriteString(section("unavailable", renderToolNotes(toolNotes)))
 
@@ -212,4 +220,23 @@ func renderEnvironment(workDir string) string {
 	// Forward slashes on every platform: a Windows path in the prompt is read
 	// by the model as an escape sequence far more often than as a real path.
 	return "Working directory: " + strings.ReplaceAll(workDir, `\`, "/")
+}
+
+// renderDelegation lists the configured delegation models with the user's
+// condition for each. The model picks one by its id (the task tool's `model`
+// argument enum holds the same ids).
+//
+// Only entries with both a model and a condition are passed in; an entry the
+// user half-filled is deliberately absent, so the model is never asked to
+// choose between models it has no rule for.
+func renderDelegation(delegations []DelegationModel) string {
+	if len(delegations) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("You may run a sub-task on a different model: pass model: \"<id>\" on a task call. Omit it to use your own model.\n")
+	for _, d := range delegations {
+		fmt.Fprintf(&b, "- %q: %s\n", d.ID, d.Prompt)
+	}
+	return strings.TrimRight(b.String(), "\n")
 }

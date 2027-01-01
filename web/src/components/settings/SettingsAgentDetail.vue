@@ -299,6 +299,11 @@
       @close="configOptionsOpen = false"
       @set="setConfigOption"
     />
+    <AgentDelegationModelsDrawer
+      :open="delegationModelsOpen"
+      :agent="agent ?? null"
+      @close="delegationModelsOpen = false"
+    />
     <AgentToolPolicyDrawer
       :open="toolPolicyOpen"
       :agent="agent ?? null"
@@ -325,6 +330,7 @@ import AgentSkillsDrawer from './AgentSkillsDrawer.vue'
 import AgentSystemPromptDrawer from './AgentSystemPromptDrawer.vue'
 import AgentConfigOptionsDrawer from './AgentConfigOptionsDrawer.vue'
 import AgentToolPolicyDrawer from './AgentToolPolicyDrawer.vue'
+import AgentDelegationModelsDrawer from './AgentDelegationModelsDrawer.vue'
 import AgentAboutDrawer from './AgentAboutDrawer.vue'
 import SettingsCard from './SettingsCard.vue'
 import CopyAgentDrawer from './CopyAgentDrawer.vue'
@@ -409,6 +415,7 @@ const installDialogOpen = ref(false)
 const systemPromptOpen = ref(false)
 const configOptionsOpen = ref(false)
 const toolPolicyOpen = ref(false)
+const delegationModelsOpen = ref(false)
 const aboutOpen = ref(false)
 const configOptionSaving = ref(false)
 
@@ -491,6 +498,7 @@ function openRow(item: AgentItem) {
     case 'skills_policy': skillsDrawerOpen.value = true; break
     case 'kb_policy': kbDrawerOpen.value = true; break
     case 'tool_policy': toolPolicyOpen.value = true; break
+    case 'delegation_models': delegationModelsOpen.value = true; break
     case 'about': aboutOpen.value = true; break
   }
 }
@@ -889,6 +897,24 @@ const items = computed<AgentItem[]>(() => {
       description: t('settings.items.agentPreferredModelMissingDesc'),
       type: 'model-missing',
       value: t('settings.items.agentPreferredModelMissingAction'),
+    })
+  }
+
+  // Delegation models: models a sub-task may run on, each with the user's
+  // condition for using it. Built-in backend only — an external CLI runs its
+  // own sub-agents and has no task tool we control.
+  if (isBuiltinBackend.value) {
+    const configured = (a.delegationModels ?? []).filter(d => d.model && (d.prompt ?? '').trim() !== '').length
+    result.push({
+      key: 'delegation_models',
+      label: t('settings.items.agentDelegationModels'),
+      description: t('settings.items.agentDelegationModelsDesc'),
+      type: 'nav',
+      action: 'agent-delegation-models',
+      icon: Sparkles,
+      value: configured > 0
+        ? t('settings.items.agentDelegationModelsCount', { n: configured })
+        : t('settings.items.agentDelegationModelsUnset'),
     })
   }
 

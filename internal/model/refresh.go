@@ -994,7 +994,7 @@ func loadAgentsFromDBRows(db dbutil.Reader) ([]*Agent, error) {
 		auto_approve, disabled, project_id,
 		provider_id, preferred_config_options, mcp_servers, tool_policy,
 		skill_allow, skill_unpicked, skip_project_context,
-		source_app, source_key, tool_policy_custom, kb_collections
+		source_app, source_key, tool_policy_custom, kb_collections, delegation_models
 		FROM agents ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -1016,7 +1016,7 @@ func loadAgentsFromDBRows(db dbutil.Reader) ([]*Agent, error) {
 func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 	agent := &Agent{}
 	var configOptionsJSON, mcpServersJSON, toolPolicyJSON string
-	var skillAllowJSON, skillUnpickedJSON, kbCollectionsJSON string
+	var skillAllowJSON, skillUnpickedJSON, kbCollectionsJSON, delegationModelsJSON string
 	var autoApprove, disabled, skipProjectContext, toolPolicyCustom int
 	var projectID, providerID sql.NullInt64
 
@@ -1027,7 +1027,7 @@ func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 		&agent.SortOrder, &autoApprove, &disabled, &projectID,
 		&providerID, &configOptionsJSON, &mcpServersJSON, &toolPolicyJSON,
 		&skillAllowJSON, &skillUnpickedJSON, &skipProjectContext,
-		&agent.SourceApp, &agent.SourceKey, &toolPolicyCustom, &kbCollectionsJSON); err != nil {
+		&agent.SourceApp, &agent.SourceKey, &toolPolicyCustom, &kbCollectionsJSON, &delegationModelsJSON); err != nil {
 		return nil, err
 	}
 
@@ -1067,6 +1067,14 @@ func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 		var policy KBCollectionPolicy
 		if err := json.Unmarshal([]byte(kbCollectionsJSON), &policy); err == nil {
 			agent.KBCollections = policy.Normalized()
+		}
+	}
+	// Unreadable delegation list degrades to "none": sub-tasks then run on the
+	// parent's own model, the same as before the column existed.
+	if delegationModelsJSON != "" && delegationModelsJSON != "null" {
+		var list []DelegationModel
+		if err := json.Unmarshal([]byte(delegationModelsJSON), &list); err == nil {
+			agent.DelegationModels = NormalizeDelegationModels(list)
 		}
 	}
 	return agent, nil

@@ -10002,7 +10002,8 @@ paths:
         两处都没写的服务按默认表勾上）/
         `tool_policy`/`skip_project_context`/`skill_allow`（显式勾上的技能名）/
         `skill_unpicked`（显式取消的技能名）/
-        `kb_collections`（知识库勾选清单 `{"picked":[1,2],"unpicked":[3]}`，整数编号）。
+        `kb_collections`（知识库勾选清单 `{"picked":[1,2],"unpicked":[3]}`，整数编号）/
+        `delegation_models`（委派模型清单 `[{"model":"p12:gpt-4o-mini","prompt":"什么时候用"}]`，条数不限）。
         名称全局唯一，冲突 409；默认专家不能禁用或限定项目。`tool_policy` 只对内置专家有效。
       description: |
         部分更新单个 agent（body 含 `id`）。可更新字段：
@@ -10010,7 +10011,7 @@ paths:
         `preferred_config_options_model`/`acp_command`/`name`/`specialty`/`custom_system_prompt`/
         `avatar`/`avatar_style`/`avatar_seed`/`sort_order`/`auto_approve`/`disabled`/`project_scope`/
         `mcp_servers`/`provider_id`/`tool_policy`/`skip_project_context`/`skill_allow`/`skill_unpicked`/
-        `kb_collections`。
+        `kb_collections`/`delegation_models`。
         `avatar` 为原始 SVG 字符串或上传图片的 `data:image/...` URI；空串恢复内置图标，
         非空时校验大小、格式与安全性。`avatar_style`/`avatar_seed` 记录生成头像所用的
         DiceBear 风格与种子（上传图片与旧头像为空）；更换 `avatar` 时未同时提供的来源字段
@@ -10052,6 +10053,14 @@ paths:
         平铺的 `configId → value` 映射；默认写到该 agent 的默认模型上（设置页用的就是
         这条路），带上 `preferred_config_options_model` 则写到指定模型上（会话抽屉里
         点星标「设为默认」时传当前会话的模型）。服务端按目标模型实际声明的选项校验。
+
+        `delegation_models` 是委派模型清单（内置专家有效）：
+        `[{"model":"p12:gpt-4o-mini","prompt":"什么时候用这个模型"}]`，条数不限。
+        `model` 是带提供商范围的模型 id（和 `preferred_model` 同一种写法，可与主模型不在
+        同一提供商）；`prompt` 是用户写的使用条件。**模型和条件都填的条目才生效**：主模型
+        的系统提示词里会多一节 `<delegation>` 列出这些条目，`task` 工具多一个可选的
+        `model` 参数（枚举就是这些 id），模型按条件自己挑；半填的条目留在库里但不生效。
+        同一个模型不能配两条（400）。子任务用委派模型跑的 token 用量不记入统计。
 
         `skip_project_context` 为布尔值：`true` 表示**不再**把项目的
         `AGENTS.md` / `CLAUDE.md` 注入该专家的系统提示词，`false` 恢复注入
