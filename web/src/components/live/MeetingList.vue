@@ -17,7 +17,7 @@
       <span class="meeting-header__count count-badge">{{ t('meeting.list.count', { n: sessions.length }) }}</span>
       <ActionBar class="meeting-actions" mode="menu" align="end" size="bar" v-tip>
         <RefreshButton
-          class="meeting-icon-btn meeting-refresh-btn"
+          class="meeting-refresh-btn"
           :loading="loading"
           :disabled="loading"
           :title="t('meeting.list.refresh')"
@@ -30,7 +30,7 @@
              clear, and while a reload is in flight (the button would race the
              list it is about to empty). -->
         <button
-          class="meeting-icon-btn is-danger"
+          class="is-danger"
           type="button"
           :disabled="sessions.length === 0 || loading || clearing"
           :title="t('meeting.list.clearAllTip')"

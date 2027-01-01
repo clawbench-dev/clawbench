@@ -145,7 +145,7 @@ describe('MailFolderBar', () => {
   // <button><RefreshCw/></button> silently loses both.
   it('uses the unified RefreshButton and spins while refreshing', async () => {
     const wrapper = mountBar()
-    const btn = wrapper.find('.mail-icon-btn.refresh-spin')
+    const btn = wrapper.find('.mail-bar__actions button.refresh-spin')
     expect(btn.classes()).toContain('refresh-spin')
     expect(btn.classes()).not.toContain('refresh-spin--active')
 
@@ -154,7 +154,7 @@ describe('MailFolderBar', () => {
     wrapper.unmount()
 
     const busy = mountBar({ refreshing: true })
-    const busyBtn = busy.find('.mail-icon-btn.refresh-spin')
+    const busyBtn = busy.find('.mail-bar__actions button.refresh-spin')
     expect(busyBtn.classes()).toContain('refresh-spin--active')
     expect(busyBtn.attributes('disabled')).toBeDefined()
 

@@ -39,7 +39,6 @@ const SHARED_SHELL = [
   'meeting-header__title',
   'meeting-header__spacer',
   'meeting-body',
-  'meeting-icon-btn',
   'meeting-footer',
 ]
 

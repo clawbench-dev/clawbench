@@ -2,7 +2,7 @@
   <div class="meeting-panel">
     <div class="meeting-header">
       <span class="panel-header-icon" aria-hidden="true"><component :is="MEETING_ICON" :size="16" /></span>
-      <button class="meeting-icon-btn" type="button" :title="t('meeting.detail.back')" data-action="meeting-back" @click="emit('back')">
+      <button class="icon-btn icon-btn--lg" type="button" :title="t('meeting.detail.back')" data-action="meeting-back" @click="emit('back')">
         <ArrowLeft :size="14" />
       </button>
       <span
@@ -17,7 +17,7 @@
            looking at (the stage is), and its title is still the room's. -->
       <button
         v-if="canRename"
-        class="meeting-icon-btn"
+        class="icon-btn icon-btn--lg"
         type="button"
         :title="t('meeting.detail.rename')"
         data-action="meeting-rename"
@@ -32,7 +32,6 @@
       <ActionBar class="meeting-actions" mode="menu" align="end" size="bar" v-tip>
         <button
           v-if="record"
-          class="meeting-icon-btn"
           type="button"
           :title="t('meeting.detail.quote')"
           data-action="meeting-quote"
@@ -42,7 +41,6 @@
         </button>
         <button
           v-if="record && kbEnabled && minutesText"
-          class="meeting-icon-btn"
           type="button"
           :title="t('meeting.detail.saveToKB')"
           data-action="meeting-save-kb"

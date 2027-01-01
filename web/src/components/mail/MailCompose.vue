@@ -2,7 +2,7 @@
   <div class="mail-compose">
     <div class="mail-compose__head">
       <span class="panel-header-icon" aria-hidden="true"><Mail :size="16" /></span>
-      <button class="mail-icon-btn" type="button" :title="t('mail.compose.back')" @click="close">
+      <button class="icon-btn icon-btn--lg" type="button" :title="t('mail.compose.back')" @click="close">
         <ArrowLeft />
       </button>
       <div class="mail-compose__title">{{ title }}</div>
@@ -448,26 +448,5 @@ function close(): void {
   font-size: var(--font-size-sm, 12px);
   color: var(--accent-color);
   cursor: pointer;
-}
-.mail-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(26 * var(--dp));
-  height: calc(26 * var(--dp));
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-sm, 4px);
-  background: none;
-  color: var(--text-secondary);
-  cursor: pointer;
-  flex: none;
-}
-.mail-icon-btn:hover {
-  background: var(--bg-hover, rgba(128, 128, 128, 0.12));
-}
-.mail-icon-btn :deep(svg) {
-  width: calc(15 * var(--dp));
-  height: calc(15 * var(--dp));
 }
 </style>

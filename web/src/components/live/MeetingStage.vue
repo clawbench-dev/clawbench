@@ -11,7 +11,7 @@
            record (the live row) leads straight back. The hardware back gesture
            already did this, which left desktop hosts with no way out at all. -->
       <button
-        class="live-panel__back"
+        class="icon-btn icon-btn--lg live-panel__back"
         type="button"
         :title="t('meeting.stage.back')"
         :aria-label="t('meeting.stage.back')"
@@ -41,7 +41,7 @@
            control — the same pair a chat message's quote button has. -->
       <button
         v-if="share.token.value"
-        class="live-panel__quote"
+        class="icon-btn icon-btn--lg live-panel__quote"
         type="button"
         :title="t('meeting.stage.quote')"
         :aria-label="t('meeting.stage.quote')"
@@ -1966,53 +1966,20 @@ watch(
 }
 
 
-/* Same geometry as the record view's `.meeting-icon-btn`, so the two headers
-   read as one family. No negative margin: the section glyph now sits in the
-   header's own flow before this button, so the back button starts where the
-   header content starts. */
+/* Shape, size and hover come from `.icon-btn--lg` (the same 28dp square as
+   the record view's back button). No negative margin: the section glyph now
+   sits in the header's own flow before this button. */
 .live-panel__back {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(26 * var(--dp));
-  height: calc(26 * var(--dp));
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-sm, 4px);
-  background: transparent;
   color: var(--text-secondary, #666);
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background var(--duration-fast, 0.1s) ease, color var(--duration-fast, 0.1s) ease;
 }
-@media (hover: hover) {
-  .live-panel__back:hover { background: color-mix(in srgb, var(--text-primary) 12%, transparent); color: var(--text-primary); }
-}
-.live-panel__back:active { transform: scale(0.92); }
 
-/* Quote-into-chat, pinned to the header's right edge. Same 26px square as the
-   back button so the two ends of the bar match; `margin-left: auto` is what
-   pushes it past the live badge. */
+/* Quote-into-chat, pinned to the header's right edge. Shape/size/hover come
+   from `.icon-btn--lg`; `margin-left: auto` is what pushes it past the live
+   badge. */
 .live-panel__quote {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(26 * var(--dp));
-  height: calc(26 * var(--dp));
-  padding: 0;
   margin-left: auto;
-  border: none;
-  border-radius: var(--radius-sm, 4px);
-  background: transparent;
   color: var(--text-secondary, #666);
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background var(--duration-fast, 0.1s) ease, color var(--duration-fast, 0.1s) ease;
 }
-@media (hover: hover) {
-  .live-panel__quote:hover { background: color-mix(in srgb, var(--text-primary) 12%, transparent); color: var(--text-primary); }
-}
-.live-panel__quote:active { transform: scale(0.92); }
 
 .live-panel__title {
   font-size: var(--font-size-md);
