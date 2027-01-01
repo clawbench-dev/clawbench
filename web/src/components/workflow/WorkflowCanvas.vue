@@ -139,9 +139,14 @@ const inspectorWidth = ref(clampInspectorWidth(readPanelState<number>('workflowI
 function onInspectorDrag(clientX: number) {
   const rect = bodyEl.value?.getBoundingClientRect()
   if (!rect || rect.width <= 0) return
-  const width = clampInspectorWidth(rect.right - clientX)
-  inspectorWidth.value = width
-  if (!writePanelState('workflowInspectorWidth', width)) {
+  const width = rect.right - clientX
+  // 窄屏（浮层）：最宽只到画布宽度的九成，别把画布整个盖住。
+  const max = wide.isWideScreen.value
+    ? WF_INSPECTOR_MAX_WIDTH
+    : Math.max(WF_INSPECTOR_MIN_WIDTH, Math.min(WF_INSPECTOR_MAX_WIDTH, Math.round(rect.width * 0.9)))
+  const clamped = Math.min(max, Math.max(WF_INSPECTOR_MIN_WIDTH, Math.round(width)))
+  inspectorWidth.value = clamped
+  if (!writePanelState('workflowInspectorWidth', clamped)) {
     appLog.w(TAG, 'persist inspector width failed')
   }
 }
@@ -247,6 +252,10 @@ const inspectorPinned = ref(false)
 const showMinimap = ref(false)
 const hasSelection = computed(() => !!(selectedEdgeId.value || selectedNodeId.value))
 const showInspector = computed(() => hasSelection.value || inspectorPinned.value || showFlowSettings.value)
+/** 右侧面板此刻是否露出：宽屏看 showInspector；窄屏（浮层）只有选中或打开流程设置时出现。 */
+const inspectorOpen = computed(() =>
+  wide.isWideScreen.value ? showInspector.value : (hasSelection.value || showFlowSettings.value),
+)
 function closeInspector() {
   inspectorPinned.value = false
   showFlowSettings.value = false
@@ -1204,6 +1213,7 @@ defineExpose({ requestBack, confirmLeave })
         </VueFlow>
       </div>
 
+      <!-- 宽屏：画布与面板之间的分隔条（可拖拽调宽）。 -->
       <SplitDivider
         v-if="wide.isWideScreen.value && showInspector"
         orientation="horizontal"
@@ -1225,13 +1235,23 @@ defineExpose({ requestBack, confirmLeave })
         <SlidersHorizontal :size="14" />
       </button>
 
-      <!-- 宽屏：选中或手动展开时才占一列；窄屏（手机）：只有选中才以覆盖层出现，
-           否则会把画布挤成 0 宽。 -->
+      <!-- 窄屏（浮层）：面板左边同样有一条可拖拽的分隔条，贴着面板实际宽度走。 -->
+      <SplitDivider
+        v-if="!wide.isWideScreen.value && inspectorOpen"
+        class="wf-inspector-divider is-overlay"
+        orientation="horizontal"
+        :title="t('common.dragToResize')"
+        :style="{ right: `min(${inspectorWidth}px, 90%)` }"
+        @dragmove="onInspectorDrag"
+      />
+
+      <!-- 宽屏：选中或手动展开时才占一列；窄屏（手机）：只有选中或打开流程设置时
+           以覆盖层出现，否则会把画布挤成 0 宽。 -->
       <div
-        v-if="wide.isWideScreen.value ? showInspector : (hasSelection || showFlowSettings)"
+        v-if="inspectorOpen"
         class="wf-inspector-slot"
         :class="{ 'is-overlay': !wide.isWideScreen.value }"
-        :style="wide.isWideScreen.value ? { width: `${inspectorWidth}px` } : undefined"
+        :style="{ width: wide.isWideScreen.value ? `${inspectorWidth}px` : `min(${inspectorWidth}px, 90%)` }"
       >
         <button
           v-if="!wide.isWideScreen.value && !showFlowSettings"
@@ -1558,9 +1578,22 @@ defineExpose({ requestBack, confirmLeave })
   top: 0;
   right: 0;
   bottom: 0;
-  width: min(calc(320 * var(--dp)), 86%);
+  /* 宽度由内联样式给出（min(拖出来的宽度, 90%)），这里不再写死。 */
   z-index: 6;
   box-shadow: -8px 0 24px rgba(0, 0, 0, 0.22);
+}
+
+/* 窄屏浮层的拖拽条：绝对定位贴在面板左边缘（right 由内联样式给出）。
+   线跟别处的分隔条一样细（1px），不跟触屏那档 3dp 加粗——可抓范围已经由
+   SplitDivider 的 ::before 撑到 ±12dp，不靠把线画粗。 */
+.wf-inspector-divider.is-overlay,
+.wf-inspector-divider.is-overlay.resize-divider--expanded {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  margin: 0;
+  z-index: 7;
 }
 
 /* 右边缘的小把手：没选中节点/连线、面板收起来时贴在画布右边缘，点一下拉出空面板。 */
