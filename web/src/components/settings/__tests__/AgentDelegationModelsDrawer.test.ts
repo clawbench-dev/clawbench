@@ -206,6 +206,19 @@ describe('AgentDelegationModelsDrawer', () => {
     expect(document.body.querySelector('[data-entry="0"] .delegation-entry__test-result')).toBeNull()
   })
 
+  it('the test and remove actions are shared icon buttons (no text labels)', () => {
+    mountDrawer({ delegationModels: [{ model: 'p1:cheap', prompt: 'x' }] })
+    const entry = document.body.querySelector('[data-entry="0"]')!
+    const testBtn = entry.querySelector('[data-action="delegation-model-test"]') as HTMLButtonElement
+    const removeBtn = entry.querySelector('button[aria-label="Remove"]') as HTMLButtonElement
+    expect(testBtn.className).toContain('icon-btn')
+    expect(testBtn.textContent?.trim()).toBe('')
+    expect(testBtn.getAttribute('title')).toBeTruthy()
+    expect(removeBtn.className).toContain('icon-btn')
+    expect(removeBtn.className).toContain('icon-btn--danger')
+    expect(removeBtn.textContent?.trim()).toBe('')
+  })
+
   it('drops the verdict when the model changes', async () => {
     mountDrawer({ delegationModels: [{ model: 'p1:cheap', prompt: 'x' }] })
     await testEntry(0)

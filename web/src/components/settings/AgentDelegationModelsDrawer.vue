@@ -54,23 +54,30 @@
           </button>
           <button
             type="button"
-            class="link-btn delegation-entry__test"
+            class="icon-btn delegation-entry__test"
             :disabled="saving || testingIdx === idx || !entry.model"
+            :title="testingIdx === idx
+              ? t('settings.items.providerTestingConn')
+              : t('settings.items.providerTestConn')"
+            :aria-label="testingIdx === idx
+              ? t('settings.items.providerTestingConn')
+              : t('settings.items.providerTestConn')"
             :data-action="'delegation-model-test'"
             @click="testEntry(idx)"
           >
-            <Loader2 v-if="testingIdx === idx" :size="13" class="delegation-entry__spin" />
-            {{ testingIdx === idx
-              ? t('settings.items.providerTestingConn')
-              : t('settings.items.providerTestConn') }}
+            <Loader2 v-if="testingIdx === idx" :size="14" class="delegation-entry__spin" />
+            <PlugZap v-else :size="14" />
           </button>
           <button
             type="button"
-            class="link-btn delegation-entry__remove"
+            class="icon-btn icon-btn--danger delegation-entry__remove"
             :disabled="saving"
+            :title="t('settings.items.agentDelegationModelRemove')"
             :aria-label="t('settings.items.agentDelegationModelRemove')"
             @click="removeEntry(idx)"
-          >{{ t('settings.items.agentDelegationModelRemove') }}</button>
+          >
+            <Trash2 :size="14" />
+          </button>
         </div>
         <div v-if="testResult(idx)" class="delegation-entry__test-result" :class="testResult(idx)!.ok ? 'is-ok' : 'is-fail'">
           <component :is="testResult(idx)!.ok ? CheckCircle2 : AlertCircle" :size="12" />
@@ -177,7 +184,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertCircle, AlertTriangle, Check, CheckCircle2, ChevronRight, Loader2, Plus } from 'lucide-vue-next'
+import { AlertCircle, AlertTriangle, Check, CheckCircle2, ChevronRight, Loader2, PlugZap, Plus, Trash2 } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import ModelRow from '@/components/common/ModelRow.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
