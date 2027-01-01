@@ -190,6 +190,7 @@ sequenceDiagram
 标签（见 [版本号策略](../infra/versioning.md)）——Go 子模块标签已经没有了，这条限定留着当保险。
 
 开发教程（建目录、清单、前端 SDK、打包安装）见 [`hosted-apps-dev/docs/`](../../../hosted-apps-dev/docs/README.md)。
+同一份开发知识也以出厂技能 `hosted-app-authoring` 随二进制发布（`internal/skill/shipped/hosted-app-authoring/SKILL.md`），让模型在建应用时按需读它；改开发文档时顺手核对这份技能别漂移。
 
 ## 后续补充（2026-12-01）
 
