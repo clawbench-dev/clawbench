@@ -5,17 +5,17 @@
       <span class="bs-header-title">{{ t('terminal.quickCommands') }}</span>
       <span class="bs-header-actions">
         <template v-if="activeTab === 'saved'">
-          <button class="create-btn" @click.stop="addNewCommand" :title="t('terminal.addCommand')">
+          <button class="icon-btn icon-btn--primary" @click.stop="addNewCommand" :title="t('terminal.addCommand')">
             <PlusIcon :size="16" />
           </button>
-          <button ref="moreBtnRef" class="create-btn" @click.stop="showMoreMenu = !showMoreMenu" :title="t('terminal.moreActions')">
+          <button ref="moreBtnRef" class="icon-btn icon-btn--primary" @click.stop="showMoreMenu = !showMoreMenu" :title="t('terminal.moreActions')">
             <MoreVerticalIcon :size="16" />
           </button>
         </template>
         <button
           v-else
-          class="create-btn"
-          :class="{ danger: clearArmed }"
+          class="icon-btn icon-btn--primary"
+          :class="{ 'icon-btn--danger': clearArmed }"
           @click.stop="handleClearHistory"
           :title="t('terminal.historyClear')"
         >

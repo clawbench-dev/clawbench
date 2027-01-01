@@ -4,13 +4,13 @@
       <SendIcon :size="16" class="bs-header-icon" />
       <span class="bs-header-title">{{ t('chat.quickSend.title') }}</span>
       <span class="bs-header-actions">
-        <button class="create-btn" @click.stop="clustersDrawerRef?.open()" :title="t('chat.messageClusters.title')">
+        <button class="icon-btn icon-btn--primary" @click.stop="clustersDrawerRef?.open()" :title="t('chat.messageClusters.title')">
           <SparklesIcon :size="16" />
         </button>
-        <button class="create-btn" @click.stop="addNewItem" :title="t('chat.quickSend.addItem')">
+        <button class="icon-btn icon-btn--primary" @click.stop="addNewItem" :title="t('chat.quickSend.addItem')">
           <PlusIcon :size="16" />
         </button>
-        <button ref="moreBtnRef" class="create-btn" @click.stop="showMoreMenu = !showMoreMenu" :title="t('chat.quickSend.moreActions')">
+        <button ref="moreBtnRef" class="icon-btn icon-btn--primary" @click.stop="showMoreMenu = !showMoreMenu" :title="t('chat.quickSend.moreActions')">
           <MoreVerticalIcon :size="16" />
         </button>
       </span>

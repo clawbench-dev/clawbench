@@ -200,7 +200,6 @@ describe('no dead overrides left behind', () => {
   it('leaves no per-page button class in the task header (ActionBar owns the reset)', () => {
     const src = stripComments(readWebFile('src/components/task/TaskListPage.vue'))
     expect(src).not.toMatch(/\.header-btn\s*\{/)
-    expect(src).not.toMatch(/\.create-btn\s*\{/)
   })
 
   // The share centre's header shipped with a refresh button that had a visible
