@@ -4,10 +4,12 @@ import WorkflowStageHeader from '@/components/workflow/WorkflowStageHeader.vue'
 import type { WorkflowGraph, WorkflowRun } from '@/components/workflow/api'
 import { readWebFile } from '@/testUtils/readWebFile'
 
-const { mockSetRunUnattended, mockStartHandoff } = vi.hoisted(() => ({
+const { mockSetRunUnattended, mockStartHandoff, mockToastShow } = vi.hoisted(() => ({
   mockSetRunUnattended: vi.fn(),
   mockStartHandoff: vi.fn(),
+  mockToastShow: vi.fn(),
 }))
+vi.mock('@/composables/useToast', () => ({ useToast: () => ({ show: mockToastShow }) }))
 vi.mock('@/components/workflow/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/components/workflow/api')>()
   return {
@@ -247,6 +249,26 @@ describe('WorkflowStageHeader', () => {
     await flushPromises()
     expect(mockSetRunUnattended).toHaveBeenCalledWith('r1', true)
     expect(w.emitted('refresh')).toHaveLength(1)
+    expect(mockToastShow).toHaveBeenCalledWith('workflow.run.unattendedOnToast', expect.objectContaining({ type: 'success' }))
+    w.unmount()
+  })
+
+  it('toasts "off" when turning unattended back off', async () => {
+    const w = mount(WorkflowStageHeader, { props: { run: makeRun({ unattended: true }), viewed: null } })
+    await w.find('[data-action="workflow-unattended"]').trigger('click')
+    await flushPromises()
+    expect(mockSetRunUnattended).toHaveBeenCalledWith('r1', false)
+    expect(mockToastShow).toHaveBeenCalledWith('workflow.run.unattendedOffToast', expect.objectContaining({ type: 'success' }))
+    w.unmount()
+  })
+
+  it('does not toast when the toggle request fails', async () => {
+    mockSetRunUnattended.mockRejectedValueOnce(new Error('boom'))
+    const w = mount(WorkflowStageHeader, { props: { run: makeRun(), viewed: null } })
+    await w.find('[data-action="workflow-unattended"]').trigger('click')
+    await flushPromises()
+    expect(mockToastShow).not.toHaveBeenCalled()
+    expect(w.emitted('refresh')).toBeUndefined()
     w.unmount()
   })
 

@@ -262,8 +262,14 @@ async function toggleUnattended() {
   const r = props.run
   if (!r || modeBusy.value || !canToggleMode.value) return
   modeBusy.value = true
+  const next = !unattended.value
   try {
-    await setRunUnattended(r.id, !unattended.value)
+    await setRunUnattended(r.id, next)
+    toast.show(t(next ? 'workflow.run.unattendedOnToast' : 'workflow.run.unattendedOffToast'), {
+      icon: 'success',
+      type: 'success',
+      duration: 2000,
+    })
     emit('refresh')
   } catch (err) {
     appLog.w(TAG, 'toggle unattended failed', err)

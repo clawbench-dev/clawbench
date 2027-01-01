@@ -8647,6 +8647,8 @@ export default {
       interactive: 'Unattended off',
       switchToUnattendedHint: 'Turn on unattended: approvals auto-pass, no questions, no flow confirmation (this run only)',
       switchToInteractiveHint: 'Turn off unattended: stop before each transition and wait for you (this run only)',
+      unattendedOnToast: 'Unattended mode on (this run only)',
+      unattendedOffToast: 'Unattended mode off',
       linkOk: 'Passed',
       linkLoop: 'Loop back',
       linkNext: 'Next step',

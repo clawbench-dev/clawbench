@@ -8663,6 +8663,8 @@ export default {
       interactive: '无人值守关',
       switchToUnattendedHint: '打开无人值守：审批自动通过、不再提问、流转不确认（只管这一次运行）',
       switchToInteractiveHint: '关掉无人值守：每次流转前会停下来等你确认（只管这一次运行）',
+      unattendedOnToast: '已开启无人值守（只管这一次运行）',
+      unattendedOffToast: '已关闭无人值守',
       linkOk: '通过',
       linkLoop: '循环回边',
       linkNext: '下一步',
