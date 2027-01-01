@@ -719,11 +719,14 @@ onMounted(() => {
   color: var(--color-yellow);
   border: 1px solid color-mix(in srgb, var(--color-yellow) 35%, transparent);
 }
+/* 平铺列表：一条一条排下来，行与行之间只用一条细分隔线（与技能页
+   「已发现的技能」同一形态），不再是一张张带边框的卡片。负边距让行和
+   分隔线横贯整个卡片宽度，文字仍对齐到 16px 内边距。 */
 .mcp-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
   min-height: 0;
+  margin: 0 calc(-1 * var(--space-7));
 }
 .mcp-hint,
 .mcp-empty {
@@ -731,14 +734,24 @@ onMounted(() => {
   font-size: var(--font-size-md);
   line-height: var(--line-height-normal);
 }
+.mcp-empty {
+  padding: 0 var(--space-7);
+}
 .mcp-row {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
+  padding: var(--space-5) var(--space-7);
+  position: relative;
+}
+.mcp-row + .mcp-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: calc(16 * var(--dp));
+  right: 0;
+  height: 1px;
+  background: var(--border-color);
 }
 .mcp-row-head {
   display: flex;
