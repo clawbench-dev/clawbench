@@ -1191,6 +1191,26 @@
   outline-offset: calc(1 * var(--dp));
 }
 
+/* Large variant (28dp): a standalone icon button that is NOT in an ActionBar
+   — a panel header's back button, a browser toolbar, a card's action row, a
+   markdown editor bar. It is the same square as ActionBar's `size="header"`
+   button, so a header and a bare toolbar read as one family. The 24dp base
+   stays for in-row actions (list rows, settings rows). 28dp is the unified
+   size for standalone icon buttons; 24dp only for in-row ones. */
+.icon-btn--lg {
+  width: calc(28 * var(--dp));
+  height: calc(28 * var(--dp));
+}
+
+/* Toggled-on row icon button (a bar alignment, an open menu, a preview
+   toggle). Accent text on a 14% accent tint — the same recipe as ActionBar's
+   `.ab button.active`, declared here because a `.icon-btn` can sit outside a
+   bar. */
+.icon-btn.active:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+  color: var(--accent-color);
+}
+
 /* The one action in a row that should stand out (save): accent glyph on the
    same square. No solid accent block — accent + white text fails contrast in
    most themes (same rule as ActionBar's `.is-primary`). */

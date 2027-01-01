@@ -418,6 +418,11 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 - **不要新建 `.xxx-btn` 局部类**（`.meeting-btn` 那类历史遗留已删）：页脚里只有 `.fbtn`，正文里的行内小动作才允许更小的局部类。
 - **页脚动作条**：`display:flex` + `gap: var(--space-3)` + `padding: var(--space-3) var(--space-4)` + `border-top: 1px solid var(--border-color)` + `background: var(--bg-primary)` + `flex-shrink: 0`；放不下时 `flex-wrap: nowrap` + `overflow-x: auto`（右对齐用 `justify-content: safe flex-end`，否则溢出的一侧滚不到）。**正文里的动作行反过来：允许换行（`flex-wrap: wrap`），不许 `flex: 1`**（换行按基础宽度判定，`flex:1` 等于 `flex-basis:0%`，永远挤一行顶出右边）。
 - 设置面板内的按钮一律复用 `.fbtn`；行内图标按钮 `.icon-btn`（24dp 见方，破坏性加 `--icon-btn--danger`）。
+- **图标按钮只有两档，别的页面不许再自造 `.xxx-icon-btn`**：
+  - **24dp（`.icon-btn`）**——行内的动作：列表行尾、设置行、表格行、卡片内的小按钮。
+  - **28dp（`.icon-btn--lg`）**——**独立的**图标按钮（不在 ActionBar 里的）：面板页头（返回、改名、邮件回信那一排）、浏览器工具条、端口映射卡片底行、Markdown 编辑器的浮动工具条。与 ActionBar `size="header"` 的按钮同规格，页头和裸工具条看起来是一家人。
+  - 在 `ActionBar` 里的按钮**不写类名**：`size="bar"` 给 24dp、`size="header"` 给 28dp，选中态用 `.active`、主操作用 `.is-primary`、破坏性用 `.is-danger`，全部由共享规则给。
+  - 两档之外**刻意保留自己的**（不是图标按钮，别收）：终端虚拟键盘的 32dp 方键（`.toolbar-btn`）、聊天气泡下与输入栏的 22dp 动作行（`.chat-action-btn`）、Markdown 浮动工具条里带文字的 26dp 按钮（`.md-bar-btn`）。
 - 守卫：`components/live/__tests__/meetingFooterButtons.test.ts`、`settings/__tests__/settingsButtonLanguage.css.test.ts`。
 
 ### 筛选控件：统一用 FilterSelect

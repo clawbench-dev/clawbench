@@ -23,9 +23,10 @@
     <DemoCard
       title="行内图标按钮 / 分段控件"
       file="web/css/components.css"
-      desc="列表行里的小动作统一 .icon-btn（24dp 见方，悬停才出底，破坏性加 .icon-btn--danger）。二选一 / 三选一用 .seg + .seg-btn，需要平分宽度加 .seg--fill。"
+      desc="图标按钮只有两档：行内动作用 .icon-btn（24dp 见方），不在 ActionBar 里的独立按钮（页头、工具条、卡片底行）加 .icon-btn--lg（28dp）。悬停才出底，破坏性加 .icon-btn--danger。二选一 / 三选一用 .seg + .seg-btn，需要平分宽度加 .seg--fill。"
       code="<button class=&quot;icon-btn&quot; title=&quot;编辑&quot;><Pencil :size=&quot;14&quot; /></button>
 <button class=&quot;icon-btn icon-btn--danger&quot; title=&quot;删除&quot;><Trash2 :size=&quot;14&quot; /></button>
+<button class=&quot;icon-btn icon-btn--lg&quot; title=&quot;返回&quot;><ArrowLeft :size=&quot;14&quot; /></button>
 <div class=&quot;seg&quot;>
   <button class=&quot;seg-btn active&quot;>全部</button>
   <button class=&quot;seg-btn&quot;>仅运行</button>
@@ -36,6 +37,7 @@
         <button class="icon-btn" title="复制"><Copy :size="14" /></button>
         <button class="icon-btn icon-btn--danger" title="删除"><Trash2 :size="14" /></button>
         <button class="icon-btn" disabled title="禁用"><Pencil :size="14" /></button>
+        <button class="icon-btn icon-btn--lg" title="返回（28dp 独立按钮）"><ArrowLeft :size="14" /></button>
         <div class="seg" role="group" aria-label="分段控件示例">
           <button class="seg-btn" :class="{ active: seg === 'all' }" @click="seg = 'all'">全部</button>
           <button class="seg-btn" :class="{ active: seg === 'running' }" @click="seg = 'running'">仅运行</button>
@@ -436,7 +438,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import {
-  Share2, Pencil, Copy, Trash2, RefreshCw, Download, Settings, Inbox, BarChart3,
+  Share2, Pencil, Copy, Trash2, RefreshCw, Download, Settings, Inbox, BarChart3, ArrowLeft,
 } from 'lucide-vue-next'
 import DemoCard from '../DemoCard.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
