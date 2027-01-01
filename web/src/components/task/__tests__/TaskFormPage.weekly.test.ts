@@ -56,7 +56,7 @@ async function mountAndPickWeekly(locale: 'en' | 'zh' = 'en') {
     global: { plugins: [makeI18n(locale)], stubs: { RefreshButton: true } },
   })
   await flushPromises()
-  const weekly = wrapper.findAll('.preset-btn').find((b) => b.text() === 'Weekly')!
+  const weekly = wrapper.findAll('[data-role="preset"]').find((b) => b.text() === 'Weekly')!
   await weekly.trigger('click')
   await flushPromises()
   return wrapper
@@ -112,7 +112,7 @@ describe('TaskFormPage weekly preset', () => {
       global: { plugins: [createI18n({ legacy: false, locale: 'en', messages })], stubs: { RefreshButton: true } },
     })
     await flushPromises()
-    const weekly = wrapper.findAll('.preset-btn').find((b) => b.text() === 'Weekly')!
+    const weekly = wrapper.findAll('[data-role="preset"]').find((b) => b.text() === 'Weekly')!
     await weekly.trigger('click')
     await flushPromises()
     const labels = wrapper.findAll('.weekday-btn').map((b) => b.text())
@@ -127,7 +127,7 @@ describe('TaskFormPage weekly preset', () => {
       global: { plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh: en } })], stubs: { RefreshButton: true } },
     })
     await flushPromises()
-    const weekly = wrapper.findAll('.preset-btn').find((b) => b.text() === 'Weekly')!
+    const weekly = wrapper.findAll('[data-role="preset"]').find((b) => b.text() === 'Weekly')!
     await weekly.trigger('click')
     await flushPromises()
     expect(wrapper.findAll('.weekday-btn').map((b) => b.text())).toEqual(['日', '一', '二', '三', '四', '五', '六'])

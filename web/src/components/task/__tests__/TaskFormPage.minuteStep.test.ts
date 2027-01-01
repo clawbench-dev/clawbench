@@ -53,7 +53,7 @@ async function mountPreset(label: string) {
     attachTo: document.body,
   })
   await flushPromises()
-  const preset = wrapper.findAll('.preset-btn').find((b) => b.text() === label)!
+  const preset = wrapper.findAll('[data-role="preset"]').find((b) => b.text() === label)!
   await preset.trigger('click')
   await flushPromises()
   return wrapper

@@ -137,16 +137,16 @@
         <div class="form-group">
           <label class="form-label">{{ t('task.form.triggerMode') }}</label>
           <div class="preset-buttons">
-            <button class="preset-btn" :class="{ active: form.triggerMode === 'cron' }" @click="form.triggerMode = 'cron'">
+            <button class="fbtn" data-role="preset" :class="{ 'fbtn-primary': form.triggerMode === 'cron' }" @click="form.triggerMode = 'cron'">
               {{ t('task.form.triggerCron') }}
             </button>
-            <button class="preset-btn" :class="{ active: form.triggerMode === 'event' }" @click="form.triggerMode = 'event'">
+            <button class="fbtn" data-role="preset" :class="{ 'fbtn-primary': form.triggerMode === 'event' }" @click="form.triggerMode = 'event'">
               {{ t('task.form.triggerEvent') }}
             </button>
-            <button class="preset-btn" :class="{ active: form.triggerMode === 'email' }" @click="form.triggerMode = 'email'">
+            <button class="fbtn" data-role="preset" :class="{ 'fbtn-primary': form.triggerMode === 'email' }" @click="form.triggerMode = 'email'">
               {{ t('task.form.triggerEmail') }}
             </button>
-            <button class="preset-btn" :class="{ active: form.triggerMode === 'webhook' }" @click="form.triggerMode = 'webhook'">
+            <button class="fbtn" data-role="preset" :class="{ 'fbtn-primary': form.triggerMode === 'webhook' }" @click="form.triggerMode = 'webhook'">
               {{ t('task.form.triggerWebhook') }}
             </button>
           </div>
@@ -285,10 +285,10 @@
         <div class="form-group">
           <label class="form-label">{{ t('task.form.frequency') }}</label>
           <div class="preset-buttons">
-            <button v-for="p in presets" :key="p.value" class="preset-btn" :class="{ active: preset === p.value }" @click="setPreset(p.value)">
+            <button v-for="p in presets" :key="p.value" class="fbtn" data-role="preset" :class="{ 'fbtn-primary': preset === p.value }" @click="setPreset(p.value)">
               {{ p.label }}
             </button>
-            <button class="preset-btn" :class="{ active: preset === 'custom' }" @click="setPreset('custom')">
+            <button class="fbtn" data-role="preset" :class="{ 'fbtn-primary': preset === 'custom' }" @click="setPreset('custom')">
               {{ t('task.form.custom') }}
             </button>
           </div>
@@ -1487,31 +1487,6 @@ onMounted(() => {
   white-space: pre-wrap;
   overflow-wrap: break-word;
   overflow-x: auto;
-}
-
-.preset-btn {
-  padding: var(--space-2) var(--space-6);
-  border: 1px solid var(--border-color, #d1d5db);
-  border-radius: var(--radius-lg);
-  background: var(--bg-primary, #fff);
-  color: var(--text-secondary, #4b5563);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  cursor: pointer;
-  transition: all var(--duration-slow) ease;
-}
-
-@media (hover: hover) {
-  .preset-btn:hover {
-    border-color: var(--accent-color, #0066cc);
-    color: var(--accent-color, #0066cc);
-  }
-}
-
-.preset-btn.active {
-  background: var(--accent-color, #0066cc);
-  color: #fff;
-  border-color: var(--accent-color, #0066cc);
 }
 
 /* Execution mode: two cards instead of two buttons. The explanation has to sit
