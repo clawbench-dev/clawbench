@@ -5095,6 +5095,8 @@ export default {
       agentDelegationModelPick: 'Model',
       agentDelegationModelPrompt: 'When to use it',
       agentDelegationModelThinkingEffort: 'Thinking effort',
+      agentDelegationModelTestNeedModel: 'Pick a model first',
+      agentDelegationModelNeedTest: 'Test every delegation model before saving',
       agentDelegationModelPromptPlaceholder: 'e.g. broad read-only searches and file inventories',
       agentDelegationModelAdd: 'Add',
       agentDelegationModelRemove: 'Remove',

@@ -8,7 +8,8 @@
       :class="[{ 'bs-leaving': leaving, 'bs-instant': instant, 'bs-transparent-overlay': transparentOverlay, 'bs-overlay-fullscreen': fullscreen, 'bs-overlay-wide-auto': isWideScreen, 'bs-overlay--scoped': scoped }, $attrs.class]"
       :style="{ '--bs-open-order': openOrder }"
       tabindex="-1"
-      @click.self="handleClose"
+      @pointerdown="onOverlayPointerDown"
+      @click.self="onOverlayClick"
       @keydown.escape="handleEscapeKey"
     >
       <div
@@ -283,6 +284,33 @@ function handleHeaderClick(e) {
       target.closest('button, a, input, select, textarea, [role="tab"], [role="button"]')) {
     return
   }
+  handleClose()
+}
+
+/**
+ * Whether the press that produced the current click STARTED on the mask itself.
+ *
+ * null = no pointerdown was seen (a programmatic .click() or a keyboard
+ * activation): keep the old behaviour and close.
+ *
+ * Why the press has to be tracked: on a phone the sheet is anchored to the
+ * bottom, so when the soft keyboard opens the sheet slides up. A tap that
+ * starts on a textarea can then END with the finger over the mask, and the
+ * browser delivers that as a click on the mask (target === overlay) — the
+ * drawer closed itself on the second tap of the condition input. Requiring
+ * the press to have started on the mask too makes that gesture do nothing.
+ */
+let overlayPointerDown = null
+
+function onOverlayPointerDown(e) {
+  overlayPointerDown = e.target === e.currentTarget
+}
+
+function onOverlayClick(e) {
+  if (e.target !== e.currentTarget) return
+  const startedOnMask = overlayPointerDown
+  overlayPointerDown = null
+  if (startedOnMask === false) return
   handleClose()
 }
 

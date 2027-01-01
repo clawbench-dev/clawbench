@@ -2,13 +2,18 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 
-const { mockPatchAgentField } = vi.hoisted(() => ({
+const { mockPatchAgentField, mockApiPost } = vi.hoisted(() => ({
   mockPatchAgentField: vi.fn().mockResolvedValue(undefined),
+  mockApiPost: vi.fn().mockResolvedValue({ ok: true, latencyMs: 12 }),
 }))
 
 vi.mock('@/composables/useSettingsConfig', () => ({
   useSettingsConfig: () => ({ patchAgentField: mockPatchAgentField }),
 }))
+vi.mock('@/utils/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/utils/api')>()
+  return { ...actual, apiPost: (...args: unknown[]) => mockApiPost(...args) }
+})
 
 const i18n = createI18n({
   legacy: false,
@@ -33,6 +38,13 @@ const i18n = createI18n({
           agentDelegationModelPickTitle: 'Pick a delegation model',
           agentDelegationModelPrompt: 'When to use it',
           agentDelegationModelThinkingEffort: 'Thinking effort',
+          agentDelegationModelTestNeedModel: 'Pick a model first',
+          agentDelegationModelNeedTest: 'Test every delegation model before saving',
+          providerTestConn: 'Test connection',
+          providerTestingConn: 'Testing…',
+          providerTestFailed: 'Connection failed',
+          providerModelTestOk: '{model} · {ms} ms',
+          providerModelTestFail: '{model}: {reason}',
           agentDelegationModelPromptPlaceholder: 'e.g. broad read-only searches',
           agentDelegationModelAdd: 'Add',
           agentDelegationModelRemove: 'Remove',
@@ -63,6 +75,12 @@ function mountDrawer(agent: Record<string, unknown> = {}) {
     },
     global: { plugins: [i18n] },
   })
+}
+
+async function testEntry(idx: number) {
+  const btn = document.body.querySelector(`[data-entry="${idx}"] [data-action="delegation-model-test"]`) as HTMLButtonElement
+  btn.click()
+  await flushPromises()
 }
 
 /** The two BottomSheets both teleport to body; the picker rows carry data-model-id. */
@@ -119,13 +137,14 @@ describe('AgentDelegationModelsDrawer', () => {
     expect(document.body.textContent).toContain('No model picked; not active yet')
   })
 
-  it('saves the trimmed list and closes', async () => {
+  it('saves the trimmed list and closes (after the model tested OK)', async () => {
     const w = mountDrawer({ delegationModels: [{ model: 'p1:cheap', prompt: ' broad searches ' }] })
     const prompt = document.body.querySelector('[data-entry="0"] textarea') as HTMLTextAreaElement
     prompt.value = '  broad searches  '
     prompt.dispatchEvent(new Event('input'))
     await flushPromises()
 
+    await testEntry(0)
     const save = document.body.querySelector('[data-action="delegation-models-save"]') as HTMLButtonElement
     save.click()
     await flushPromises()
@@ -142,6 +161,7 @@ describe('AgentDelegationModelsDrawer', () => {
     expect(high).toBeTruthy()
     high.click()
     await flushPromises()
+    await testEntry(0)
 
     const save = document.body.querySelector('[data-action="delegation-models-save"]') as HTMLButtonElement
     save.click()
@@ -157,6 +177,44 @@ describe('AgentDelegationModelsDrawer', () => {
     mountDrawer({ delegationModels: [{ model: 'p1:cheap', prompt: 'x', thinkingEffort: 'low' }] })
     const active = document.body.querySelector('[data-entry="0"] .seg-btn.active') as HTMLButtonElement
     expect(active?.dataset.effort).toBe('low')
+  })
+
+  it('refuses to save until every named model has tested OK', async () => {
+    mountDrawer({ delegationModels: [{ model: 'p1:cheap', prompt: 'broad searches' }] })
+    const save = () => document.body.querySelector('[data-action="delegation-models-save"]') as HTMLButtonElement
+    expect(save().disabled).toBe(true)
+    expect(document.body.textContent).toContain('Test every delegation model before saving')
+
+    await testEntry(0)
+    expect(save().disabled).toBe(false)
+  })
+
+  it('keeps save disabled when the test fails, and shows why', async () => {
+    mockApiPost.mockResolvedValueOnce({ ok: false, error: 'boom' })
+    mountDrawer({ delegationModels: [{ model: 'p1:cheap', prompt: 'broad searches' }] })
+    await testEntry(0)
+    expect(document.body.textContent).toContain('boom')
+    const save = document.body.querySelector('[data-action="delegation-models-save"]') as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+  })
+
+  it('tests the right provider and bare model id, and drops the verdict when the model changes', async () => {
+    mountDrawer({ delegationModels: [{ model: 'p1:cheap', prompt: 'x' }] })
+    await testEntry(0)
+    expect(mockApiPost).toHaveBeenCalledWith(
+      '/api/providers/test',
+      { id: 1, model: 'cheap' },
+      expect.objectContaining({ timeoutMs: 45_000 }),
+    )
+
+    // Picking another model invalidates the verdict for the previous one.
+    const pick = document.body.querySelector('[data-entry="0"] [data-action="delegation-model-pick"]') as HTMLButtonElement
+    pick.click()
+    await flushPromises()
+    ;(document.body.querySelector('[data-model-id="p2:strong"]') as HTMLButtonElement).click()
+    await flushPromises()
+    const save = document.body.querySelector('[data-action="delegation-models-save"]') as HTMLButtonElement
+    expect(save.disabled).toBe(true)
   })
 
   it('adds and removes entries', async () => {

@@ -60,6 +60,31 @@
             @click="removeEntry(idx)"
           >{{ t('settings.items.agentDelegationModelRemove') }}</button>
         </div>
+        <div class="delegation-entry__test-row">
+          <button
+            type="button"
+            class="link-btn"
+            :disabled="saving || testingIdx === idx || !entry.model"
+            :data-action="'delegation-model-test'"
+            @click="testEntry(idx)"
+          >
+            <Loader2 v-if="testingIdx === idx" :size="13" class="delegation-entry__spin" />
+            {{ testingIdx === idx
+              ? t('settings.items.providerTestingConn')
+              : t('settings.items.providerTestConn') }}
+          </button>
+          <span
+            v-if="testResult(idx)"
+            class="delegation-entry__test-result"
+            :class="testResult(idx)!.ok ? 'is-ok' : 'is-fail'"
+          >
+            <component :is="testResult(idx)!.ok ? CheckCircle2 : AlertCircle" :size="12" />
+            <span>{{ testResult(idx)!.text }}</span>
+          </span>
+          <span v-else-if="!entry.model" class="delegation-entry__test-hint">
+            {{ t('settings.items.agentDelegationModelTestNeedModel') }}
+          </span>
+        </div>
         <textarea
           v-model="entry.prompt"
           class="delegation-entry__prompt"
@@ -103,13 +128,18 @@
     </div>
 
     <template #footer>
-      <span class="delegation-drawer__count">{{ countText }}</span>
+      <span class="delegation-drawer__count">
+        {{ countText }}
+        <span v-if="!allTested" class="delegation-drawer__need-test">
+          {{ t('settings.items.agentDelegationModelNeedTest') }}
+        </span>
+      </span>
       <button type="button" class="fbtn fbtn--lg" @click="emit('close')">{{ t('common.cancel') }}</button>
       <button
         type="button"
         class="fbtn fbtn--lg fbtn-primary"
         data-action="delegation-models-save"
-        :disabled="saving || !dirty"
+        :disabled="saving || !dirty || !allTested"
         @click="save"
       >{{ t('common.save') }}</button>
     </template>
@@ -161,11 +191,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertTriangle, Check, ChevronRight, Plus } from 'lucide-vue-next'
+import { AlertCircle, AlertTriangle, Check, CheckCircle2, ChevronRight, Loader2, Plus } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import ModelRow from '@/components/common/ModelRow.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import '@/assets/modal-footer-btn.css'
+import { apiPost } from '@/utils/api'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import type { DelegationModel } from '@/composables/useAgents'
 import { bareModelId } from '@/utils/modelSelection'
@@ -185,6 +216,7 @@ const props = defineProps<{
   open: boolean
   agent: {
     id: string
+    providerId?: number | null
     delegationModels?: DelegationModel[]
     providerModels?: ModelChoice[]
     models?: ModelChoice[]
@@ -199,6 +231,71 @@ const { patchAgentField } = useSettingsConfig()
 const draft = ref<DelegationModel[]>([])
 const saving = ref(false)
 const error = ref('')
+
+/** Per-entry connection-test verdict, keyed by the model id it was tested on.
+ *  A verdict belongs to the model it ran against: changing the model drops it,
+ *  so a green result can never be carried over to another model. */
+const testResults = ref<Record<string, { ok: boolean; text: string }>>({})
+const testingIdx = ref<number | null>(null)
+
+function testResult(idx: number) {
+  const m = draft.value[idx]?.model
+  return m ? testResults.value[m] : undefined
+}
+
+/** Every entry that names a model must have passed its test before saving. */
+const allTested = computed(() => draft.value.every(d => !d.model || testResults.value[d.model]?.ok === true))
+
+function providerIdFor(modelId: string): number | null {
+  const scoped = /^p(\d+):(.+)$/.exec(modelId)
+  if (scoped) return Number(scoped[1])
+  const hit = props.agent?.providerModels?.find(m => m.id === modelId)
+  if (hit?.providerId != null) return hit.providerId
+  return props.agent?.providerId ?? null
+}
+
+function bareModel(modelId: string): string {
+  return bareModelId(modelId)
+}
+
+async function testEntry(idx: number) {
+  const entry = draft.value[idx]
+  if (!entry?.model || testingIdx.value !== null) return
+  const pid = providerIdFor(entry.model)
+  const key0 = entry.model
+  if (pid == null) {
+    testResults.value = {
+      ...testResults.value,
+      [key0]: { ok: false, text: t('settings.items.providerModelTestFail', { model: bareModel(entry.model), reason: t('settings.items.providerTestFailed') }) },
+    }
+    return
+  }
+  testingIdx.value = idx
+  const key = entry.model
+  const next = { ...testResults.value }
+  delete next[key]
+  testResults.value = next
+  try {
+    const res = await apiPost<{ ok: boolean; latencyMs?: number; error?: string }>(
+      '/api/providers/test',
+      { id: pid, model: bareModel(entry.model) },
+      { timeoutMs: 45_000 },
+    )
+    testResults.value = {
+      ...testResults.value,
+      [key]: res.ok
+        ? { ok: true, text: t('settings.items.providerModelTestOk', { model: bareModel(entry.model), ms: res.latencyMs ?? 0 }) }
+        : { ok: false, text: t('settings.items.providerModelTestFail', { model: bareModel(entry.model), reason: res.error || t('settings.items.providerTestFailed') }) },
+    }
+  } catch (err) {
+    testResults.value = {
+      ...testResults.value,
+      [key]: { ok: false, text: t('settings.items.providerModelTestFail', { model: bareModel(entry.model), reason: err instanceof Error ? err.message : String(err) }) },
+    }
+  } finally {
+    testingIdx.value = null
+  }
+}
 
 const effortChoices = computed(() =>
   ['auto', 'low', 'medium', 'high'].map(value => ({ value, label: effortDisplayName({ id: value }) })),
@@ -293,6 +390,8 @@ watch(
   (open) => {
     if (!open) return
     error.value = ''
+    testResults.value = {}
+    testingIdx.value = null
     draft.value = (props.agent?.delegationModels ?? []).map(d => ({
       model: d.model,
       prompt: d.prompt,
@@ -442,6 +541,40 @@ async function save() {
 .delegation-entry__prompt:focus {
   outline: none;
   border-color: var(--accent-color);
+}
+.delegation-entry__test-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.delegation-entry__spin {
+  animation: delegation-spin 1s linear infinite;
+}
+@keyframes delegation-spin {
+  to { transform: rotate(360deg); }
+}
+.delegation-entry__test-result {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-xs);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.delegation-entry__test-result.is-ok {
+  color: var(--color-green, var(--text-secondary));
+}
+.delegation-entry__test-result.is-fail {
+  color: var(--color-red);
+}
+.delegation-entry__test-hint {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+.delegation-drawer__need-test {
+  margin-left: var(--space-3);
+  color: var(--color-yellow, var(--text-muted));
 }
 .delegation-entry__effort-row {
   display: flex;

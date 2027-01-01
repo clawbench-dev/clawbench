@@ -5111,6 +5111,8 @@ export default {
       agentDelegationModelPick: '模型',
       agentDelegationModelPrompt: '使用条件',
       agentDelegationModelThinkingEffort: '思考深度',
+      agentDelegationModelTestNeedModel: '先选模型再测试',
+      agentDelegationModelNeedTest: '每个委派模型测试通过后才能保存',
       agentDelegationModelPromptPlaceholder: '例如：需要大范围搜索、整理文件清单这类只读调研时用',
       agentDelegationModelAdd: '添加',
       agentDelegationModelRemove: '移除',
