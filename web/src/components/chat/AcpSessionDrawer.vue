@@ -34,10 +34,10 @@
       <div v-else-if="filteredSessions.length === 0" class="acp-session-empty">
         {{ t('chat.acpSession.noResults') }}
         <div v-if="hiddenLocalCount > 0" class="acp-session-hidden-actions">
-          <button type="button" class="acp-session-link-btn" @click="showHidden = !showHidden">
+          <button type="button" class="link-btn link-btn--primary acp-session-link-btn" @click="showHidden = !showHidden">
             {{ showHidden ? t('chat.acpSession.hideHidden', { count: hiddenLocalCount }) : t('chat.acpSession.showHidden', { count: hiddenLocalCount }) }}
           </button>
-          <button type="button" class="acp-session-link-btn" @click="restoreAllHidden">
+          <button type="button" class="link-btn link-btn--primary acp-session-link-btn" @click="restoreAllHidden">
             {{ t('chat.acpSession.restoreAllHidden') }}
           </button>
         </div>
@@ -80,10 +80,10 @@
           <LoadingIndicator size="sm" inline :label="t('chat.acpSession.loading')" />
         </div>
         <div v-if="hiddenLocalCount > 0" class="acp-session-hidden-actions">
-          <button type="button" class="acp-session-link-btn" @click="showHidden = !showHidden">
+          <button type="button" class="link-btn link-btn--primary acp-session-link-btn" @click="showHidden = !showHidden">
             {{ showHidden ? t('chat.acpSession.hideHidden', { count: hiddenLocalCount }) : t('chat.acpSession.showHidden', { count: hiddenLocalCount }) }}
           </button>
-          <button type="button" class="acp-session-link-btn" @click="restoreAllHidden">
+          <button type="button" class="link-btn link-btn--primary acp-session-link-btn" @click="restoreAllHidden">
             {{ t('chat.acpSession.restoreAllHidden') }}
           </button>
         </div>
@@ -553,12 +553,4 @@ watch(
   padding: var(--space-3) calc(14 * var(--dp));
 }
 
-.acp-session-link-btn {
-  border: none;
-  background: transparent;
-  color: var(--accent-color, #0066cc);
-  font-size: var(--font-size-xs);
-  cursor: pointer;
-  padding: 0;
-}
 </style>
