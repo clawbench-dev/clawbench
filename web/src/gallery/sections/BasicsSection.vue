@@ -1,9 +1,9 @@
 <template>
   <div class="basics">
     <DemoCard
-      title="药丸按钮 .fbtn"
+      title="按钮 .fbtn"
       file="web/src/assets/modal-footer-btn.css"
-      desc="弹窗 / 抽屉页脚与设置页动作按钮的唯一按钮语言：24dp 高、圆角 12dp。变体：.fbtn-primary 主操作、.fbtn-danger 危险、.fbtn-warn、.fbtn-success、.fbtn-icon 纯图标。正文动作行里不要另造按钮类。"
+      desc="弹窗 / 抽屉页脚与设置页动作按钮的唯一按钮语言：24dp 高、圆角 6dp（圆角矩形）。变体：.fbtn-primary 主操作、.fbtn-danger 危险、.fbtn-warn、.fbtn-success、.fbtn-icon 纯图标。正文动作行里不要另造按钮类。"
       code="<button class=&quot;fbtn&quot;>取消</button>
 <button class=&quot;fbtn fbtn-primary&quot;>确认</button>
 <button class=&quot;fbtn fbtn-danger&quot;>删除</button>
@@ -16,7 +16,7 @@
         <button class="fbtn fbtn-warn">警告</button>
         <button class="fbtn fbtn-success">成功</button>
         <button class="fbtn" disabled>禁用</button>
-        <button class="fbtn fbtn-icon" title="图标药丸"><Share2 :size="14" /></button>
+        <button class="fbtn fbtn-icon" title="图标按钮"><Share2 :size="14" /></button>
       </div>
     </DemoCard>
 

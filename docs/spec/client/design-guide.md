@@ -386,7 +386,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 
 | 我要做的 | 唯一实现 | 样例 |
 |---|---|---|
-| 按钮 / 页脚动作条 | `.fbtn`（`assets/modal-footer-btn.css`） | 基础控件 · 药丸按钮 |
+| 按钮 / 页脚动作条 | `.fbtn`（`assets/modal-footer-btn.css`） | 基础控件 · 按钮（圆角矩形） |
 | 行内图标按钮 | `.icon-btn` | 基础控件 · 行内图标按钮 / 分段控件 |
 | 二选一 / 三选一 | `.seg` + `.seg-btn` | 同上 |
 | 一排图标工具条 | `ActionBar.vue` | 基础控件 · ActionBar |
@@ -412,7 +412,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 
 ### 按钮
 
-**`.fbtn`**（`web/src/assets/modal-footer-btn.css`）是唯一的药丸按钮语言，24dp 高、圆角 12dp。变体 `.fbtn-primary` / `-danger` / `-warn` / `-success` / `-icon`。
+**`.fbtn`**（`web/src/assets/modal-footer-btn.css`）是唯一的按钮语言，24dp 高、圆角 6dp（`--radius-sm`，圆角矩形，与输入框 / 菜单行同一套圆角）。变体 `.fbtn-primary` / `-danger` / `-warn` / `-success` / `-icon` / `-ghost`。
 
 - **组件若独立使用 `.fbtn`（不经过 `ModalDialog`），必须自己 `import '@/assets/modal-footer-btn.css'`**，不能依赖祖先恰好导入过。
 - **不要新建 `.xxx-btn` 局部类**（`.meeting-btn` 那类历史遗留已删）：页脚里只有 `.fbtn`，正文里的行内小动作才允许更小的局部类。
