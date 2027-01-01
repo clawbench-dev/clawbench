@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"net/http"
 	"net/http/httptest"
@@ -56,7 +57,13 @@ func TestRunWritesSnapshotFromLocalFile(t *testing.T) {
 	b, err := os.ReadFile(out)
 	require.NoError(t, err)
 	assert.Contains(t, string(b), `"claude-x"`)
-	assert.Contains(t, string(b), `"source":"`+src+`"`)
+	// Compare the parsed field: on Windows src holds backslashes, which the
+	// JSON encoder escapes as \\ — a raw substring check would never match.
+	var snap struct {
+		Source string `json:"source"`
+	}
+	require.NoError(t, json.Unmarshal(b, &snap))
+	assert.Equal(t, src, snap.Source)
 }
 
 func TestRunRejectsUnusableCatalog(t *testing.T) {
