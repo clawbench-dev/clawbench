@@ -71,7 +71,7 @@ describe('WorkflowRunPanel', () => {
     expect(mockGetRunBySession).not.toHaveBeenCalled()
   })
 
-  it('shows the unified header (stage strip + status + commands) once the run is loaded', async () => {
+  it('shows the unified header (stage strip + status + unattended chip) once the run is loaded', async () => {
     mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
     mockGetRun.mockResolvedValue({
       id: 'run-1', sessionId: 's1', status: 'running', unattended: false,
@@ -85,10 +85,12 @@ describe('WorkflowRunPanel', () => {
     expect(wrapper.find('[data-role="workflow-statusbar"]').exists()).toBe(true)
     // 概览视图没有返回按钮。
     expect(wrapper.find('[data-action="workflow-node-back"]').exists()).toBe(false)
-    // 命令（暂停 / 取消运行）在头部命令组里，不在面板里另起一条。
-    const commands = wrapper.find('[data-role="workflow-run-commands"]')
-    expect(commands.find('[data-action="workflow-run-pause"]').exists()).toBe(true)
-    expect(commands.find('[data-action="workflow-run-cancel"]').exists()).toBe(true)
+    // 无人值守开关在头部第一行；整条运行的命令（暂停 / 取消运行）在底部命令栏
+    // WorkflowRunFooter 里，面板自己不再渲染。
+    expect(wrapper.find('[data-action="workflow-unattended"]').exists()).toBe(true)
+    expect(wrapper.find('[data-role="workflow-run-commands"]').exists()).toBe(false)
+    expect(wrapper.find('[data-action="workflow-run-pause"]').exists()).toBe(false)
+    expect(wrapper.find('[data-action="workflow-run-cancel"]').exists()).toBe(false)
     // 底部条拆到 WorkflowRunFooter（挂在 ChatPanelContent 的最底部），
     // 面板自己不再渲染它。
     expect(wrapper.find('[data-role="workflow-run-footer"]').exists()).toBe(false)
@@ -105,8 +107,8 @@ describe('WorkflowRunPanel', () => {
     wrapper.unmount()
   })
 
-  // 模式 chip 已搬到面板底部的命令栏（WorkflowRunFooter），面板自己不再挂它。
-  it('no longer renders the mode chip (it lives in the bottom command bar)', async () => {
+  // 模式 chip 在头部第一行（WorkflowStageHeader），不在面板底部。
+  it('keeps the mode chip in the header (the panel itself renders no footer mode chip)', async () => {
     mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
     mockGetRun.mockResolvedValue({
       id: 'run-1',
@@ -122,7 +124,9 @@ describe('WorkflowRunPanel', () => {
     const wrapper = mountPanel({ enabled: true })
     await flushPromises()
     await flushPromises()
-    expect(wrapper.find('[data-action="workflow-unattended"]').exists()).toBe(false)
+    const chip = wrapper.find('[data-role="workflow-run-header"] [data-action="workflow-unattended"]')
+    expect(chip.exists()).toBe(true)
+    expect(wrapper.find('[data-role="workflow-run-footer"] [data-action="workflow-unattended"]').exists()).toBe(false)
     wrapper.unmount()
   })
 

@@ -88,8 +88,26 @@
         </button>
       </div>
 
-      <!-- 命令：节点视图只有「现在交接」（本步的事）；整条运行的
-           继续 / 暂停 / 取消运行只在概览视图给（轻 → 重）。 -->
+      <!-- 无人值守开关（胶囊）：跟阶段条 / 窄栏下拉框同一行，靠右。
+           只管这一次运行，整条运行级的模式切换只有这一处入口。 -->
+      <button
+        v-if="isOverview"
+        type="button"
+        class="wf-stage-mode"
+        :class="{ 'is-on': unattended }"
+        data-action="workflow-unattended"
+        :aria-pressed="unattended"
+        :disabled="modeBusy || !canToggleMode"
+        :title="modeTitle"
+        :aria-label="unattended ? t('workflow.run.unattended') : t('workflow.run.interactive')"
+        @click="toggleUnattended"
+      >
+        <Bot :size="12" />
+        {{ unattended ? t('workflow.run.unattended') : t('workflow.run.interactive') }}
+      </button>
+
+      <!-- 命令：节点视图只有「现在交接」「继续这一步」（本步的事）。
+           整条运行的继续 / 暂停 / 取消运行在底部命令栏 WorkflowRunFooter。 -->
       <div v-if="hasCommands" class="wf-stage-commands" data-role="workflow-run-commands">
         <button
           v-if="canStartHandoff"
@@ -111,30 +129,6 @@
           v-tip
           @click="onResumeStep"
         >{{ resumeStepBusy ? t('workflow.run.resumeStepRunning') : t('workflow.run.resumeStep') }}</button>
-        <button
-          v-if="isOverview && showResume"
-          type="button"
-          class="fbtn fbtn-primary"
-          data-action="workflow-run-resume"
-          :disabled="ctlBusy"
-          @click="doResume"
-        >{{ t('workflow.run.resume') }}</button>
-        <button
-          v-if="isOverview && showPause"
-          type="button"
-          class="fbtn fbtn-warn"
-          data-action="workflow-run-pause"
-          :disabled="ctlBusy"
-          @click="doPause"
-        >{{ pauseLabel }}</button>
-        <button
-          v-if="isOverview && showCancel"
-          type="button"
-          class="fbtn fbtn-danger"
-          data-action="workflow-run-cancel"
-          :disabled="ctlBusy"
-          @click="doCancel"
-        >{{ t('workflow.run.cancel') }}</button>
       </div>
     </div>
 
@@ -195,8 +189,9 @@
  *
  *  - 第一行：返回圆钮（只有节点视图有；概览视图没有「返回」可点，直接不渲染）
  *    + 横向阶段条（一列 = 一个阶段，同列并排的就是并行跑的节点）
- *    + 命令组：节点视图只有「现在交接」（本步的事）；整条运行的
- *    继续 / 暂停 / 取消运行只在概览视图给。
+ *    + 无人值守开关（胶囊，概览视图才有：跟阶段条 / 窄栏下拉框同一行，靠右）
+ *    + 命令组：节点视图只有「现在交接」「继续这一步」（本步的事）；
+ *    整条运行的 继续 / 暂停 / 取消运行 在底部命令栏 WorkflowRunFooter。
  *  - 第二行（只有概览视图）：整条运行的状态（状态点 + 状态 + 轮次 + 进度明细）。
  *    节点视图只讲这一步，不显示整条运行的账。
  *  - 最后一行：提示横幅（暂停原因 / 正在看别的节点 / 待开始提示），有才出现。
@@ -205,25 +200,23 @@
  * （正在跑 / 已暂停），没有就高亮第一格。
  *
  * 窄栏（手机 / 分屏窄窗格）不横铺整条流程：收成一行「第 N / M 阶段 · 节点名」，
- * 点开一张竖着的阶段列表；命令组另起一行。判定用 `@container chat-pane`，
- * 不是 @media——分屏时窗格宽度和窗口宽度解耦。
+ * 点开一张竖着的阶段列表；无人值守开关跟在它右边，命令组另起一行。判定用
+ * `@container chat-pane`，不是 @media——分屏时窗格宽度和窗口宽度解耦。
  *
  * 数据全来自运行详情已有的 graph / nodeStatuses / nodes，不新增接口。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { pauseReasonText } from '@/utils/workflowPauseReason'
-import { ArrowLeft, ChevronDown, Info } from 'lucide-vue-next'
+import { ArrowLeft, Bot, ChevronDown, Info } from 'lucide-vue-next'
 import { buildRunStages, displayNodeStatus, latestExecOf, waitingNodes, type StageLoop, type StageNode } from './runStages'
 import {
-  cancelRun,
   computeProgress,
   runPhase,
-  pauseRun,
   resumeNode,
-  resumeRun,
   runStatusKey,
   runStatusTone,
+  setRunUnattended,
   startHandoff,
   type NodeStatus,
   type WorkflowRun,
@@ -252,7 +245,32 @@ const handoffBusy = ref(false)
 const resumeStepBusy = ref(false)
 /** 任一节点动作在跑：两颗按钮互锁（但各自的文案不串台）。 */
 const nodeActionBusy = computed(() => handoffBusy.value || resumeStepBusy.value)
-const ctlBusy = ref(false)
+
+// ── 无人值守开关（整条运行级，只管这一次运行） ──
+const unattended = computed(() => props.run?.unattended === true)
+/** 已结束、不能再继续（只有 succeeded）。已取消还能继续，不算终态。 */
+function isTerminalStatus(s: string | undefined): boolean {
+  return s === 'succeeded'
+}
+const canToggleMode = computed(() => !!props.run && !isTerminalStatus(props.run.status))
+const modeBusy = ref(false)
+const modeTitle = computed(() => {
+  if (!canToggleMode.value) return t('workflow.run.modeLockedHint')
+  return unattended.value ? t('workflow.run.switchToInteractiveHint') : t('workflow.run.switchToUnattendedHint')
+})
+async function toggleUnattended() {
+  const r = props.run
+  if (!r || modeBusy.value || !canToggleMode.value) return
+  modeBusy.value = true
+  try {
+    await setRunUnattended(r.id, !unattended.value)
+    emit('refresh')
+  } catch (err) {
+    appLog.w(TAG, 'toggle unattended failed', err)
+  } finally {
+    modeBusy.value = false
+  }
+}
 
 const isOverview = computed(() => !props.viewed)
 
@@ -408,14 +426,8 @@ const hint = computed(() => {
 })
 const hintTone = computed(() => (viewedStatus.value === 'paused' || isWaiting.value ? 'waiting' : 'accent'))
 
-// ── 命令组：整条运行的动作（两种视图都在头部） ──
+// ── 命令组：节点视图的「现在交接」「继续这一步」（整条运行的命令在底部命令栏） ──
 
-const showPause = computed(() => props.run.status === 'running')
-/** 部分暂停（还在跑）时这颗按钮写「全部暂停」：它会把在跑的分支也停掉。 */
-const pauseLabel = computed(() => (phase.value === 'waiting' ? t('workflow.run.pauseAll') : t('workflow.run.pause')))
-/** 停着能继续：暂停 / 取消都给「继续」（取消只是不显示等待样式）。 */
-const showResume = computed(() => props.run.status === 'paused' || props.run.status === 'cancelled')
-const showCancel = computed(() => props.run.status === 'running' || props.run.status === 'paused')
 /** 节点视图、正在看的那一步已暂停：停着或部分暂停（别的分支在跑）都给「现在交接」。 */
 const canStartHandoff = computed(
   () =>
@@ -432,9 +444,7 @@ const canResumeStep = computed(
     phase.value === 'waiting' &&
     !!viewedExec.value,
 )
-const hasCommands = computed(
-  () => showPause.value || showResume.value || showCancel.value || canStartHandoff.value || canResumeStep.value,
-)
+const hasCommands = computed(() => canStartHandoff.value || canResumeStep.value)
 
 async function onResumeStep() {
   const r = props.run
@@ -467,23 +477,6 @@ async function onStartHandoff() {
     handoffBusy.value = false
   }
 }
-
-async function runControl(fn: (runId: string) => Promise<void>, tag: string) {
-  const r = props.run
-  if (!r || ctlBusy.value) return
-  ctlBusy.value = true
-  try {
-    await fn(r.id)
-    emit('refresh')
-  } catch (err) {
-    appLog.w(TAG, tag, err)
-  } finally {
-    ctlBusy.value = false
-  }
-}
-function doResume() { return runControl(resumeRun, 'resume run failed') }
-function doPause() { return runControl(pauseRun, 'pause run failed') }
-function doCancel() { return runControl(cancelRun, 'cancel run failed') }
 
 /** 这个节点有没有可进入的会话（有执行记录且带节点会话 id）。 */
 function clickable(nodeId: string): boolean {
@@ -810,7 +803,39 @@ button.wf-stage-chip:hover {
   }
 }
 
-/* ── 命令组（整条运行的动作）：靠右，轻 → 重 ── */
+/* ── 无人值守开关（胶囊）：跟阶段条 / 窄栏下拉框同一行，靠右；形状照窄栏
+     那颗「第 N / M 阶段」胶囊（28dp 高、radius-full），开关状态用警示色点亮
+     （与单聊那颗 chip 同一套语义）。 ── */
+.wf-stage-mode {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: calc(28 * var(--dp));
+  padding: 0 var(--space-4);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.wf-stage-mode:hover:not(:disabled) {
+  color: var(--text-primary);
+  border-color: var(--text-muted);
+}
+.wf-stage-mode:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+}
+.wf-stage-mode.is-on {
+  border-color: var(--color-warning, #e08a00);
+  color: var(--color-warning, #e08a00);
+}
+
+/* ── 命令组（节点视图的本步动作）：靠右 ── */
 .wf-stage-commands {
   flex: none;
   margin-left: auto;

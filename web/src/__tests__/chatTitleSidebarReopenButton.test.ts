@@ -109,22 +109,23 @@ describe('workflow run overview: controls split by kind (state / view / command 
     expect(app).not.toMatch(/import\s*\{[^}]*\bList\b[^}]*\}\s*from\s*'lucide-vue-next'/)
   })
 
-  it('keeps only the session list, snapshot and mode chip in the bottom bar (no commands)', () => {
+  it('keeps only the session list, snapshot and run commands in the bottom bar (no mode chip)', () => {
     const src = readWebFile('src/components/workflow/WorkflowRunFooter.vue')
     expect(src).toContain('data-role="workflow-run-footer"')
     // 最左侧是会话列表入口：跟聊天输入栏同一个 SessionListPill 组件。
     expect(src).toContain('<SessionListPill')
     expect(src).toContain('@open="emit(\'open-session-list\')"')
-    // 紧挨着它的是「查看快照」；「交互式 / 无人值守」模式 chip 靠右。
+    // 紧挨着它的是「查看快照」；右侧是整条运行的命令（继续 / 暂停 / 取消运行）。
     expect(src).toContain('data-action="workflow-view-snapshot"')
-    expect(src).toContain('data-action="workflow-unattended"')
+    expect(src).toContain("'workflow-run-pause'")
+    expect(src).toContain("'workflow-run-resume'")
+    expect(src).toContain("'workflow-run-cancel'")
+    expect(src).toContain('data-role="workflow-run-commands"')
     expect(src).toContain('class="fbtn fbtn--lg')
     const html = src
-    expect(html.indexOf('data-action="workflow-view-snapshot"')).toBeLessThan(html.indexOf('data-action="workflow-unattended"'))
-    // 命令（继续 / 暂停 / 取消运行）全部搬到头部命令组，不在底栏。
-    expect(src).not.toContain('data-action="workflow-run-pause"')
-    expect(src).not.toContain('data-action="workflow-run-resume"')
-    expect(src).not.toContain('data-action="workflow-run-cancel"')
+    expect(html.indexOf('data-action="workflow-view-snapshot"')).toBeLessThan(html.indexOf("'workflow-run-pause'"))
+    // 无人值守开关在头部，不在底栏。
+    expect(src).not.toContain('data-action="workflow-unattended"')
     // 运行不再有「待开始」输入卡片，底栏里也没有开始按钮。
     expect(src).not.toContain('data-action="workflow-run-start"')
     // 运行面板自己不再渲染这条底栏（它包着消息区，排不到输入框下面）。
@@ -133,13 +134,16 @@ describe('workflow run overview: controls split by kind (state / view / command 
     expect(panel).not.toContain('wf-run-footer')
   })
 
-  it('puts the run-level commands in the shared header command group (overview only)', () => {
+  it('puts the unattended chip in the stage header top row (overview only)', () => {
     const header = readWebFile('src/components/workflow/WorkflowStageHeader.vue')
-    expect(header).toContain('data-role="workflow-run-commands"')
-    // 整条运行的命令只在概览视图给；节点视图只留本步的「现在交接」。
+    expect(header).toContain('data-action="workflow-unattended"')
+    expect(header).toMatch(/v-if="isOverview"\s+type="button"\s+class="wf-stage-mode"/)
+    // 整条运行的命令不在头部（在底栏）。
     for (const action of ['workflow-run-pause', 'workflow-run-resume', 'workflow-run-cancel']) {
-      expect(header, action).toMatch(new RegExp(`v-if="isOverview && show\\w+"\\s+type="button"\\s+class="fbtn fbtn-\\w+"\\s+data-action="${action}"`))
+      expect(header).not.toContain(`data-action="${action}"`)
     }
+    // 节点视图的命令组还在（现在交接 / 继续这一步）。
+    expect(header).toContain('data-role="workflow-run-commands"')
     expect(header).toContain('data-action="workflow-start-handoff"')
     // 概览视图的头部有状态行（原来 WorkflowRunPanel 的那条吸顶状态条挪进头部）；节点视图没有。
     expect(header).toContain('data-role="workflow-statusbar"')
@@ -153,10 +157,10 @@ describe('workflow run overview: controls split by kind (state / view / command 
     expect(panel).not.toContain('wf-run-hint')
   })
 
-  it('no longer hangs a mode chip on the stage header (it lives in the bottom bar only)', () => {
-    const header = readWebFile('src/components/workflow/WorkflowStageHeader.vue')
-    expect(header).not.toContain('mode-chip')
-    expect(header).not.toContain('workflow-unattended')
+  it('no longer hangs a mode chip on the old footer (it lives in the stage header now)', () => {
+    const footer = readWebFile('src/components/workflow/WorkflowRunFooter.vue')
+    expect(footer).not.toContain('mode-chip')
+    expect(footer).not.toContain('workflow-unattended')
   })
 
   it('replaces the node-chat status line with the stage header', () => {

@@ -38,7 +38,8 @@ const BARS: Array<[string, string]> = [
   ['web/src/components/settings/SettingsPage.vue', '.settings-page__footer'],
   ['web/src/components/common/DialogOverlay.vue', '.dlg-actions'],
   ['web/src/components/proxy/ProxyPanelContent.vue', '.proxy-footer'],
-  ['web/src/components/workflow/WorkflowRunFooter.vue', '.wf-run-footer'],
+  // WorkflowRunFooter is deliberately NOT here: its commands fold into a "more"
+  // popup instead of scrolling (see WorkflowRunFooter.test.ts).
 ]
 
 describe('footer action bars scroll instead of wrapping', () => {

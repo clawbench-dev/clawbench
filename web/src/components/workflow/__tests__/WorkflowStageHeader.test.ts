@@ -4,19 +4,15 @@ import WorkflowStageHeader from '@/components/workflow/WorkflowStageHeader.vue'
 import type { WorkflowGraph, WorkflowRun } from '@/components/workflow/api'
 import { readWebFile } from '@/testUtils/readWebFile'
 
-const { mockPauseRun, mockResumeRun, mockCancelRun, mockStartHandoff } = vi.hoisted(() => ({
-  mockPauseRun: vi.fn(),
-  mockResumeRun: vi.fn(),
-  mockCancelRun: vi.fn(),
+const { mockSetRunUnattended, mockStartHandoff } = vi.hoisted(() => ({
+  mockSetRunUnattended: vi.fn(),
   mockStartHandoff: vi.fn(),
 }))
 vi.mock('@/components/workflow/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/components/workflow/api')>()
   return {
     ...actual,
-    pauseRun: mockPauseRun,
-    resumeRun: mockResumeRun,
-    cancelRun: mockCancelRun,
+    setRunUnattended: mockSetRunUnattended,
     startHandoff: mockStartHandoff,
   }
 })
@@ -79,9 +75,7 @@ function mountHeader(run: WorkflowRun, viewed = { nodeId: 'n2', name: '评审·�
 describe('WorkflowStageHeader', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockPauseRun.mockResolvedValue(undefined)
-    mockResumeRun.mockResolvedValue(undefined)
-    mockCancelRun.mockResolvedValue(undefined)
+    mockSetRunUnattended.mockResolvedValue(undefined)
     mockStartHandoff.mockResolvedValue(undefined)
   })
 
@@ -234,43 +228,57 @@ describe('WorkflowStageHeader', () => {
     w.unmount()
   })
 
-  it('puts the run-level commands (pause / cancel) in the header command group for the overview', async () => {
+  it('carries the unattended chip in the top row and no run-level commands (they live in the footer)', () => {
     const w = mount(WorkflowStageHeader, { props: { run: makeRun(), viewed: null } })
-    const commands = w.find('[data-role="workflow-run-commands"]')
-    expect(commands.find('[data-action="workflow-run-pause"]').exists()).toBe(true)
-    expect(commands.find('[data-action="workflow-run-cancel"]').exists()).toBe(true)
-    expect(commands.find('[data-action="workflow-start-handoff"]').exists()).toBe(false)
-    await commands.find('[data-action="workflow-run-pause"]').trigger('click')
+    const chip = w.find('[data-action="workflow-unattended"]')
+    expect(chip.exists()).toBe(true)
+    expect(chip.classes()).toContain('wf-stage-mode')
+    expect(chip.attributes('aria-pressed')).toBe('false')
+    expect(w.find('[data-role="workflow-run-commands"]').exists()).toBe(false)
+    expect(w.find('[data-action="workflow-run-pause"]').exists()).toBe(false)
+    expect(w.find('[data-action="workflow-run-cancel"]').exists()).toBe(false)
+    expect(w.find('[data-action="workflow-run-resume"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('toggles the unattended mode from the top-row chip and asks the host to refresh', async () => {
+    const w = mount(WorkflowStageHeader, { props: { run: makeRun(), viewed: null } })
+    await w.find('[data-action="workflow-unattended"]').trigger('click')
     await flushPromises()
-    expect(mockPauseRun).toHaveBeenCalledWith('r1')
+    expect(mockSetRunUnattended).toHaveBeenCalledWith('r1', true)
     expect(w.emitted('refresh')).toHaveLength(1)
     w.unmount()
   })
 
-  it('offers resume (not pause) while paused, and no commands once terminal', () => {
-    const paused = mount(WorkflowStageHeader, { props: { run: makeRun({ status: 'paused' }), viewed: null } })
-    expect(paused.find('[data-action="workflow-run-resume"]').exists()).toBe(true)
-    expect(paused.find('[data-action="workflow-run-pause"]').exists()).toBe(false)
-    paused.unmount()
-
+  it('disables the unattended chip once the run is finished, keeps it on a cancelled run', () => {
     const done = mount(WorkflowStageHeader, { props: { run: makeRun({ status: 'succeeded' }), viewed: null } })
-    expect(done.find('[data-role="workflow-run-commands"]').exists()).toBe(false)
+    expect(done.find('[data-action="workflow-unattended"]').attributes('disabled')).toBeDefined()
     done.unmount()
+    const cancelled = mount(WorkflowStageHeader, { props: { run: makeRun({ status: 'cancelled' }), viewed: null } })
+    expect(cancelled.find('[data-action="workflow-unattended"]').attributes('disabled')).toBeUndefined()
+    cancelled.unmount()
   })
 
-  // 取消只是「停着能继续」：命令组给「继续」，不给「取消」（已经取消了）。
-  // 部分暂停（运行还在跑、有节点停住等你处理）：状态词是「部分暂停 · 等你处理」，
-  // 「暂停」按钮改叫「全部暂停」（它会把在跑的分支也停掉），不给整条「继续」。
-  it('labels a partially paused run as waiting and renames the pause button', () => {
+  it('has no unattended chip in the node view (overview only)', () => {
+    const w = mountHeader(makeRun())
+    expect(w.find('[data-action="workflow-unattended"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('keeps no run-level command group in the header on any status', () => {
+    for (const status of ['running', 'paused', 'cancelled', 'succeeded']) {
+      const w = mount(WorkflowStageHeader, { props: { run: makeRun({ status }), viewed: null } })
+      expect(w.find('[data-role="workflow-run-commands"]').exists(), status).toBe(false)
+      w.unmount()
+    }
+  })
+
+  // 部分暂停（运行还在跑、有节点停住等你处理）：状态词是「部分暂停 · 等你处理」。
+  it('labels a partially paused run as waiting', () => {
     const w = mount(WorkflowStageHeader, {
       props: { run: makeRun({ status: 'running', pausedCount: 1, phase: 'waiting' }), viewed: null },
     })
     expect(w.find('.wf-run-status-text').text()).toBe('workflow.status.waiting')
-    const pause = w.find('[data-action="workflow-run-pause"]')
-    expect(pause.exists()).toBe(true)
-    expect(pause.text()).toBe('workflow.run.pauseAll')
-    expect(w.find('[data-action="workflow-run-resume"]').exists()).toBe(false)
-    expect(w.find('[data-action="workflow-run-cancel"]').exists()).toBe(true)
     // 状态点要呼吸：data-tone 按 phase（waiting）走，不是按 status（running）。
     const bar = w.find('[data-role="workflow-statusbar"]')
     expect(bar.attributes('data-tone')).toBe('waiting')
@@ -286,14 +294,6 @@ describe('WorkflowStageHeader', () => {
     )
     expect(w.find('[data-action="workflow-start-handoff"]').exists()).toBe(true)
     expect(w.find('[data-action="workflow-resume-step"]').exists()).toBe(true)
-    w.unmount()
-  })
-
-  it('offers resume on a cancelled run too, and no cancel button', () => {
-    const w = mount(WorkflowStageHeader, { props: { run: makeRun({ status: 'cancelled' }), viewed: null } })
-    expect(w.find('[data-action="workflow-run-resume"]').exists()).toBe(true)
-    expect(w.find('[data-action="workflow-run-cancel"]').exists()).toBe(false)
-    expect(w.find('[data-action="workflow-run-pause"]').exists()).toBe(false)
     w.unmount()
   })
 
