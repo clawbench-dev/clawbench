@@ -1171,6 +1171,10 @@
   background: var(--bg-tertiary);
 }
 
+.settings-item__slider-value--preview {
+  color: var(--accent-color);
+}
+
 /* Same footprint as the readout so opening the field does not reflow the row. */
 .settings-item__slider-input {
   width: calc(46 * var(--dp));
