@@ -32,6 +32,7 @@ const i18n = createI18n({
           agentDelegationModelPick: 'Model',
           agentDelegationModelPickTitle: 'Pick a delegation model',
           agentDelegationModelPrompt: 'When to use it',
+          agentDelegationModelThinkingEffort: 'Thinking effort',
           agentDelegationModelPromptPlaceholder: 'e.g. broad read-only searches',
           agentDelegationModelAdd: 'Add',
           agentDelegationModelRemove: 'Remove',
@@ -130,9 +131,32 @@ describe('AgentDelegationModelsDrawer', () => {
     await flushPromises()
 
     expect(mockPatchAgentField).toHaveBeenCalledWith('a1', 'delegation_models', [
-      { model: 'p1:cheap', prompt: 'broad searches' },
+      { model: 'p1:cheap', prompt: 'broad searches', thinkingEffort: '' },
     ])
     expect(w.emitted('close')).toBeTruthy()
+  })
+
+  it('picks a thinking effort per entry and saves it', async () => {
+    const w = mountDrawer({ delegationModels: [{ model: 'p1:cheap', prompt: 'broad searches' }] })
+    const high = document.body.querySelector('[data-entry="0"] [data-effort="high"]') as HTMLButtonElement
+    expect(high).toBeTruthy()
+    high.click()
+    await flushPromises()
+
+    const save = document.body.querySelector('[data-action="delegation-models-save"]') as HTMLButtonElement
+    save.click()
+    await flushPromises()
+
+    expect(mockPatchAgentField).toHaveBeenCalledWith('a1', 'delegation_models', [
+      { model: 'p1:cheap', prompt: 'broad searches', thinkingEffort: 'high' },
+    ])
+    expect(w.emitted('close')).toBeTruthy()
+  })
+
+  it('loads a stored thinking effort and treats empty as auto', () => {
+    mountDrawer({ delegationModels: [{ model: 'p1:cheap', prompt: 'x', thinkingEffort: 'low' }] })
+    const active = document.body.querySelector('[data-entry="0"] .seg-btn.active') as HTMLButtonElement
+    expect(active?.dataset.effort).toBe('low')
   })
 
   it('adds and removes entries', async () => {

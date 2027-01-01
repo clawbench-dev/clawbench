@@ -5094,6 +5094,7 @@ export default {
       agentDelegationModelsEmpty: 'No delegation model yet. Add one, pick a model and write when to use it; the main model will choose it for sub-tasks by that condition.',
       agentDelegationModelPick: 'Model',
       agentDelegationModelPrompt: 'When to use it',
+      agentDelegationModelThinkingEffort: 'Thinking effort',
       agentDelegationModelPromptPlaceholder: 'e.g. broad read-only searches and file inventories',
       agentDelegationModelAdd: 'Add',
       agentDelegationModelRemove: 'Remove',

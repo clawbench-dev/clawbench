@@ -5110,6 +5110,7 @@ export default {
       agentDelegationModelsEmpty: '还没有配置委派模型。点「添加」选一个模型并写下什么时候用它，主模型跑子任务时就会按条件选它。',
       agentDelegationModelPick: '模型',
       agentDelegationModelPrompt: '使用条件',
+      agentDelegationModelThinkingEffort: '思考深度',
       agentDelegationModelPromptPlaceholder: '例如：需要大范围搜索、整理文件清单这类只读调研时用',
       agentDelegationModelAdd: '添加',
       agentDelegationModelRemove: '移除',

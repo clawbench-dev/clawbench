@@ -608,6 +608,7 @@ func resolveDelegations(agent *model.Agent, sessionID string) []agentcore.Delega
 			ContextWindow:   window,
 			MaxOutputTokens: model.OutputTokenBudgetForProvider(provider, modelID),
 			Summarize:       summarizer(client, window),
+			ThinkingEffort:  d.ThinkingEffort,
 		})
 	}
 	if len(out) == 0 {

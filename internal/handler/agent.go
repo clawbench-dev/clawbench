@@ -1496,8 +1496,9 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		trimmed := make([]model.DelegationModel, len(list))
 		for i, d := range list {
 			trimmed[i] = model.DelegationModel{
-				Model:  strings.TrimSpace(d.Model),
-				Prompt: strings.TrimSpace(d.Prompt),
+				Model:          strings.TrimSpace(d.Model),
+				Prompt:         strings.TrimSpace(d.Prompt),
+				ThinkingEffort: strings.ToLower(strings.TrimSpace(d.ThinkingEffort)),
 			}
 		}
 		if err := model.ValidateDelegationModels(trimmed); err != nil {

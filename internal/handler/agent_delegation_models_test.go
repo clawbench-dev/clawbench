@@ -22,8 +22,8 @@ func TestAgentPatch_DelegationModels(t *testing.T) {
 	body := map[string]any{
 		"id": agent.ID,
 		"delegation_models": []map[string]any{
-			{"model": model.ProviderScopedModelID(77, "cheap-model"), "prompt": "  broad read-only searches  "},
-			{"model": model.ProviderScopedModelID(77, "strong-model"), "prompt": "hard analysis"},
+			{"model": model.ProviderScopedModelID(77, "cheap-model"), "prompt": "  broad read-only searches  ", "thinkingEffort": "low"},
+			{"model": model.ProviderScopedModelID(77, "strong-model"), "prompt": "hard analysis", "thinkingEffort": "auto"},
 		},
 	}
 	req := newRequest(t, http.MethodPatch, "/api/agents", body)
@@ -36,6 +36,8 @@ func TestAgentPatch_DelegationModels(t *testing.T) {
 	require.Len(t, got.DelegationModels, 2)
 	assert.Equal(t, "broad read-only searches", got.DelegationModels[0].Prompt, "the prompt is trimmed")
 	assert.Equal(t, model.ProviderScopedModelID(77, "cheap-model"), got.DelegationModels[0].Model)
+	assert.Equal(t, "low", got.DelegationModels[0].ThinkingEffort)
+	assert.Equal(t, "", got.DelegationModels[1].ThinkingEffort, "auto is stored as empty")
 
 	// An empty array clears the list.
 	req = newRequest(t, http.MethodPatch, "/api/agents", map[string]any{
@@ -77,6 +79,24 @@ func TestAgentPatch_DelegationModels_RejectsDuplicates(t *testing.T) {
 		"delegation_models": []map[string]any{
 			{"model": scoped, "prompt": "one"},
 			{"model": scoped, "prompt": "two"},
+		},
+	}
+	req := newRequest(t, http.MethodPatch, "/api/agents", body)
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeAgents, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+}
+
+// An unknown thinking effort is rejected like any other bad field.
+func TestAgentPatch_DelegationModels_RejectsUnknownThinkingEffort(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+	agent := withBuiltinAgent(t, []string{"main-model", "cheap-model"}, "main-model")
+	scoped := model.ProviderScopedModelID(77, "cheap-model")
+
+	body := map[string]any{
+		"id": agent.ID,
+		"delegation_models": []map[string]any{
+			{"model": scoped, "prompt": "whenever", "thinkingEffort": "turbo"},
 		},
 	}
 	req := newRequest(t, http.MethodPatch, "/api/agents", body)

@@ -61,7 +61,7 @@ func TestDelegation_ModelArgumentSwapsChildModel(t *testing.T) {
 		t.Fatalf("the child must use the delegation model's output cap, got %d", childReq.MaxOutputTokens)
 	}
 	if childReq.ReasoningEffort != "" {
-		t.Fatalf("the parent's reasoning level must not be sent to the delegation model, got %q", childReq.ReasoningEffort)
+		t.Fatalf("the parent's reasoning level must not leak to the delegation model, got %q", childReq.ReasoningEffort)
 	}
 	// The report must come back to the parent as the task result.
 	if !hasToolResult(parent.request(1), "delegated report") {
@@ -349,5 +349,31 @@ func TestDelegation_ExtraToolsRespectNarrowedPolicy(t *testing.T) {
 	}
 	if !contains(childNames, "always_there") {
 		t.Fatalf("a read-gated tool must stay for a read-only child, got %v", childNames)
+	}
+}
+
+// A delegation model's own thinking effort is what the child sends; empty
+// means auto (the parent's level never leaks).
+func TestDelegation_ThinkingEffortComesFromDelegationModel(t *testing.T) {
+	parent := &scriptedClient{rounds: []func(llm.Request) []llm.Event{
+		toolRound("call_task", taskToolName, `{"description":"look","prompt":"find it","model":"p2:cheap"}`),
+		textRound("parent answer"),
+	}}
+	delegated := &scriptedClient{rounds: []func(llm.Request) []llm.Event{
+		textRound("delegated report"),
+	}}
+	spec := delegationSpec(t, parent, delegated)
+	spec.ThinkingEffort = llm.EffortHigh
+	spec.Delegations[0].ThinkingEffort = llm.EffortLow
+
+	terminal, _ := collect(t, Run(context.Background(), spec))
+	if terminal.Kind != EventDone {
+		t.Fatalf("expected done, got %v (%v)", terminal.Kind, terminal.Err)
+	}
+	if got := delegated.request(0).ReasoningEffort; got != llm.EffortLow {
+		t.Fatalf("the child must use the delegation model's thinking effort, got %q", got)
+	}
+	if got := parent.request(0).ReasoningEffort; got != llm.EffortHigh {
+		t.Fatalf("the parent's own level must stay untouched, got %q", got)
 	}
 }

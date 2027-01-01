@@ -27,7 +27,18 @@ type DelegationModel struct {
 	Model string `json:"model"`
 	// Prompt is the user's condition: when this model should be used.
 	Prompt string `json:"prompt"`
+	// ThinkingEffort is the reasoning level this delegation model runs at
+	// ("", "auto", "low", "medium", "high"). Empty means "auto" — the child
+	// gets no explicit level and lets the model decide. It is per delegation
+	// model rather than inherited from the parent: a cheap model may not
+	// support the parent's level, and a strong one may want a higher one.
+	ThinkingEffort string `json:"thinkingEffort,omitempty"`
 }
+
+// DelegationThinkingEfforts are the levels a delegation model may be set to,
+// in display order. Same set the built-in backend advertises for a turn
+// (llm.EffortAuto / Low / Medium / High); empty is "auto".
+var DelegationThinkingEfforts = []string{"auto", "low", "medium", "high"}
 
 // Effective reports whether this entry is offered to the model.
 func (d DelegationModel) Effective() bool {
@@ -46,6 +57,10 @@ func NormalizeDelegationModels(in []DelegationModel) []DelegationModel {
 	for _, d := range in {
 		d.Model = strings.TrimSpace(d.Model)
 		d.Prompt = strings.TrimSpace(d.Prompt)
+		d.ThinkingEffort = strings.ToLower(strings.TrimSpace(d.ThinkingEffort))
+		if d.ThinkingEffort == "auto" {
+			d.ThinkingEffort = ""
+		}
 		if d.Model == "" && d.Prompt == "" {
 			continue
 		}
@@ -70,6 +85,9 @@ func ValidateDelegationModels(list []DelegationModel) error {
 		if len([]rune(d.Prompt)) > MaxDelegationPromptRunes {
 			return fmt.Errorf("delegation models[%d]: prompt is longer than %d characters", i, MaxDelegationPromptRunes)
 		}
+		if d.ThinkingEffort != "" && !isDelegationThinkingEffort(d.ThinkingEffort) {
+			return fmt.Errorf("delegation models[%d]: unknown thinking effort %q", i, d.ThinkingEffort)
+		}
 		if d.Model != "" {
 			if seen[d.Model] {
 				return fmt.Errorf("delegation models[%d]: duplicate model %q", i, d.Model)
@@ -90,4 +108,13 @@ func EffectiveDelegationModels(list []DelegationModel) []DelegationModel {
 		}
 	}
 	return out
+}
+
+func isDelegationThinkingEffort(v string) bool {
+	for _, allowed := range DelegationThinkingEfforts {
+		if v == allowed {
+			return true
+		}
+	}
+	return false
 }

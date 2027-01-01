@@ -52,6 +52,10 @@ type DelegationModel struct {
 	MaxOutputTokens int
 	// Summarize is this model's compaction summarizer.
 	Summarize SummarizeFunc
+	// ThinkingEffort is the reasoning level this delegation model runs at
+	// ("" = auto / let the model decide). Per model, not inherited from the
+	// parent: the parent's level may not be supported here.
+	ThinkingEffort string
 }
 
 // subagentRole is appended to the parent's system prompt for a child run.
@@ -311,7 +315,7 @@ func (t *taskTool) childSpec(prompt string, ordinal int, delegation *DelegationM
 		child.ContextWindow = delegation.ContextWindow
 		child.MaxOutputTokens = delegation.MaxOutputTokens
 		child.Summarize = delegation.Summarize
-		child.ThinkingEffort = ""
+		child.ThinkingEffort = delegation.ThinkingEffort
 	}
 	if t.r.spec.SessionID != "" {
 		// A distinct cache key: the child's conversation shares no prefix with

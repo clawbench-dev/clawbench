@@ -10003,7 +10003,7 @@ paths:
         `tool_policy`/`skip_project_context`/`skill_allow`（显式勾上的技能名）/
         `skill_unpicked`（显式取消的技能名）/
         `kb_collections`（知识库勾选清单 `{"picked":[1,2],"unpicked":[3]}`，整数编号）/
-        `delegation_models`（委派模型清单 `[{"model":"p12:gpt-4o-mini","prompt":"什么时候用"}]`，条数不限）。
+        `delegation_models`（委派模型清单 `[{"model":"p12:gpt-4o-mini","prompt":"什么时候用","thinkingEffort":"low"}]`，条数不限）。
         名称全局唯一，冲突 409；默认专家不能禁用或限定项目。`tool_policy` 只对内置专家有效。
       description: |
         部分更新单个 agent（body 含 `id`）。可更新字段：
@@ -10057,7 +10057,8 @@ paths:
         `delegation_models` 是委派模型清单（内置专家有效）：
         `[{"model":"p12:gpt-4o-mini","prompt":"什么时候用这个模型"}]`，条数不限。
         `model` 是带提供商范围的模型 id（和 `preferred_model` 同一种写法，可与主模型不在
-        同一提供商）；`prompt` 是用户写的使用条件。**模型和条件都填的条目才生效**：主模型
+        同一提供商）；`prompt` 是用户写的使用条件；`thinkingEffort` 是这个委派模型的
+        思考深度（`auto` / `low` / `medium` / `high`，空串或 `auto` = 自动，不继承主模型）。**模型和条件都填的条目才生效**：主模型
         的系统提示词里会多一节 `<delegation>` 列出这些条目，`task` 工具多一个可选的
         `model` 参数（枚举就是这些 id），模型按条件自己挑；半填的条目留在库里但不生效。
         同一个模型不能配两条（400）。子任务用委派模型跑的 token 用量不记入统计。

@@ -35,7 +35,7 @@ func withDelegationProviders(t *testing.T) *model.Agent {
 func TestResolveDelegations_ResolvesEachEffectiveModel(t *testing.T) {
 	agent := withDelegationProviders(t)
 	agent.DelegationModels = []model.DelegationModel{
-		{Model: model.ProviderScopedModelID(2, "cheap-model"), Prompt: "broad read-only searches"},
+		{Model: model.ProviderScopedModelID(2, "cheap-model"), Prompt: "broad read-only searches", ThinkingEffort: "low"},
 		{Model: model.ProviderScopedModelID(2, "strong-model"), Prompt: "hard analysis"},
 		{Model: model.ProviderScopedModelID(2, "cheap-model"), Prompt: ""}, // half-filled: not offered
 	}
@@ -43,6 +43,8 @@ func TestResolveDelegations_ResolvesEachEffectiveModel(t *testing.T) {
 	require.Len(t, got, 2, "only entries with both a model and a condition are offered")
 	assert.Equal(t, model.ProviderScopedModelID(2, "cheap-model"), got[0].ID)
 	assert.Equal(t, "broad read-only searches", got[0].Prompt)
+	assert.Equal(t, "low", got[0].ThinkingEffort, "the entry's thinking effort reaches the resolved delegation model")
+	assert.Equal(t, "", got[1].ThinkingEffort, "no effort configured means auto")
 	assert.NotNil(t, got[0].Client)
 	assert.Equal(t, "cheap-model", got[0].Client.Model())
 	assert.NotNil(t, got[0].Summarize)

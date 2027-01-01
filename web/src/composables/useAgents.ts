@@ -73,6 +73,8 @@ export interface DelegationModel {
   model: string
   /** 用户写的使用条件；和 model 都填了才生效。 */
   prompt: string
+  /** 这个委派模型的思考深度：'' / 'auto' = 自动，另有 low / medium / high。 */
+  thinkingEffort?: string
 }
 
 export interface AgentRecord {

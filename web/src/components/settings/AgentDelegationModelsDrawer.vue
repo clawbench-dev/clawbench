@@ -54,7 +54,7 @@
           </button>
           <button
             type="button"
-            class="fbtn delegation-entry__remove"
+            class="link-btn delegation-entry__remove"
             :disabled="saving"
             :aria-label="t('settings.items.agentDelegationModelRemove')"
             @click="removeEntry(idx)"
@@ -68,6 +68,21 @@
           :placeholder="t('settings.items.agentDelegationModelPromptPlaceholder')"
           :aria-label="t('settings.items.agentDelegationModelPrompt')"
         ></textarea>
+        <div class="delegation-entry__effort-row">
+          <span class="delegation-entry__effort-label">{{ t('settings.items.agentDelegationModelThinkingEffort') }}</span>
+          <div class="seg" role="group" :aria-label="t('settings.items.agentDelegationModelThinkingEffort')">
+            <button
+              v-for="level in effortChoices"
+              :key="level.value"
+              type="button"
+              class="seg-btn"
+              :class="{ active: (entry.thinkingEffort || 'auto') === level.value }"
+              :disabled="saving"
+              :data-effort="level.value"
+              @click="entry.thinkingEffort = level.value === 'auto' ? '' : level.value"
+            >{{ level.label }}</button>
+          </div>
+        </div>
         <div v-if="!entry.model || !entry.prompt.trim()" class="delegation-entry__warn">
           <AlertTriangle :size="12" />
           <span>{{ !entry.model
@@ -78,11 +93,11 @@
 
       <button
         type="button"
-        class="fbtn delegation-drawer__add"
+        class="link-btn link-btn--primary delegation-drawer__add"
         :disabled="saving"
         data-action="delegation-model-add"
         @click="addEntry"
-      >{{ t('settings.items.agentDelegationModelAdd') }}</button>
+      ><Plus :size="13" />{{ t('settings.items.agentDelegationModelAdd') }}</button>
 
       <div v-if="error" class="delegation-drawer__error">{{ error }}</div>
     </div>
@@ -146,7 +161,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertTriangle, Check, ChevronRight } from 'lucide-vue-next'
+import { AlertTriangle, Check, ChevronRight, Plus } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import ModelRow from '@/components/common/ModelRow.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
@@ -154,6 +169,7 @@ import '@/assets/modal-footer-btn.css'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import type { DelegationModel } from '@/composables/useAgents'
 import { bareModelId } from '@/utils/modelSelection'
+import { effortDisplayName } from '@/utils/optionDisplay'
 import type { ModelPrice } from '@/utils/modelPrice'
 
 interface ModelChoice {
@@ -183,6 +199,10 @@ const { patchAgentField } = useSettingsConfig()
 const draft = ref<DelegationModel[]>([])
 const saving = ref(false)
 const error = ref('')
+
+const effortChoices = computed(() =>
+  ['auto', 'low', 'medium', 'high'].map(value => ({ value, label: effortDisplayName({ id: value }) })),
+)
 
 const pickerOpen = ref(false)
 const query = ref('')
@@ -273,13 +293,17 @@ watch(
   (open) => {
     if (!open) return
     error.value = ''
-    draft.value = (props.agent?.delegationModels ?? []).map(d => ({ model: d.model, prompt: d.prompt }))
+    draft.value = (props.agent?.delegationModels ?? []).map(d => ({
+      model: d.model,
+      prompt: d.prompt,
+      thinkingEffort: d.thinkingEffort ?? '',
+    }))
   },
   { immediate: true },
 )
 
 function addEntry() {
-  draft.value.push({ model: '', prompt: '' })
+  draft.value.push({ model: '', prompt: '', thinkingEffort: '' })
 }
 
 function removeEntry(idx: number) {
@@ -295,6 +319,7 @@ async function save() {
     await patchAgentField(agent.id, 'delegation_models', draft.value.map(d => ({
       model: d.model.trim(),
       prompt: d.prompt.trim(),
+      thinkingEffort: d.thinkingEffort || '',
     })))
     emit('close')
   } catch (err) {
@@ -417,6 +442,17 @@ async function save() {
 .delegation-entry__prompt:focus {
   outline: none;
   border-color: var(--accent-color);
+}
+.delegation-entry__effort-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.delegation-entry__effort-label {
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 .delegation-entry__warn {
   display: flex;

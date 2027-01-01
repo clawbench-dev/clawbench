@@ -152,3 +152,13 @@ You may run a sub-task on a different model: pass model: "<id>" on a task call. 
    修法：`tools.CapabilityGated` 可选接口（`RequiredCapability() string`），`secret_http` / `secret_run` 声明需要 `exec`；`runner.buildTools` 装配 `ExtraTools` 时按**本次 run 的策略**过滤。回归测试 `TestDelegation_ExtraToolsRespectNarrowedPolicy`。
 2. **重启后委派模型丢了**：`internal/model/refresh.go` 的 `loadAgentsFromDBRows` / `scanAgentRow`（启动载入内存走的那条）没有读 `delegation_models` 列，只在 `agentstore.LoadAgentsFromDB` 里加了。表现：保存后当次生效，重启后设置页显示「未配置」。
    修法：那条 SELECT 与扫描补上该列并解码；测试夹具表补列；回归测试 `TestLoadAgentsIntoMemoryFromDB_ReadsDelegationModels`。
+
+## 追加（2027-01-01）：委派模型带思考深度 + 按钮风格
+
+- 委派模型每条新增 `thinkingEffort`（`auto` / `low` / `medium` / `high`，空串或 `auto` = 自动），
+  模型层 `DelegationModel.ThinkingEffort` 归一化与校验（未知值 400）；builtin 解析时带进
+  `agentcore.DelegationModel`，`childSpec` 换模型时把子任务的思考档位设成它（不再是清空为自动）。
+- 抽屉里的行内按钮（「移除」「添加」）改用最新的内联动作按钮 `.link-btn`
+  （design-guide §按钮 第 4 类：下划线文字 + 可选图标、无边框无底色），共享类落在
+  `web/css/components.css`；抽屉页脚仍是 `.fbtn--lg`（决定一件事的按钮）。
+- 思考深度用共享分段控件 `.seg` / `.seg-btn`（auto / low / medium / high）。

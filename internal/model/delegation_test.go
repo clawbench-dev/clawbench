@@ -42,3 +42,17 @@ func TestValidateDelegationModels_RejectsDuplicatesAndLongPrompts(t *testing.T) 
 		{Model: "p1:a", Prompt: strings.Repeat("x", MaxDelegationPromptRunes+1)},
 	}), "an over-long condition must be rejected")
 }
+
+func TestDelegationModel_ThinkingEffortNormalizedAndValidated(t *testing.T) {
+	got := NormalizeDelegationModels([]DelegationModel{
+		{Model: "p1:a", Prompt: "x", ThinkingEffort: " HIGH "},
+		{Model: "p1:b", Prompt: "y", ThinkingEffort: "auto"},
+	})
+	require.Len(t, got, 2)
+	assert.Equal(t, "high", got[0].ThinkingEffort)
+	assert.Equal(t, "", got[1].ThinkingEffort, "auto is stored as empty (let the model decide)")
+
+	require.NoError(t, ValidateDelegationModels([]DelegationModel{{Model: "p1:a", Prompt: "x", ThinkingEffort: "medium"}}))
+	assert.Error(t, ValidateDelegationModels([]DelegationModel{{Model: "p1:a", Prompt: "x", ThinkingEffort: "turbo"}}),
+		"an unknown effort must be rejected")
+}
