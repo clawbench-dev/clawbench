@@ -1,18 +1,14 @@
 <template>
-  <!-- The market strip a settings page wears above its own list: which sources
-       are connected, and the settings page's footer row — the "从市场添加"
-       door, the update check and its result.
+  <!-- The market actions a settings page puts in its footer: the "从市场添加"
+       door, the update check and its result. Source management lives inside the
+       sheet (reached from 从市场添加), so the page itself carries no source
+       strip above the list.
 
        Three pages share this block (MCP, skills, apps); what differs between
        them is only how a row acts on an available update (toast vs. inline
        error, confirm dialog or not), so that stays with the page: it asks this
        component for the flagged entry and tells it when one is resolved. -->
   <div class="market-section">
-    <MarketSourceBar
-      ref="bar"
-      :kind="kind"
-      @open="openMarket"
-    />
     <!-- The market actions sit in the settings page's persistent footer.
          Outside the settings page there is no footer slot and the row stays
          inline, exactly as before. -->
@@ -55,7 +51,6 @@
       :updates="updates"
       @close="sheetOpen = false"
       @installed="emit('installed')"
-      @sources-changed="bar?.reload()"
     />
   </div>
 </template>
@@ -65,7 +60,6 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { LoaderCircle, RefreshCw, Store } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
-import MarketSourceBar from '@/components/market/MarketSourceBar.vue'
 import MarketSheet from '@/components/market/MarketSheet.vue'
 import { useSettingsPanelFooter } from '@/composables/useSettingsPanelFooter'
 import { checkMarketUpdates, type MarketKind, type MarketUpdate } from '@/composables/useMarkets'
@@ -84,7 +78,6 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const { target: panelFooterTarget } = useSettingsPanelFooter()
-const bar = ref<InstanceType<typeof MarketSourceBar> | null>(null)
 const sheetOpen = ref(false)
 const initialSource = ref<string>()
 /** Entries the last 检查更新 flagged, for THIS kind only. */

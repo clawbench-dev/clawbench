@@ -42,9 +42,6 @@ const i18n = createI18n({
     zh: {
       settings: {
         items: {
-          marketSourceLabel: '市场源',
-          marketSourceNone: '还没有接市场',
-          marketAddSource: '添加市场',
           marketCheckUpdates: '检查更新',
           marketCheckUpdatesHint: '检查更新',
           marketChecking: '检查中…',
@@ -52,7 +49,6 @@ const i18n = createI18n({
           marketUpdatesAvailable: '{count} 个可更新',
           marketUpToDate: '都是最新版本',
           marketOpen: '从市场添加',
-          marketSourceOff: '已停用',
         },
       },
     },
@@ -98,11 +94,13 @@ describe('MarketSection', () => {
     expect(wrapper.find('.sheet-stub').attributes('data-open')).toBe('true')
   })
 
-  it('puts the door and the update check in one footer row, with no manage chip above', async () => {
+  it('puts the door and the update check in one footer row, with no source strip above', async () => {
     const wrapper = mountSection()
     expect(wrapper.find('[data-market-check-updates]').exists()).toBe(true)
     expect(wrapper.findAll('.market-section__actions [data-market-open]')).toHaveLength(1)
     expect(wrapper.find('[data-market-add]').exists()).toBe(false)
+    // 市场源条已整体删除：源的管理在「从市场添加」弹层里。
+    expect(wrapper.find('.market-source-bar').exists()).toBe(false)
     expect(wrapper.find('[data-market-check-updates]').element.closest('.market-section__actions')).toBeTruthy()
   })
 

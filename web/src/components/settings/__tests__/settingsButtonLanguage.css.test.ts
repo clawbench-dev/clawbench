@@ -88,6 +88,7 @@ const ACTION_ROWS: Array<[file: string, selector: string]> = [
   ['TlsCertPanel.vue', '.tls-panel__actions'],
   ['VoiceprintSetting.vue', '.vp-slot-actions'],
   ['EnterpriseLoginSetting.vue', '.ent-panel__actions'],
+  ['SkillsDiscoveredSetting.vue', '.skills-discovered__actions'],
 ]
 
 describe('settings action rows share one layout', () => {

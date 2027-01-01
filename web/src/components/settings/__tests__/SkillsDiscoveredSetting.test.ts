@@ -91,6 +91,8 @@ const i18n = createI18n({
           capFilterOtherAgent: 'Other agents',
           skillsOpenPath: 'Open in file manager',
           skillsPathMissing: 'File does not exist',
+          skillsDirsAdd: 'Add local directory',
+          skillsReposAdd: 'Add Git repository',
           skillsDelete: 'Delete skill',
           skillsDeleteConfirm: 'Delete the skill "{name}"? The directory {path} will be removed and cannot be restored.',
           skillsDeleted: 'Deleted skill "{name}"',
@@ -98,6 +100,24 @@ const i18n = createI18n({
           skillsShadowedDesc: 'shadowed by {path}',
           skillsSkipped: 'Skills that failed to load ({count})',
           skillsSkipReason_missing_description: 'missing description',
+          skillsDirs: 'Custom skill directories',
+          skillsRepos: 'Git skill repositories',
+          skillsDirsDesc: 'desc',
+          skillsDirPlaceholder: 'Absolute path',
+          skillsDirProjectOnly: 'This project only',
+          skillsDirProjectOnlyDesc: 'desc',
+          skillsDirProjectOnlyNoProject: 'none',
+          skillsRepoUrlPlaceholder: 'Repo URL',
+          skillsRepoTokenPlaceholder: 'Token',
+          skillsRepoTokenSet: 'Token set',
+          skillsRepoAdd: 'Add',
+          skillsRepoRemove: 'Remove',
+          skillsRefresh: 'Sync now',
+          skillsRefreshing: 'Syncing…',
+          skillsLastSync: 'Last synced: {time}',
+          skillsReposEmpty: 'No repositories configured yet.',
+          skillsReposProjectHint: 'Select a project first.',
+          skillsReposProjectName: 'Current project: {path}',
         },
       },
     },
@@ -587,5 +607,50 @@ describe('SkillsDiscoveredSetting delete', () => {
     await w.find('[data-skill-delete]').trigger('click')
     await flushPromises()
     expect(fetchMock.mock.calls.some(([u]) => u === '/api/skills/delete')).toBe(false)
+  })
+})
+
+
+// ── Footer entries ────────────────────────────────────────────────────────
+
+describe('SkillsDiscoveredSetting footer entries', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.stubGlobal('fetch', vi.fn(async () => skillsResponse([])))
+  })
+
+  it('puts the local-directory and git-repository entries in the footer, each opening its own drawer', async () => {
+    // 抽屉绑定设置页签：不把当前页签切到设置，effectiveOpen 恒为 false。
+    const { _setWideScreenForTest } = await import('@/composables/useWideScreenLayout')
+    _setWideScreenForTest(false)
+    const { onTabSwitch } = await import('@/composables/useTabDrawer')
+    onTabSwitch('settings')
+    const BottomSheetStub = {
+      name: 'BottomSheet',
+      props: ['open', 'title'],
+      template: '<div v-if="open" class="bs-stub"><slot /></div>',
+    }
+    const w = mount(SkillsDiscoveredSetting, {
+      global: { plugins: [i18n], stubs: { BottomSheet: BottomSheetStub, SkillsDirsSetting: true, SkillsReposSetting: true } },
+    })
+    await flushPromises()
+
+    const dirsBtn = w.find('[data-skills-dirs-open]')
+    const reposBtn = w.find('[data-skills-repos-open]')
+    expect(dirsBtn.exists()).toBe(true)
+    expect(reposBtn.exists()).toBe(true)
+    expect(dirsBtn.text()).toContain('Add local directory')
+    expect(reposBtn.text()).toContain('Add Git repository')
+    // Both entries live in the same footer row as the market actions.
+    expect(dirsBtn.element.closest('.skills-discovered__actions')).toBeTruthy()
+    expect(w.findAll('.bs-stub')).toHaveLength(0)
+
+    await dirsBtn.trigger('click')
+    await flushPromises()
+    expect(w.findAll('.bs-stub')).toHaveLength(1)
+
+    await reposBtn.trigger('click')
+    await flushPromises()
+    expect(w.findAll('.bs-stub')).toHaveLength(2)
   })
 })

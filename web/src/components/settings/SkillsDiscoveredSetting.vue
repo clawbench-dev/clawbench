@@ -160,17 +160,63 @@
         </li>
       </ul>
     </div>
+
+    <!-- 本地目录与 Git 仓库的维护收进各自独立的抽屉，入口放在设置页常驻底栏
+         （与「从市场添加」「检查更新」同一条栏）。 -->
+    <Teleport :to="panelFooterTarget || 'body'" :disabled="!panelFooterTarget">
+      <div class="skills-discovered__actions">
+        <button
+          type="button"
+          class="fbtn fbtn--lg"
+          data-skills-dirs-open
+          @click="dirsDrawer.open()"
+        >
+          <FolderOpen :size="14" />
+          {{ t('settings.items.skillsDirsAdd') }}
+        </button>
+        <button
+          type="button"
+          class="fbtn fbtn--lg"
+          data-skills-repos-open
+          @click="reposDrawer.open()"
+        >
+          <GitBranch :size="14" />
+          {{ t('settings.items.skillsReposAdd') }}
+        </button>
+      </div>
+    </Teleport>
+
+    <BottomSheet :open="dirsDrawer.effectiveOpen.value" auto @close="dirsDrawer.close()">
+      <template #header>
+        <FolderOpen :size="16" class="bs-header-icon" />
+        <span class="bs-header-title">{{ t('settings.items.skillsDirs') }}</span>
+      </template>
+      <SkillsDirsSetting />
+    </BottomSheet>
+
+    <BottomSheet :open="reposDrawer.effectiveOpen.value" auto @close="reposDrawer.close()">
+      <template #header>
+        <GitBranch :size="16" class="bs-header-icon" />
+        <span class="bs-header-title">{{ t('settings.items.skillsRepos') }}</span>
+      </template>
+      <SkillsReposSetting />
+    </BottomSheet>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertTriangle, ChevronRight, CircleArrowUp, FolderOpen, LoaderCircle, RefreshCw, Trash2 } from 'lucide-vue-next'
+import { AlertTriangle, ChevronRight, CircleArrowUp, FolderOpen, GitBranch, LoaderCircle, RefreshCw, Trash2 } from 'lucide-vue-next'
 import SearchInput from '@/components/common/SearchInput.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import MarketSection from '@/components/settings/MarketSection.vue'
 import CapabilityChips from '@/components/settings/CapabilityChips.vue'
+import BottomSheet from '@/components/common/BottomSheet.vue'
+import SkillsDirsSetting from '@/components/settings/SkillsDirsSetting.vue'
+import SkillsReposSetting from '@/components/settings/SkillsReposSetting.vue'
+import { useTabDrawer } from '@/composables/useTabDrawer'
+import { useSettingsPanelFooter } from '@/composables/useSettingsPanelFooter'
 import { updateMarketItem } from '@/composables/useMarkets'
 import { useToast } from '@/composables/useToast'
 import { useDialog } from '@/composables/useDialog'
@@ -198,6 +244,10 @@ const { skills, skipped, rescanning } = useSkillsState()
 // bar / sheet / update bookkeeping lives in MarketSection; what stays here is
 // how a row acts on an available update (toast, no confirm dialog).
 const market = ref<InstanceType<typeof MarketSection> | null>(null)
+const { target: panelFooterTarget } = useSettingsPanelFooter()
+// 抽屉跟设置页签绑定：切走即关，切回来不自动弹（与其它设置抽屉一致）。
+const dirsDrawer = useTabDrawer('settings', { autoRestore: false })
+const reposDrawer = useTabDrawer('settings', { autoRestore: false })
 const updatingName = ref<string | null>(null)
 const deletingPath = ref<string | null>(null)
 const toast = useToast()
@@ -437,6 +487,17 @@ function openPath(p: string) {
   flex-direction: column;
   gap: var(--space-4);
   min-height: 0;
+}
+.skills-discovered__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+.skills-discovered__actions .fbtn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 .skills-discovered__empty {
   padding: var(--space-6) var(--space-7);
