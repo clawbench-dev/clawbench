@@ -93,13 +93,13 @@
         v-if="isReverse && !isSerial"
         :text="serverAddress"
         title-key="proxy.copyServerAddress"
-        class="port-action-btn copy-address"
+        class="icon-btn icon-btn--lg copy-address"
         @click.stop
       />
       <RefreshButton
         v-if="enabled"
         icon="RotateCcw"
-        class="port-action-btn reconnect"
+        class="icon-btn icon-btn--lg reconnect"
         data-action="proxy-item-reconnect"
         :loading="reconnecting"
         :disabled="reconnecting"
@@ -112,7 +112,7 @@
            the server). Serial targets and local reverse targets would always 400. -->
       <button
         v-if="canTest"
-        class="port-action-btn test"
+        class="icon-btn icon-btn--lg test"
         data-action="proxy-item-test"
         :disabled="testing"
         :title="t('proxy.testMapping')"
@@ -122,10 +122,10 @@
         <span v-if="testing" class="port-test-spin" aria-hidden="true" />
         <PlugZap v-else :size="14" />
       </button>
-      <button class="port-action-btn edit" data-action="proxy-item-edit" @click.stop="$emit('edit', localPort)" :title="t('common.edit')">
+      <button class="icon-btn icon-btn--lg edit" data-action="proxy-item-edit" @click.stop="$emit('edit', localPort)" :title="t('common.edit')">
         <Pencil :size="14" />
       </button>
-      <button class="port-action-btn delete" data-action="proxy-item-delete" @click.stop="$emit('remove', localPort)" :title="t('common.delete')">
+      <button class="icon-btn icon-btn--lg icon-btn--danger delete" data-action="proxy-item-delete" @click.stop="$emit('remove', localPort)" :title="t('common.delete')">
         <Trash2 :size="14" />
       </button>
     </div>
@@ -647,30 +647,6 @@ const statusText = computed(() => {
   cursor: not-allowed;
 }
 
-.port-action-btn {
-  width: calc(28 * var(--dp));
-  height: calc(28 * var(--dp));
-  border: none;
-  background: none;
-  color: var(--text-muted, #999);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-xs);
-  transition: all var(--duration-base);
-}
-
-@media (hover: hover) {
-  .port-action-btn:hover:not(:disabled) {
-    color: var(--text-secondary, #666);
-    background: var(--bg-tertiary, #f0f0f0);
-  }
-  .port-action-btn.edit:hover:not(:disabled) { color: var(--color-orange, #f59e0b); }
-  .port-action-btn.delete:hover:not(:disabled) { color: var(--color-red, #dc3545); }
-  .port-action-btn.test:hover:not(:disabled) { color: var(--color-green, #16a34a); }
-  .port-action-btn.copy-address:hover:not(:disabled) { color: var(--color-purple, #8b5cf6); }
-}
 
 .port-test-spin {
   width: calc(10 * var(--dp));
