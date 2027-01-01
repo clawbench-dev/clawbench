@@ -2,6 +2,7 @@
 package handler
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"clawbench/internal/agentcore/tools"
+	"clawbench/internal/market"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/platform"
@@ -107,6 +109,11 @@ type skillInfoJSON struct {
 	// "#name" resolves to, and without this field the two rows are
 	// indistinguishable.
 	ShadowedBy string `json:"shadowed_by,omitempty"`
+	// Deletable says whether this copy can be removed from the settings page:
+	// true for market installs, user directories and agent-native directories,
+	// false for git checkouts, the project working tree, app and built-in
+	// skills, and the self-improvement loop's managed skills.
+	Deletable bool `json:"deletable,omitempty"`
 }
 
 // agentIDFor returns the agent id to report for a source.
@@ -215,6 +222,7 @@ func ServeSkills(w http.ResponseWriter, r *http.Request) {
 			Shared:       s.Source.Shared,
 			NameMismatch: s.NameMismatch,
 			ShadowedBy:   shadowedBy,
+			Deletable:    skill.Deletable(s),
 		})
 	}
 	sort.Slice(skills, func(i, j int) bool {
@@ -340,6 +348,53 @@ func ServeSkillsRescan(w http.ResponseWriter, r *http.Request) {
 		OK:         true,
 		SkillCount: skill.RescanFilesystem(),
 	})
+}
+
+// skillsDeleteRequest is the body of POST /api/skills/delete.
+type skillsDeleteRequest struct {
+	Path string `json:"path"`
+}
+
+// ServeSkillsDelete handles POST /api/skills/delete: remove one discovered
+// skill's directory from disk (market installs, user directories, agent-native
+// directories), drop its market ledger row when it came from a market, and
+// rescan. Read-only sources (git checkouts, the project working tree, app and
+// built-in skills, managed skills) are refused with 400.
+//
+// The path is the SKILL.md path from GET /api/skills, so the deletion can only
+// ever hit something the registry itself reported.
+func ServeSkillsDelete(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var req skillsDeleteRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.Path == "" {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
+		return
+	}
+	projectPath := middleware.GetProjectFromCookie(r)
+	removed, err := skill.DeleteSkill(projectPath, req.Path)
+	if err != nil {
+		switch {
+		case errors.Is(err, skill.ErrSkillNotFound):
+			writeLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
+		case errors.Is(err, skill.ErrSkillNotDeletable):
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "SkillNotDeletable")
+		default:
+			slog.Warn("skills: delete failed", "path", req.Path, "error", err)
+			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		}
+		return
+	}
+	// A market-installed skill also has a provenance row; without dropping it
+	// the update check would keep offering an update for a copy that is gone.
+	// DeleteLedger is a no-op for skills that were never installed from a
+	// market, so it is safe to call unconditionally.
+	market.DeleteLedger(market.KindSkills, removed.Name)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "name": removed.Name})
 }
 
 // maxSkillsWriteBody bounds POST /api/skills/write. 工具自己把一次写入限在

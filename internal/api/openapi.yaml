@@ -9077,6 +9077,12 @@ paths:
                           description: |
                             同名技能中实际生效那一条的 SKILL.md 路径。为空表示本行就是生效项。
                             清单会列出每一份拷贝（用户需要看到装了什么），但只有一条会被注入。
+                        deletable:
+                          type: boolean
+                          description: |
+                            该技能能否在设置页删除（`POST /api/skills/delete`）：市场安装、用户目录、
+                            专家原生目录为 true；git 检出、项目自带、应用、系统内置与自我提升托管的
+                            技能为 false（省略即不可删）。
                   skipped:
                     type: array
                     description: |
@@ -9270,6 +9276,46 @@ paths:
                   skill_count:
                     type: integer
                     description: 重扫后发现的技能总数
+
+  /api/skills/delete:
+    post:
+      tags: [Skills]
+      summary: 删除一个已发现的技能
+      operationId: skillsDelete
+      description: |
+        删除一个已发现技能的目录并重扫，`path` 是 `GET /api/skills` 里那一行的 SKILL.md 路径。
+        只允许删除本机磁盘上、且不会因同步而回来的来源：市场安装（同时清掉来源账本里那一行，
+        检查更新不再提示它）、用户目录、专家原生目录。git 检出、项目自带（`.agents/skills`）、
+        应用自带、系统内置与自我提升托管的技能会被拒绝（400）；扫描根目录本身就是技能时也拒绝，
+        避免把整个来源目录删掉。目录删除不可恢复。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path:
+                  type: string
+                  description: SKILL.md 的绝对路径（与 `GET /api/skills` 的 `skills[].path` 同口径）
+      responses:
+        "200":
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  name:
+                    type: string
+                    description: 被删技能的名字
+        "400":
+          description: 请求体不合法，或该来源不可删除
+        "404":
+          description: 该路径不在已发现的技能里
 
   /api/skills/write:
     post:

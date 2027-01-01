@@ -622,6 +622,7 @@ UsageMeterAgentsTooMany: 专家范围最多 {{.Max}} 个
 SkillDirEmpty: 技能目录不能为空
 SkillDirNotAbsolute: 技能目录必须填完整路径，如 /home/me/skills
 SkillDirNotDirectory: 目录 {{.Path}} 不存在或不是文件夹
+SkillNotDeletable: 这个来源的技能不能在这里删除（仓库、项目自带、应用、系统内置与自我提升技能请到对应入口处理）
 MeetingMinutesMaxTokensRange: 纪要输出上限必须在 {{.Min}} 到 {{.Max}} tokens 之间
 RestartFailed: 重启失败：{{.Error}}
 RestartUnavailable: 重启功能未初始化，无法重启服务端

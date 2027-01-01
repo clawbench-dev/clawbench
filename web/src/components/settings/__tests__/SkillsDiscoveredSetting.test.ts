@@ -28,6 +28,10 @@ vi.mock('@/composables/useMarkets', async (importOriginal) => {
 
 vi.mock('@/composables/useToast', () => ({ useToast: () => ({ show: vi.fn() }) }))
 
+// The delete button asks for confirmation first; the test decides the answer.
+const confirmMock = vi.fn().mockResolvedValue(true)
+vi.mock('@/composables/useDialog', () => ({ useDialog: () => ({ confirm: confirmMock }) }))
+
 vi.mock('@/composables/useSettingsConfig', () => ({
   useSettingsConfig: () => ({
     setServerValue: vi.fn(),
@@ -87,6 +91,9 @@ const i18n = createI18n({
           capFilterOtherAgent: 'Other agents',
           skillsOpenPath: 'Open in file manager',
           skillsPathMissing: 'File does not exist',
+          skillsDelete: 'Delete skill',
+          skillsDeleteConfirm: 'Delete the skill "{name}"? The directory {path} will be removed and cannot be restored.',
+          skillsDeleted: 'Deleted skill "{name}"',
           skillsShadowed: 'Shadowed',
           skillsShadowedDesc: 'shadowed by {path}',
           skillsSkipped: 'Skills that failed to load ({count})',
@@ -519,5 +526,66 @@ describe('SkillsDiscoveredSetting market updates', () => {
     expect(w.findAll('[data-skill-update]')).toHaveLength(0)
     // The list reloaded: the shared state now reflects the updated skill.
     expect(skillsState.skills.value.some((x) => x.name === 'alpha')).toBe(true)
+  })
+})
+
+
+// ── Delete ────────────────────────────────────────────────────────────────
+
+describe('SkillsDiscoveredSetting delete', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    confirmMock.mockResolvedValue(true)
+  })
+
+  it('offers a delete button only for deletable rows', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => skillsResponse([
+      row({ name: 'mine', source_kind: 'user', source_label: 'user dir', deletable: true }),
+      row({ name: 'theirs', source_kind: 'git', source_label: 'repo:team', deletable: false }),
+    ])))
+    const { resetSkillsCache } = await import('@/composables/useSkillsState')
+    resetSkillsCache()
+    const w = mount(SkillsDiscoveredSetting, { global: { plugins: [i18n] } })
+    await flushPromises()
+
+    const rows = w.findAll('.skills-item')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].find('[data-skill-delete]').exists()).toBe(true)
+    expect(rows[1].find('[data-skill-delete]').exists()).toBe(false)
+  })
+
+  it('confirms, posts the SKILL.md path and reloads the list', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === '/api/skills/delete') return { ok: true, json: async () => ({ ok: true, name: 'mine' }) } as unknown as Response
+      return skillsResponse([row({ name: 'mine', source_kind: 'user', source_label: 'user dir', deletable: true })])
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const { resetSkillsCache } = await import('@/composables/useSkillsState')
+    resetSkillsCache()
+    const w = mount(SkillsDiscoveredSetting, { global: { plugins: [i18n] } })
+    await flushPromises()
+
+    await w.find('[data-skill-delete]').trigger('click')
+    await flushPromises()
+
+    expect(confirmMock).toHaveBeenCalledTimes(1)
+    const call = fetchMock.mock.calls.find(([u]) => u === '/api/skills/delete')
+    expect(call).toBeTruthy()
+    const init = (call as unknown as [string, RequestInit])[1]
+    expect(JSON.parse(String(init.body))).toEqual({ path: '/home/me/.agents/skills/demo/SKILL.md' })
+  })
+
+  it('does not delete when the user cancels', async () => {
+    confirmMock.mockResolvedValue(false)
+    const fetchMock = vi.fn(async () => skillsResponse([row({ name: 'mine', source_kind: 'user', source_label: 'user dir', deletable: true })]))
+    vi.stubGlobal('fetch', fetchMock)
+    const { resetSkillsCache } = await import('@/composables/useSkillsState')
+    resetSkillsCache()
+    const w = mount(SkillsDiscoveredSetting, { global: { plugins: [i18n] } })
+    await flushPromises()
+
+    await w.find('[data-skill-delete]').trigger('click')
+    await flushPromises()
+    expect(fetchMock.mock.calls.some(([u]) => u === '/api/skills/delete')).toBe(false)
   })
 })

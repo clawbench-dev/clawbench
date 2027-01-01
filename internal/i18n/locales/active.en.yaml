@@ -640,6 +640,7 @@ UsageMeterAgentsTooMany: The agent scope accepts at most {{.Max}} agents
 SkillDirEmpty: A skill directory cannot be empty
 SkillDirNotAbsolute: A skill directory must be a full path, e.g. /home/me/skills
 SkillDirNotDirectory: "{{.Path}} does not exist or is not a folder"
+SkillNotDeletable: This skill cannot be deleted here (repositories, project, app, built-in and self-improvement skills have their own places)
 MeetingMinutesMaxTokensRange: "The minutes output limit must be between {{.Min}} and {{.Max}} tokens"
 RestartFailed: "Restart failed: {{.Error}}"
 RestartUnavailable: Restart is not wired up on this server, cannot restart

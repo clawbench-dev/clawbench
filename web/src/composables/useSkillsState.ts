@@ -34,6 +34,12 @@ export interface SkillRow {
    * The server also omits `agent_id` for these.
    */
   shared?: boolean
+  /**
+   * Whether this copy can be removed from the settings page: true for market
+   * installs and user directories, false for git checkouts, project, agent,
+   * app, built-in and managed skills (they have their own places).
+   */
+  deletable?: boolean
 }
 
 /**
@@ -311,6 +317,26 @@ export async function saveProjectDirs(next: string[]): Promise<boolean> {
   } finally {
     projectDirsSaving.value = false
   }
+}
+
+/**
+ * Delete one discovered skill by its SKILL.md path, then reload the list.
+ *
+ * The server removes the directory (and its market ledger row), rescans and
+ * returns the deleted skill's name; a refusal (read-only source, unknown path)
+ * comes back as a message that names the reason, so it is thrown verbatim.
+ */
+export async function deleteSkill(path: string): Promise<void> {
+  const res = await fetch('/api/skills/delete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path }),
+  })
+  if (!res.ok) {
+    const body = await res.json().catch(() => null)
+    throw new Error(body?.error || `HTTP ${res.status}`)
+  }
+  await loadSkills()
 }
 
 /**

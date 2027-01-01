@@ -92,6 +92,21 @@
           >
             {{ t('settings.items.skillsShadowed') }}
           </span>
+          <!-- Delete: only for copies that live on this machine and are not
+               recreated by a sync (market installs, user directories). Icon
+               only — the row already carries the name, source and path. -->
+          <button
+            v-if="s.deletable"
+            type="button"
+            class="icon-btn icon-btn--danger skills-item-delete"
+            :disabled="deletingPath !== null"
+            :title="t('settings.items.skillsDelete')"
+            :aria-label="t('settings.items.skillsDelete')"
+            data-skill-delete
+            @click="removeSkill(s)"
+          >
+            <Trash2 :size="14" />
+          </button>
         </div>
         <!-- One chip per backend, wrapping when the line runs out of width. No
              "agent"/"backend" prefix: the icon already says which tool it is. -->
@@ -151,13 +166,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertTriangle, ChevronRight, CircleArrowUp, FolderOpen, LoaderCircle, RefreshCw } from 'lucide-vue-next'
+import { AlertTriangle, ChevronRight, CircleArrowUp, FolderOpen, LoaderCircle, RefreshCw, Trash2 } from 'lucide-vue-next'
 import SearchInput from '@/components/common/SearchInput.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import MarketSection from '@/components/settings/MarketSection.vue'
 import CapabilityChips from '@/components/settings/CapabilityChips.vue'
 import { updateMarketItem } from '@/composables/useMarkets'
 import { useToast } from '@/composables/useToast'
+import { useDialog } from '@/composables/useDialog'
 import { useCapabilityFilter, type CapabilityKind } from '@/composables/useCapabilityFilter'
 import { appLog } from '@/utils/appLog'
 import '@/assets/modal-footer-btn.css'
@@ -165,6 +181,7 @@ import {
   useSkillsState,
   loadSkills,
   rescanSkills,
+  deleteSkill,
   skillSourceLabel,
   type SkillRow,
 } from '@/composables/useSkillsState'
@@ -182,7 +199,9 @@ const { skills, skipped, rescanning } = useSkillsState()
 // how a row acts on an available update (toast, no confirm dialog).
 const market = ref<InstanceType<typeof MarketSection> | null>(null)
 const updatingName = ref<string | null>(null)
+const deletingPath = ref<string | null>(null)
 const toast = useToast()
+const dialog = useDialog()
 
 const installedNames = computed(() => skills.value.map((s) => s.name))
 
@@ -220,6 +239,32 @@ async function updateSkill(name: string) {
 }
 
 const showSkipped = ref(false)
+
+/**
+ * Delete one skill from disk. Confirms first (the directory goes for good,
+ * nothing is recoverable), then lets the server remove it and reload the list.
+ * A refusal (read-only source, path gone) is shown verbatim: the server says
+ * which.
+ */
+async function removeSkill(s: SkillRow) {
+  if (deletingPath.value !== null) return
+  const ok = await dialog.confirm(t('settings.items.skillsDeleteConfirm', { name: s.name, path: s.path }), {
+    title: t('settings.items.skillsDelete'),
+    confirmText: t('settings.items.skillsDelete'),
+    dangerous: true,
+  })
+  if (!ok) return
+  deletingPath.value = s.path
+  try {
+    await deleteSkill(s.path)
+    toast.show(t('settings.items.skillsDeleted', { name: s.name }), { icon: 'success', type: 'success' })
+  } catch (err) {
+    toast.show(err instanceof Error ? err.message : String(err), { type: 'error', duration: 6000 })
+    appLog.w('SkillsDiscoveredSetting', 'skill delete failed', err)
+  } finally {
+    deletingPath.value = null
+  }
+}
 
 // Stable codes from the server, localized here so the wire format never
 // depends on the server's language. An unknown code falls back to itself.
@@ -550,6 +595,10 @@ function openPath(p: string) {
   border-radius: var(--radius-full);
   border: 1px dashed var(--border-color);
   white-space: nowrap;
+}
+/* Delete sits at the trailing edge of the head row (icon only). */
+.skills-item-delete {
+  margin-left: auto;
 }
 /* Diagnostics block: collapsed by default, sits after the main list. */
 .skills-skipped {
