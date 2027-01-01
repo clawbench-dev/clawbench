@@ -8603,7 +8603,7 @@ export default {
       backToChat: '返回会话',
       round: '第 {n} 轮',
       breakdown: '成功 {ok} · 跳过 {skipped} · 已暂停 {paused} · 待执行 {pending}',
-      cancel: '取消运行',
+      cancel: '中止',
       resume: '继续',
       loading: '正在读取运行…',
       loadFailed: '运行加载失败',

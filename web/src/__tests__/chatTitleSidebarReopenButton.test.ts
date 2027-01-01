@@ -96,7 +96,7 @@ describe('workflow run overview: controls split by kind (state / view / command 
   // 概览页：状态条放只读信息 + 模式 chip（交互式/无人值守）；查看快照在时间轴
   // 顶部工具行；底部命令栏（排在 ChatInputBar 之后，整块面板最底部）最左侧是
   // 会话列表入口（跟输入栏同一个 SessionListPill 组件），右侧是命令（暂停/继续/
-  // 取消运行）；待开始的输入在时间轴顶部卡片。
+  // 中止）；待开始的输入在时间轴顶部卡片。
   it('opens the session drawer from the shared ActionBar entry', () => {
     const panel = readWebFile('src/components/chat/ChatPanelContent.vue')
     expect(panel).toContain(`@open-session-tab="identity.openSessionTab"`)
@@ -115,7 +115,7 @@ describe('workflow run overview: controls split by kind (state / view / command 
     // 最左侧是会话列表入口：跟聊天输入栏同一个 SessionListPill 组件。
     expect(src).toContain('<SessionListPill')
     expect(src).toContain('@open="emit(\'open-session-list\')"')
-    // 紧挨着它的是「查看快照」；右侧是整条运行的命令（继续 / 暂停 / 取消运行）。
+    // 紧挨着它的是「查看快照」；右侧是整条运行的命令（继续 / 暂停 / 中止）。
     expect(src).toContain('data-action="workflow-view-snapshot"')
     expect(src).toContain("'workflow-run-pause'")
     expect(src).toContain("'workflow-run-resume'")

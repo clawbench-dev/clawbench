@@ -8587,7 +8587,7 @@ export default {
       backToChat: 'Back to chat',
       round: 'Round {n}',
       breakdown: 'OK {ok} · Skipped {skipped} · Paused {paused} · Pending {pending}',
-      cancel: 'Cancel run',
+      cancel: 'Abort',
       resume: 'Resume',
       loading: 'Loading run…',
       loadFailed: 'Failed to load the run',

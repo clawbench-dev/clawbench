@@ -177,7 +177,7 @@ describe('WorkflowStageHeader', () => {
     expect(rule).not.toMatch(/padding-left/)
   })
 
-  // 节点视图只讲这一步：没有整条运行的状态行，也没有整条运行的命令（暂停/继续/取消运行）。
+  // 节点视图只讲这一步：没有整条运行的状态行，也没有整条运行的命令（暂停/继续/中止）。
   it('keeps the node view to this step only: no run status line, no run-level commands', () => {
     const w = mountHeader(makeRun())
     expect(w.find('[data-role="workflow-statusbar"]').exists()).toBe(false)
@@ -332,7 +332,7 @@ describe('WorkflowStageHeader', () => {
     w.unmount()
   })
 
-  // 节点视图里的取消运行也给一句提示（命令组不在节点视图给「继续」）。
+  // 节点视图里的中止也给一句提示（命令组不在节点视图给「继续」）。
   it('shows the cancelled hint in the node view too', () => {
     const w = mountHeader(makeRun({ status: 'cancelled' }), { nodeId: 'n3', name: '评审·文风', execId: 'x3', sessionId: 's-n3' })
     expect(w.find('[data-role="workflow-stage-hint"]').text()).toBe('workflow.run.cancelledHint')

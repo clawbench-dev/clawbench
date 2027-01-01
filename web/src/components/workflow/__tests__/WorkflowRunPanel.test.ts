@@ -85,7 +85,7 @@ describe('WorkflowRunPanel', () => {
     expect(wrapper.find('[data-role="workflow-statusbar"]').exists()).toBe(true)
     // 概览视图没有返回按钮。
     expect(wrapper.find('[data-action="workflow-node-back"]').exists()).toBe(false)
-    // 无人值守开关在头部第一行；整条运行的命令（暂停 / 取消运行）在底部命令栏
+    // 无人值守开关在头部第一行；整条运行的命令（暂停 / 中止）在底部命令栏
     // WorkflowRunFooter 里，面板自己不再渲染。
     expect(wrapper.find('[data-action="workflow-unattended"]').exists()).toBe(true)
     expect(wrapper.find('[data-role="workflow-run-commands"]').exists()).toBe(false)

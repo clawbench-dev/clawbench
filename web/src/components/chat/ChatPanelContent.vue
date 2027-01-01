@@ -340,7 +340,7 @@
 
     <!-- 工作流运行概览的底部条：整块面板的最底部（节点会话的输入栏在上面）。
          左边是会话列表入口 + 查看快照，右边是交互式·无人值守；对整条运行的命令
-         （继续 / 暂停 / 取消运行）在头部 WorkflowStageHeader 的命令组里。 -->
+         （继续 / 暂停 / 中止）在头部 WorkflowStageHeader 的命令组里。 -->
     <WorkflowRunFooter
       v-if="isWorkflowSession && !isReadOnlySession"
       :run="workflowRun"

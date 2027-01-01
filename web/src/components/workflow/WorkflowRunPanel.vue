@@ -50,7 +50,7 @@
  *
  * 本组件负责：
  *  - 统一头部 WorkflowStageHeader（概览与节点视图共用）：阶段条 + 运行状态 +
- *    整条运行的命令组（继续 / 暂停 / 取消运行）+ 提示横幅
+ *    整条运行的命令组（继续 / 暂停 / 中止）+ 提示横幅
  *  - 结构视图（RunStructure，静默轮询）
  *
  * 底部条是独立的 WorkflowRunFooter，由宿主挂在 ChatInputBar 之后

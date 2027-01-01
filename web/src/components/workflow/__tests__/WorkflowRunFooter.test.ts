@@ -84,7 +84,7 @@ describe('WorkflowRunFooter (bottom bar)', () => {
     wrapper.unmount()
   })
 
-  // 左侧一组：会话列表 + 查看快照；右侧是整条运行的命令（继续/暂停/取消运行）。
+  // 左侧一组：会话列表 + 查看快照；右侧是整条运行的命令（继续/暂停/中止）。
   // 无人值守开关在头部 WorkflowStageHeader，不在底栏。
   it('carries the snapshot entry on the left and the run-level commands on the right', async () => {
     const src = mountFooter({ run: { ...runningRun, status: 'running' } })
@@ -145,7 +145,7 @@ describe('WorkflowRunFooter (bottom bar)', () => {
     wrapper.unmount()
   })
 
-  // 常用 / 破坏性顺序：暂停在前，取消运行在最后（放不下时先收它）。
+  // 常用 / 破坏性顺序：暂停在前，中止在最后（放不下时先收它）。
   it('orders the commands with cancel last', () => {
     const wrapper = mountFooter({ run: runningRun })
     const html = wrapper.find('[data-role="workflow-run-commands"]').html()

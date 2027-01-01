@@ -1,7 +1,7 @@
 <template>
   <!-- 运行概览的底部条：最左侧是会话列表入口（概览页没有输入栏，入口补在这里，
        跟聊天输入栏那枚是同一个 SessionListPill 组件，样式与动效一致）；紧挨着它
-       放「查看快照」；右侧是整条运行的命令（继续 / 暂停 / 全部暂停 / 取消运行，
+       放「查看快照」；右侧是整条运行的命令（继续 / 暂停 / 全部暂停 / 中止，
        常用的靠左、破坏性的靠右），放不下时靠右的收进「更多」弹出菜单。
        进节点会话后整条不渲染（节点视图有自己的输入栏，本步的命令在头部）。
        终态没有命令仍保留；宽屏侧栏已展开时会话列表入口自身隐藏，整条也没有别的
@@ -93,7 +93,7 @@
  * 运行详情由 WorkflowRunPanel 经 `run-change` 交给宿主、再作为 prop 传进来；
  * 操作成功后 emit `refresh` 让面板与历史立刻重拉。
  *
- * 命令顺序：继续 / 暂停（或全部暂停）在前，取消运行在最后（破坏性、折进「更多」
+ * 命令顺序：继续 / 暂停（或全部暂停）在前，中止在最后（破坏性、折进「更多」
  * 时先收它）。宽度不够时靠右的命令收进「更多」弹出菜单，不横向滚动。
  * 无人值守开关在头部 WorkflowStageHeader（跟阶段条同一行）。
  */
@@ -134,7 +134,7 @@ const TAG = 'WorkflowRunFooter'
 /** 「查看快照」：运行有冻结的图才给（老数据没有 graph 时没有可看的快照）。 */
 const showSnapshot = computed(() => !!props.run?.graph)
 
-// ── 整条运行的命令（继续 / 暂停 / 取消运行） ──
+// ── 整条运行的命令（继续 / 暂停 / 中止） ──
 interface RunCommand {
   key: string
   label: string
@@ -162,7 +162,7 @@ const phase = computed(() => runPhase(props.run))
 /** 部分暂停（还在跑）时这颗按钮写「全部暂停」：它会把在跑的分支也停掉。 */
 const pauseLabel = computed(() => (phase.value === 'waiting' ? t('workflow.run.pauseAll') : t('workflow.run.pause')))
 
-/** 常用的靠前，破坏性的（取消运行）靠后——放不下时先收它。 */
+/** 常用的靠前，破坏性的（中止）靠后——放不下时先收它。 */
 const commands = computed<RunCommand[]>(() => {
   const r = props.run
   if (!r) return []
@@ -320,7 +320,7 @@ const showFooter = computed(() => !props.nodeChat && (hasContent.value || !sessi
   min-width: 0;
 }
 
-/* 右侧一组：整条运行的命令（继续 / 暂停 / 取消运行）。 */
+/* 右侧一组：整条运行的命令（继续 / 暂停 / 中止）。 */
 .wf-run-footer-cmds {
   display: inline-flex;
   align-items: center;
