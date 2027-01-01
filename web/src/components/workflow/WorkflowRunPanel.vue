@@ -213,7 +213,9 @@ function onOpenNode(payload: { nodeId: string; name: string; execId?: string }) 
  */
 function waitingAnswerTarget(): { runId: string; nodeId: string } | null {
   const r = run.value
-  if (!r || r.status !== 'paused') return null
+  // 停着（paused）或还在跑但有节点停住等你处理（部分暂停 waiting）都能答。
+  // cancelled 不算（已取消不再催你，isWaitingNode 一律 false）。
+  if (!r || !(r.status === 'paused' || r.status === 'running')) return null
   const waiting = waitingNodes(r)
     .sort((a, b) => b.iteration - a.iteration || b.execSeq - a.execSeq)[0]
   if (!waiting) return null

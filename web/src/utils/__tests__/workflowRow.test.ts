@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  activeWorkflowNodes, isWorkflowSessionType, sessionRowBlocked, sessionRowRunning, workflowRowRunState,
+  activeWorkflowNodes, isWorkflowSessionType, sessionRowBlocked, sessionRowRunning, workflowRowRunState, workflowRowStatusText,
 } from '@/utils/workflowRow'
 
 /**
@@ -60,6 +60,29 @@ describe('workflow row state', () => {
     const done = { id: 'w3', sessionType: 'workflow', workflowRun: { id: 'r', workflowId: 'wf', status: 'succeeded', round: 0 } }
     expect(sessionRowRunning(done, new Set())).toBe(false)
     expect(sessionRowBlocked(done)).toBe(false)
+  })
+
+  it('writes the partially paused row as "waiting for you", not "running"', () => {
+    const t = (key: string, params?: Record<string, unknown>) =>
+      params ? `${key}:${JSON.stringify(params)}` : key
+    const run = {
+      id: 'r', workflowId: 'w', status: 'running', phase: 'waiting', round: 0, pausedCount: 1,
+      nodes: [{ id: 'e1', nodeId: 'n1', nodeName: '评审', status: 'paused', error: 'no_handoff', agentId: 'a' }],
+    }
+    const text = workflowRowStatusText(run, t)
+    expect(text).toContain('workflow.status.waiting')
+    expect(text).not.toContain('workflow.status.running')
+    expect(text).not.toContain('workflow.run.pausedCount')
+    expect(text).toContain('评审') // 单个节点：写节点名 + 原因
+    expect(text).toContain('workflow.pauseReason.no_handoff')
+
+    // 多个节点停住：写个数，不列名字。
+    const many = { ...run, pausedCount: 2, nodes: [...run.nodes, { ...run.nodes[0], id: 'e2', nodeId: 'n2', nodeName: '改写' }] }
+    expect(workflowRowStatusText(many, t)).toContain('workflow.run.pausedCount')
+
+    // 只给 phase（没有 pausedCount）也要判成 waiting（判定只认一处）。
+    expect(workflowRowRunState({ id: 'r', workflowId: 'w', status: 'running', phase: 'waiting', round: 0 }))
+      .toEqual({ running: true, waiting: true })
   })
 
   it('keeps the plain-session sources working alongside the run state', () => {

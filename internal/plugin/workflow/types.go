@@ -367,6 +367,19 @@ func (s RunStatus) IsPaused() bool { return s == RunPaused }
 // 同一条路，只差界面是否催你）。
 func (s RunStatus) IsResumable() bool { return s == RunPaused || s == RunCancelled }
 
+// Phase 是运行状态的**展示口径**（下发给前后端共用一份，不在前端各判一次）：
+//   - waiting：还在跑（status=running）但有节点停住等你处理 —— 「部分暂停 · 等你处理」；
+//     在跑的分支照跑，停住的那一步也能处理；
+//   - 其余原样返回 status 的值（pending / running / paused / succeeded / cancelled）。
+//
+// 不新增数据库枚举：部分暂停时运行确实在跑，status 仍是 running。
+func (s RunStatus) Phase(pausedCount int) string {
+	if s == RunRunning && pausedCount > 0 {
+		return "waiting"
+	}
+	return string(s)
+}
+
 // NodeStatus 是 workflow_run_nodes.status 的取值。
 type NodeStatus string
 

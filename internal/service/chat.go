@@ -1665,7 +1665,7 @@ func GetWorkflowRunBriefsForSessions(sessionIDs []string) map[string]*model.Work
 	// Latest run per session: ORDER BY started_at ASC, so the last row seen
 	// for a session wins. A session normally has exactly one run.
 	rows, err := store.ReadDB().Query(
-		"SELECT id, session_id, workflow_id, status, round, state_json FROM workflow_runs WHERE session_id IN ("+placeholders+") ORDER BY started_at ASC, id ASC",
+		"SELECT id, session_id, workflow_id, status, wait_reason, round, state_json FROM workflow_runs WHERE session_id IN ("+placeholders+") ORDER BY started_at ASC, id ASC",
 		args...,
 	)
 	if err != nil {
@@ -1674,12 +1674,12 @@ func GetWorkflowRunBriefsForSessions(sessionIDs []string) map[string]*model.Work
 	runIDs := make([]string, 0, len(sessionIDs))
 	ledgers := map[string]map[string]string{}
 	for rows.Next() {
-		var id, sid, wfID, status, stateJSON string
+		var id, sid, wfID, status, waitReason, stateJSON string
 		var round int
-		if err := rows.Scan(&id, &sid, &wfID, &status, &round, &stateJSON); err != nil {
+		if err := rows.Scan(&id, &sid, &wfID, &status, &waitReason, &round, &stateJSON); err != nil {
 			continue
 		}
-		out[sid] = &model.WorkflowRunBrief{ID: id, WorkflowID: wfID, Status: status, Round: round}
+		out[sid] = &model.WorkflowRunBrief{ID: id, WorkflowID: wfID, Status: status, Phase: status, WaitReason: waitReason, Round: round}
 		runIDs = append(runIDs, id)
 		if m := workflowLedgerNodeStatuses(stateJSON); m != nil {
 			ledgers[id] = m
@@ -1733,6 +1733,12 @@ func GetWorkflowRunBriefsForSessions(sessionIDs []string) map[string]*model.Work
 		b.Nodes = append(b.Nodes, n)
 		if n.Status == "paused" {
 			b.PausedCount++
+		}
+	}
+	// Phase：running 且有节点停住等你处理 → waiting（「部分暂停 · 等你处理」）。
+	for _, b := range out {
+		if b.Status == "running" && b.PausedCount > 0 {
+			b.Phase = "waiting"
 		}
 	}
 	_ = nodeRows.Err()

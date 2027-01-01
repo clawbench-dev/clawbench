@@ -1239,7 +1239,9 @@ watch(
  */
 const workflowWaitingRow = computed(() => {
   const run = workflowRun.value
-  if (!run || run.status !== 'paused') return null
+  // 停着（paused）或还在跑但有节点停住等你处理（部分暂停）都算在等你。
+  // cancelled 不算（已取消不再催你，isWaitingNode 也一律 false）。
+  if (!run || !(run.status === 'paused' || run.status === 'running')) return null
   // 以账本 nodeStatuses 为准（见 runStages.isWaitingNode）：只看 nodes 里的历史
   // paused 记录会把已经被后续轮次取代的那一步当成「现在在等你」。
   const byNode = new Map()
@@ -3769,7 +3771,7 @@ async function sendWorkflowAnswer(text) {
   const waiting = currentWorkflowAnswerTarget()
   // 停在提问上的那次执行：节点视图正看着**同一次**执行、或者没在看任何节点时才走
   // answer。看的是别的节点/另一次执行时不抢：那次追问走节点会话自己的 chat。
-  if (run?.status === 'paused' && waiting && viewingWorkflowWaitingNode.value) {
+  if (run && (run.status === 'paused' || run.status === 'running') && waiting && viewingWorkflowWaitingNode.value) {
     // answer 接口只收文字：带附件时提示用户，别把附件静默丢掉。
     if (allFiles.length > 0) {
       toast.show(t('workflow.run.answerNoAttachments'), { icon: 'warning', type: 'info' })

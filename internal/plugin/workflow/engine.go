@@ -44,6 +44,11 @@ type engine struct {
 	// 两者只在 drive 协程里读写。
 	running map[string]*RunNode
 	jobs    chan nodeJob
+	// cmds 是外部送进调度协程的命令通道（运行中 = 部分暂停时，回答 / 提交交接卡 /
+	// 现在交接 / 单节点继续不能直接改库——账本只由 drive 协程写，所以发到这里由
+	// 引擎自己处理）。nil = 不走命令通道（测试直接 newEngine 时）。
+	cmds chan runCommand
+
 	// terminal 记录调度期间已经定下的终态结论（循环超限这类），收尾后照它返回。
 	terminal *runResult
 	// aborted 表示调度 ctx 被取消（暂停/终止）：在跑的节点不再写回失败，
@@ -382,12 +387,19 @@ func (e *engine) pauseNodeNow(n Node, iter int, row *RunNode, msg string) {
 //
 // 只阻塞在结果 channel 与 ctx 上：节点执行自己有超时，取消由 ctx 唤醒。
 func (e *engine) collectOne(ctx context.Context, run *Run, state *runState) bool {
-	select {
-	case <-ctx.Done():
-		return true
-	case job := <-e.jobs:
-		delete(e.running, job.n.ID)
-		return e.commit(run, state, job)
+	for {
+		select {
+		case <-ctx.Done():
+			return true
+		case cmd := <-e.cmds:
+			// 运行中（部分暂停）的四个动作：由引擎自己改账本，然后回到调度循环
+			// 重新算就绪（刚被放回 pending 的节点下一拍就会被拉起）。
+			e.handleCommand(ctx, run, state, cmd)
+			return false
+		case job := <-e.jobs:
+			delete(e.running, job.n.ID)
+			return e.commit(run, state, job)
+		}
 	}
 }
 
@@ -479,6 +491,9 @@ func (e *engine) finishNode(run *Run, state *runState, n Node, iter int, row *Ru
 		if reason == "" {
 			reason = reasonNoHandoff
 		}
+		// 这一轮没出卡：清掉「出卡即提交」的标记，别留到下一次（下一次该按
+		// 「交接前问我」的开关走）。
+		delete(state.AutoSubmitHandoff, n.ID)
 		return true, e.enterPaused(run, state, n, row, reason), false
 	}
 	e.countNode(state, n.ID)
@@ -490,6 +505,12 @@ func (e *engine) finishNode(run *Run, state *runState, n Node, iter int, row *Ru
 	// 终点节点（没有出边）没有「下一步」可交接：它照样被要求写交接卡（产出用
 	// 卡里的内容），但不等用户点——开关只管「要往下一步走」的节点。
 	hasNext := hasOutbound(e.idx, n.ID)
+	// 「现在交接」（运行中的命令通道）那一轮：出卡即提交，不再停在「等你确认交接」。
+	autoSubmit := false
+	if state.AutoSubmitHandoff != nil {
+		autoSubmit = state.AutoSubmitHandoff[n.ID]
+		delete(state.AutoSubmitHandoff, n.ID)
+	}
 	if out.Handoff != nil {
 		out.Output = out.Handoff.Content
 		out.Routes = filterHandoffRoutes(e.routeLabels(n.ID), out.Handoff.Routes)
@@ -501,7 +522,7 @@ func (e *engine) finishNode(run *Run, state *runState, n Node, iter int, row *Ru
 				slog.Warn("workflow: write handoff output failed", "node_row", row.ID, "err", err)
 			}
 		}
-		if hasNext && needsHandoffConfirm(e.modeRun(run), n) {
+		if hasNext && needsHandoffConfirm(e.modeRun(run), n) && !autoSubmit {
 			return true, e.enterPaused(run, state, n, row, reasonHandoffConfirm), false
 		}
 		// 自动提交：卡片标成已提交，直接往下走。
@@ -810,6 +831,7 @@ func (e *engine) skipNode(state *runState, id string) {
 	e.countNode(state, id)
 	delete(state.Resume, id)
 	delete(state.Manual, id)
+	delete(state.AutoSubmitHandoff, id)
 	for _, edge := range e.idx.out[id] {
 		if _, ok := state.Verdicts[edge.ID]; !ok {
 			state.Verdicts[edge.ID] = false
@@ -1206,4 +1228,145 @@ func startRunClock(state *runState) {
 // 压过节点开关，交接卡自动提交。
 func needsHandoffConfirm(run *Run, n Node) bool {
 	return run != nil && !run.Unattended && nodeConfirmsHandoff(n)
+}
+
+// ── 运行中（部分暂停）的动作命令通道 ──────────────────────────────────────
+//
+// 账本（run.State）只由 drive 协程写：运行还在跑时（status=running，有节点停住
+// 等你处理），外部直接改库会被引擎手里的内存账本覆盖。所以这四个动作发进引擎，
+// 由引擎在调度循环里自己改账本、下一拍重新算就绪。
+
+type cmdKind int
+
+const (
+	cmdAnswer cmdKind = iota + 1
+	cmdSubmitHandoff
+	cmdStartHandoff
+	cmdResumeNode
+)
+
+type runCommand struct {
+	kind      cmdKind
+	nodeID    string
+	answer    string
+	content   string
+	routes    []string
+	sessionID string
+	cardID    string
+	reply     chan cmdResult
+}
+
+type cmdResult struct{ err error }
+
+// handleCommand 在调度协程里处理一条命令并回复。
+//
+// 回复先于收尾：命令已经改完账本（可能把运行推到了终态，例如提交交接卡后撞上
+// 循环上限），回复要立刻发出去——drainRunning 要等在跑的节点收尾（可能很久），
+// 不能让它把调用方拖到超时（超时后 HTTP 回 409 但账本其实已经改了）。
+func (e *engine) handleCommand(ctx context.Context, run *Run, state *runState, cmd runCommand) {
+	res := cmdResult{}
+	if ctx.Err() != nil {
+		res.err = &GraphError{Status: 409, Msg: "运行状态已变化，请刷新重试"}
+	} else {
+		res.err = e.applyCommand(run, state, cmd)
+		if res.err == nil {
+			e.persistProgress(run, state)
+		}
+	}
+	if cmd.reply != nil {
+		select {
+		case cmd.reply <- res:
+		default:
+		}
+	}
+	if res.err == nil && e.terminal != nil {
+		// 命令把运行推到了终态：把在跑的节点收尾（drive 下一拍会带着 e.terminal 返回）。
+		e.drainRunning(run, state)
+	}
+}
+
+// applyCommand 执行一条命令：只认账本里 paused 的那一步（其余一律拒绝，让调用方
+// 刷新后重试）。
+func (e *engine) applyCommand(run *Run, state *runState, cmd runCommand) error {
+	if state.NodeStatuses[cmd.nodeID] != NodePaused {
+		return errRunError("这一步不在暂停状态，请刷新后再试", cmd.nodeID)
+	}
+	switch cmd.kind {
+	case cmdAnswer:
+		if strings.TrimSpace(cmd.answer) == "" {
+			return &GraphError{Status: 400, Msg: "answer is empty"}
+		}
+		row, _ := latestNodeWithSession(run.ID, cmd.nodeID)
+		if row != nil && row.SessionID != "" {
+			emitNodeUser(runProjectPath(run), run.SessionID, row.SessionID, cmd.answer)
+		} else {
+			emitUser(runProjectPath(run), run.SessionID, cmd.answer)
+		}
+		// 节点这一轮交出过交接卡 → 用户是在对交接内容提意见（"chat"）；否则是回答提问。
+		reason := "answer"
+		if row != nil && row.MessageID > 0 && row.SessionID != "" {
+			if handoffFromMessage(row.SessionID, row.MessageID) != nil {
+				reason = "chat"
+			}
+		}
+		appendManual(run, cmd.nodeID, cmd.answer)
+		markResume(run, cmd.nodeID, reason)
+		state.NodeStatuses[cmd.nodeID] = NodePending
+		// 用户主动接着跑：累计计时清零、清掉等待锚点（与 AnswerQuestion 的暂停路径同口径）。
+		resetClock(run)
+		return nil
+	case cmdSubmitHandoff:
+		return e.submitHandoffCommand(run, state, cmd)
+	case cmdStartHandoff, cmdResumeNode:
+		// 两者同一件事：按暂停原因选提示词，把这一步放回 pending 让调度拉起。
+		row, _ := latestNodeWithSession(run.ID, cmd.nodeID)
+		errMsg := ""
+		if row != nil {
+			errMsg = row.Error
+		}
+		markResumeForPauseReason(run, cmd.nodeID, errMsg)
+		state.NodeStatuses[cmd.nodeID] = NodePending
+		if cmd.kind == cmdStartHandoff {
+			// 「现在交接」在暂停态是「出卡即提交」；命令通道这里同样标记这一轮
+			// 出卡后自动提交（不等「交接前问我」再确认一次）。
+			state.ensure()
+			state.AutoSubmitHandoff[cmd.nodeID] = true
+		}
+		resetClock(run)
+		return nil
+	}
+	return &GraphError{Status: 400, Msg: "unknown command"}
+}
+
+// submitHandoffCommand 是运行中（部分暂停）的「提交到下一步」：这一步成功、判定
+// 出边，其余收尾交给调度循环（与 submitHandoffPaused 同一套落库，只是不再自己
+// StartRun —— 调度协程本来就活着）。
+func (e *engine) submitHandoffCommand(run *Run, state *runState, cmd runCommand) error {
+	n, ok := e.nodeByID[cmd.nodeID]
+	if !ok {
+		return errNotFound
+	}
+	if cmd.sessionID != "" && cmd.cardID != "" {
+		settleSubmittedCard(cmd.sessionID, cmd.cardID)
+	}
+	var row *RunNode
+	if latest, rerr := latestRunNode(run.ID, cmd.nodeID, state.Rounds[cmd.nodeID]); rerr == nil && latest != nil {
+		row = latest
+		if _, werr := writeExec(
+			`UPDATE workflow_run_nodes SET status = 'succeeded', output = ?, error = '', finished_at = ? WHERE id = ? AND exec_seq = ? AND status = 'paused'`,
+			cmd.content, now(), row.ID, row.ExecSeq,
+		); werr != nil {
+			slog.Warn("workflow: mark node handed off failed", "node_row", row.ID, "err", werr)
+		}
+	}
+	state.NodeStatuses[cmd.nodeID] = NodeSucceeded
+	e.countNode(state, cmd.nodeID)
+
+	out := nodeOutcome{Status: NodeSucceeded, Output: cmd.content, Routes: filterHandoffRoutes(e.routeLabels(cmd.nodeID), cmd.routes)}
+	if hasOutbound(e.idx, cmd.nodeID) {
+		if end, res := e.takeEdges(run, state, n, row, out); end {
+			e.terminal = &res
+		}
+	}
+	return nil
 }

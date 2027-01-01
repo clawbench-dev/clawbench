@@ -34,6 +34,9 @@ var engineRegistry = struct {
 type runHandle struct {
 	cancel context.CancelFunc
 	done   chan struct{}
+	// cmds 是往调度协程送命令的通道（运行中 / 部分暂停时，回答、提交交接卡、
+	// 现在交接、单节点继续由引擎自己改账本）。见 engine.handleCommand。
+	cmds chan runCommand
 }
 
 // runUnattended 是运行级「无人值守」模式的内存现取值（run id → 当前值）。
@@ -283,7 +286,7 @@ func startRun(run *Run, alreadyRunning bool) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &runHandle{cancel: cancel, done: make(chan struct{})}
+	h := &runHandle{cancel: cancel, done: make(chan struct{}), cmds: make(chan runCommand)}
 	engineRegistry.runs[run.ID] = h
 	engineRegistry.Unlock()
 
@@ -333,7 +336,7 @@ func startRun(run *Run, alreadyRunning bool) {
 			engineRegistry.Unlock()
 			forgetRunUnattended(run.ID)
 		}()
-		executeRun(ctx, run)
+		executeRun(ctx, run, h.cmds)
 	}()
 }
 
@@ -396,9 +399,10 @@ func emitInputOnce(run *Run) bool {
 }
 
 // executeRun 是调度协程主体。
-func executeRun(ctx context.Context, run *Run) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
+func executeRun(ctx context.Context, run *Run, cmds chan runCommand) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	projectPath := runProjectPath(run)
 	e := newEngine(run, projectPath, run.SessionID)
+	e.cmds = cmds
 	e.mu.Lock()
 	e.state = &run.State
 	e.mu.Unlock()
@@ -984,14 +988,29 @@ func AnswerQuestion(runID, nodeID, answer string) (*Run, error) {
 	if run == nil {
 		return nil, errNotFound
 	}
-	if !run.Status.IsResumable() {
+	if !run.Status.IsResumable() && run.Status != RunRunning {
 		return nil, &GraphError{Status: 409, Msg: "run is not waiting for an answer"}
+	}
+	if strings.TrimSpace(answer) == "" {
+		return nil, &GraphError{Status: 400, Msg: "answer is empty"}
 	}
 	if run.State.NodeStatuses[nodeID] != NodePaused {
 		return nil, errRunError("node is not waiting for an answer", nodeID)
 	}
-	if strings.TrimSpace(answer) == "" {
-		return nil, &GraphError{Status: 400, Msg: "answer is empty"}
+	// 运行还在跑（部分暂停：别的分支在跑、这一步停住等你）：账本在引擎手里，
+	// 把回答送进调度协程由它改账本、下一拍拉起这一步。
+	if run.Status == RunRunning {
+		if handled, err := sendRunCommand(run.ID, runCommand{kind: cmdAnswer, nodeID: nodeID, answer: answer}); handled {
+			if err != nil {
+				return nil, err
+			}
+			return getRun(run.ID)
+		}
+		return nil, &GraphError{Status: 409, Msg: "run is not waiting for an answer"}
+	}
+	// 状态刚落到 paused、调度协程还没删登记：这时改库再 startRun 会被空操作挡掉。
+	if engineRegistryHas(run.ID) {
+		return nil, &GraphError{Status: 409, Msg: "运行状态正在变化，请稍后重试"}
 	}
 	if row, _ := latestNodeWithSession(runID, nodeID); row != nil && row.SessionID != "" {
 		emitNodeUser(runProjectPath(run), run.SessionID, row.SessionID, answer)
@@ -1048,7 +1067,12 @@ func SubmitHandoff(sessionID, cardID string) string { //nolint:gocyclo // 一串
 	// 串行化：同一个进程里两次提交（两个标签页 / 双击 / 两个节点会话）不能同时
 	// 读同一份 run.State 再各自写回去。
 	handoffMu.Lock()
-	defer handoffMu.Unlock()
+	unlocked := false
+	defer func() {
+		if !unlocked {
+			handoffMu.Unlock()
+		}
+	}()
 
 	loc, ok := findRunNodeForSession(sessionID)
 	if !ok {
@@ -1077,15 +1101,37 @@ func SubmitHandoff(sessionID, cardID string) string { //nolint:gocyclo // 一串
 		return "这张交接卡已经不对应任何运行了"
 	}
 
-	// 运行还在跑（调度协程活着）：不能抢同一份账本。
-	if engineRegistryHas(run.ID) || run.Status == RunRunning {
+	if run.Status.IsTerminal() {
+		return "这次运行已经结束，要改请重新运行"
+	}
+	if run.State.NodeStatuses[loc.nodeID] != NodePaused {
+		return "这一步不在暂停状态，不能提交交接卡"
+	}
+	// 运行还在跑（部分暂停：别的分支在跑、这一步停住等你）：把提交送进调度
+	// 协程，由引擎自己改账本、判定出边（账本只由它写）。等回复时先放锁——别让
+	// 一条慢命令把其它运行 / 其它节点的交接提交也堵住。
+	if run.Status == RunRunning {
+		handoffMu.Unlock()
+		unlocked = true
+		if handled, err := sendRunCommand(run.ID, runCommand{
+			kind: cmdSubmitHandoff, nodeID: loc.nodeID, content: content, routes: routes,
+			sessionID: sessionID, cardID: cardID,
+		}); handled {
+			if err != nil {
+				return err.Error()
+			}
+			return ""
+		}
 		return "运行还在跑，等它跑完再提交"
 	}
 	if !run.Status.IsResumable() {
 		return "这次运行已经结束，要改请重新运行"
 	}
-	if run.State.NodeStatuses[loc.nodeID] != NodePaused {
-		return "这一步不在暂停状态，不能提交交接卡"
+	// 状态刚落到 paused、调度协程还没来得及删登记（executeRun 收尾与 defer 之间
+	// 的窗口）：这时走 paused 路径会抢到 running 却被 startRun 空操作挡掉，
+	// 运行就永远停在 running 没人调度。回可重试的拒绝。
+	if engineRegistryHas(run.ID) {
+		return "运行状态正在变化，请稍后重试"
 	}
 	return submitHandoffPaused(run, loc.nodeID, *n, content, routes, sessionID, cardID)
 }
@@ -1099,6 +1145,36 @@ func edgeLabel(edge *Edge) string {
 		return edge.Label
 	}
 	return edge.ID
+}
+
+// sendRunCommand 把一条命令送进活着的调度协程，等它的结果（发送与等回复各
+// 最多 5 秒，最坏 10 秒）。
+// 返回 false 表示没有活着的调度协程（调用方走「停着」那套逻辑）。
+func sendRunCommand(runID string, cmd runCommand) (handled bool, err error) {
+	engineRegistry.Lock()
+	h := engineRegistry.runs[runID]
+	engineRegistry.Unlock()
+	if h == nil || h.cmds == nil {
+		return false, nil
+	}
+	reply := make(chan cmdResult, 1)
+	cmd.reply = reply
+	select {
+	case h.cmds <- cmd:
+	case <-h.done:
+		// 调度协程刚收尾（登记还没来得及删）：立刻返回，不白等 5 秒。
+		return true, &GraphError{Status: 409, Msg: "运行状态已变化，请刷新重试"}
+	case <-time.After(5 * time.Second):
+		return true, &GraphError{Status: 409, Msg: "运行状态已变化，请刷新重试"}
+	}
+	select {
+	case res := <-reply:
+		return true, res.err
+	case <-h.done:
+		return true, &GraphError{Status: 409, Msg: "运行状态已变化，请刷新重试"}
+	case <-time.After(5 * time.Second):
+		return true, &GraphError{Status: 409, Msg: "运行状态已变化，请刷新重试"}
+	}
 }
 
 // engineRegistryHas 报告这条运行有没有活着的调度协程。
@@ -1290,9 +1366,6 @@ func ResumeNode(runID, nodeID, execID string) error {
 	if run.Status.IsTerminal() {
 		return &GraphError{Status: 409, Msg: errRunAlreadyFinished}
 	}
-	if engineRegistryHas(run.ID) || run.Status == RunRunning {
-		return &GraphError{Status: 409, Msg: "运行还在跑，等它跑完再继续"}
-	}
 	row, err := findNodeExecRow(runID, nodeID, execID)
 	if err != nil {
 		return err
@@ -1305,6 +1378,18 @@ func ResumeNode(runID, nodeID, execID string) error {
 	}
 	if run.State.NodeStatuses[nodeID] != NodePaused {
 		return errRunError("这一步不在暂停状态，请刷新后再试", nodeID)
+	}
+	// 运行还在跑（部分暂停：别的分支在跑）：送进调度协程，由引擎把这一步放回
+	// pending、下一拍拉起。
+	if run.Status == RunRunning {
+		if handled, serr := sendRunCommand(run.ID, runCommand{kind: cmdResumeNode, nodeID: nodeID}); handled {
+			return serr
+		}
+		return &GraphError{Status: 409, Msg: "运行还在跑，等它跑完再继续"}
+	}
+	// 状态刚落到 paused、调度协程还没删登记：这时改库再 startRun 会被空操作挡掉。
+	if engineRegistryHas(run.ID) {
+		return &GraphError{Status: 409, Msg: "运行状态正在变化，请稍后重试"}
 	}
 	idx := newNodeIndex(run.Snapshot)
 	if _, ok := idx.byID[nodeID]; !ok {
@@ -1347,9 +1432,6 @@ func StartHandoff(runID, nodeID, execID string) error { //nolint:gocyclo // 一�
 	if run.Status.IsTerminal() {
 		return &GraphError{Status: 409, Msg: errRunAlreadyFinished}
 	}
-	if engineRegistryHas(run.ID) || run.Status == RunRunning {
-		return &GraphError{Status: 409, Msg: "运行还在跑，等它跑完再启动交接"}
-	}
 	row, err := findNodeExecRow(runID, nodeID, execID)
 	if err != nil {
 		return err
@@ -1365,6 +1447,18 @@ func StartHandoff(runID, nodeID, execID string) error { //nolint:gocyclo // 一�
 	// 会放行一次注定被 SubmitHandoff 拒绝的催卡轮（白跑一轮、还冲掉原暂停原因）。
 	if run.State.NodeStatuses[nodeID] != NodePaused {
 		return errRunError("这一步不在暂停状态，不能启动交接", nodeID)
+	}
+	// 运行还在跑（部分暂停：别的分支在跑）：送进调度协程，引擎按暂停原因选催卡
+	// 提示词，把这一步放回 pending 让调度拉起（与单节点继续同一条路）。
+	if run.Status == RunRunning {
+		if handled, serr := sendRunCommand(run.ID, runCommand{kind: cmdStartHandoff, nodeID: nodeID}); handled {
+			return serr
+		}
+		return &GraphError{Status: 409, Msg: "运行还在跑，等它跑完再启动交接"}
+	}
+	// 状态刚落到 paused、调度协程还没删登记：这时跑完一轮再提交会被空操作挡掉。
+	if engineRegistryHas(run.ID) {
+		return &GraphError{Status: 409, Msg: "运行状态正在变化，请稍后重试"}
 	}
 	backend := backendForAgent(row.AgentID)
 	if backend == "" {

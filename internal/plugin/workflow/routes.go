@@ -154,6 +154,12 @@ type runSummary struct {
 	// Unattended 是这次运行的模式：true = 无人值守（审批自动通过、提问跳过、
 	// 流转不确认），false = 交互式（每个节点流转前弹确认框）。定时触发默认 true。
 	Unattended bool `json:"unattended"`
+	// Phase 是展示口径（见 RunStatus.Phase）：running 且有节点停住等你处理时是
+	// "waiting"（界面写「部分暂停 · 等你处理」），其余等于 Status。
+	Phase string `json:"phase"`
+	// WaitReason 是 paused 的来源（manual / restart / node）：界面据此说「你点的
+	// 暂停」还是「服务重启被打断」。
+	WaitReason string `json:"waitReason"`
 }
 
 // runDetail 是运行详情；nodes 用 RunNode 自己的 camelCase JSON 标签。
@@ -676,8 +682,10 @@ func handleRunByID(w http.ResponseWriter, r *http.Request) {
 		if run.Status == RunCancelled {
 			pausedCount = 0
 		}
+		summary := toRunSummary(run)
+		summary.Phase = run.Status.Phase(pausedCount)
 		httpx.WriteJSON(w, http.StatusOK, runDetail{
-			runSummary:   toRunSummary(run),
+			runSummary:   summary,
 			Input:        run.Input,
 			Nodes:        nodes,
 			Graph:        run.Snapshot,
@@ -1079,6 +1087,10 @@ func loadOwnedRun(w http.ResponseWriter, r *http.Request, project, id string) (*
 }
 
 func toRunSummary(run *Run) runSummary {
+	pausedCount := 0
+	if run.Status == RunRunning {
+		pausedCount = countPausedNodes(run.State.NodeStatuses)
+	}
 	return runSummary{
 		ID: run.ID, WorkflowID: run.WorkflowID, WorkflowName: run.WorkflowName,
 		SessionID: run.SessionID, Status: string(run.Status), Trigger: run.Trigger,
@@ -1086,6 +1098,8 @@ func toRunSummary(run *Run) runSummary {
 		CurrentNode: run.CurrentNode, Round: run.Round, Error: run.Error,
 		StartedAt: run.StartedAt, FinishedAt: run.FinishedAt,
 		Unattended: run.Unattended,
+		Phase:      run.Status.Phase(pausedCount),
+		WaitReason: run.WaitReason,
 	}
 }
 

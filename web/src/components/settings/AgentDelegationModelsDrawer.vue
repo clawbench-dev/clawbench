@@ -54,16 +54,7 @@
           </button>
           <button
             type="button"
-            class="link-btn delegation-entry__remove"
-            :disabled="saving"
-            :aria-label="t('settings.items.agentDelegationModelRemove')"
-            @click="removeEntry(idx)"
-          >{{ t('settings.items.agentDelegationModelRemove') }}</button>
-        </div>
-        <div class="delegation-entry__test-row">
-          <button
-            type="button"
-            class="link-btn"
+            class="link-btn delegation-entry__test"
             :disabled="saving || testingIdx === idx || !entry.model"
             :data-action="'delegation-model-test'"
             @click="testEntry(idx)"
@@ -73,17 +64,17 @@
               ? t('settings.items.providerTestingConn')
               : t('settings.items.providerTestConn') }}
           </button>
-          <span
-            v-if="testResult(idx)"
-            class="delegation-entry__test-result"
-            :class="testResult(idx)!.ok ? 'is-ok' : 'is-fail'"
-          >
-            <component :is="testResult(idx)!.ok ? CheckCircle2 : AlertCircle" :size="12" />
-            <span>{{ testResult(idx)!.text }}</span>
-          </span>
-          <span v-else-if="!entry.model" class="delegation-entry__test-hint">
-            {{ t('settings.items.agentDelegationModelTestNeedModel') }}
-          </span>
+          <button
+            type="button"
+            class="link-btn delegation-entry__remove"
+            :disabled="saving"
+            :aria-label="t('settings.items.agentDelegationModelRemove')"
+            @click="removeEntry(idx)"
+          >{{ t('settings.items.agentDelegationModelRemove') }}</button>
+        </div>
+        <div v-if="testResult(idx)" class="delegation-entry__test-result" :class="testResult(idx)!.ok ? 'is-ok' : 'is-fail'">
+          <component :is="testResult(idx)!.ok ? CheckCircle2 : AlertCircle" :size="12" />
+          <span>{{ testResult(idx)!.text }}</span>
         </div>
         <textarea
           v-model="entry.prompt"
@@ -128,18 +119,13 @@
     </div>
 
     <template #footer>
-      <span class="delegation-drawer__count">
-        {{ countText }}
-        <span v-if="!allTested" class="delegation-drawer__need-test">
-          {{ t('settings.items.agentDelegationModelNeedTest') }}
-        </span>
-      </span>
+      <span class="delegation-drawer__count">{{ countText }}</span>
       <button type="button" class="fbtn fbtn--lg" @click="emit('close')">{{ t('common.cancel') }}</button>
       <button
         type="button"
         class="fbtn fbtn--lg fbtn-primary"
         data-action="delegation-models-save"
-        :disabled="saving || !dirty || !allTested"
+        :disabled="saving || !dirty"
         @click="save"
       >{{ t('common.save') }}</button>
     </template>
@@ -242,9 +228,6 @@ function testResult(idx: number) {
   const m = draft.value[idx]?.model
   return m ? testResults.value[m] : undefined
 }
-
-/** Every entry that names a model must have passed its test before saving. */
-const allTested = computed(() => draft.value.every(d => !d.model || testResults.value[d.model]?.ok === true))
 
 function providerIdFor(modelId: string): number | null {
   const scoped = /^p(\d+):(.+)$/.exec(modelId)
@@ -521,7 +504,6 @@ async function save() {
   color: var(--text-muted);
 }
 .delegation-entry__remove {
-  flex: none;
   align-self: center;
 }
 .delegation-entry__prompt {
@@ -542,11 +524,9 @@ async function save() {
   outline: none;
   border-color: var(--accent-color);
 }
-.delegation-entry__test-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex-wrap: wrap;
+.delegation-entry__test,
+.delegation-entry__remove {
+  flex: none;
 }
 .delegation-entry__spin {
   animation: delegation-spin 1s linear infinite;
@@ -567,14 +547,6 @@ async function save() {
 }
 .delegation-entry__test-result.is-fail {
   color: var(--color-red);
-}
-.delegation-entry__test-hint {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-}
-.delegation-drawer__need-test {
-  margin-left: var(--space-3);
-  color: var(--color-yellow, var(--text-muted));
 }
 .delegation-entry__effort-row {
   display: flex;

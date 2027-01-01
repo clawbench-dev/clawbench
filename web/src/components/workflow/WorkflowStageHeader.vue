@@ -126,7 +126,7 @@
           data-action="workflow-run-pause"
           :disabled="ctlBusy"
           @click="doPause"
-        >{{ t('workflow.run.pause') }}</button>
+        >{{ pauseLabel }}</button>
         <button
           v-if="isOverview && showCancel"
           type="button"
@@ -143,7 +143,7 @@
       v-if="isOverview"
       class="wf-stage-status"
       data-role="workflow-statusbar"
-      :data-tone="runStatusTone(run.status)"
+      :data-tone="runStatusTone(phase)"
     >
       <span class="wf-run-dot" :class="{ pulse: isWaiting }"></span>
       <span class="wf-run-status-text">{{ statusLabel }}</span>
@@ -218,7 +218,9 @@ import { buildRunStages, displayNodeStatus, latestExecOf, waitingNodes, type Sta
 import {
   cancelRun,
   computeProgress,
+  runPhase,
   pauseRun,
+  resumeNode,
   resumeRun,
   runStatusKey,
   runStatusTone,
@@ -246,7 +248,10 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const toast = useToast()
 const TAG = 'WorkflowStageHeader'
-const nodeActionBusy = ref(false)
+const handoffBusy = ref(false)
+const resumeStepBusy = ref(false)
+/** 任一节点动作在跑：两颗按钮互锁（但各自的文案不串台）。 */
+const nodeActionBusy = computed(() => handoffBusy.value || resumeStepBusy.value)
 const ctlBusy = ref(false)
 
 const isOverview = computed(() => !props.viewed)
@@ -343,7 +348,9 @@ function loopText(l: StageLoop): string {
 
 // ── 第二行：整条运行的状态 ──
 
-const statusLabel = computed(() => t(`workflow.status.${runStatusKey(props.run.status)}`))
+/** 展示状态（waiting = 还在跑但有节点停住等你处理 → 「部分暂停 · 等你处理」）。 */
+const phase = computed(() => runPhase(props.run))
+const statusLabel = computed(() => t(`workflow.status.${runStatusKey(phase.value)}`))
 const progress = computed(() => computeProgress(props.run))
 const breakdownText = computed(() => {
   // 已取消的运行不把残留的 paused 节点算成「已暂停」（它不再催你），并进「待执行」。
@@ -390,6 +397,9 @@ const hint = computed(() => {
   if (props.run.status === 'cancelled') return t('workflow.run.cancelledHint')
   if (viewedStatus.value === 'paused') {
     const err = pauseReasonText(viewedExec.value?.error, t).text.replace(/\s+/g, ' ').trim()
+    if (phase.value === 'waiting') {
+      return err ? t('workflow.run.stageWaitingRunningHint', { reason: err }) : t('workflow.run.stageWaitingRunningHintNoReason')
+    }
     return err ? t('workflow.run.stageStoppedHint', { reason: err }) : t('workflow.run.stageWaitingHint')
   }
   if (currentNowId.value && currentNowId.value !== viewedNode.value.nodeId) {
@@ -402,22 +412,52 @@ const hintTone = computed(() => (viewedStatus.value === 'paused' || isWaiting.va
 // ── 命令组：整条运行的动作（两种视图都在头部） ──
 
 const showPause = computed(() => props.run.status === 'running')
+/** 部分暂停（还在跑）时这颗按钮写「全部暂停」：它会把在跑的分支也停掉。 */
+const pauseLabel = computed(() => (phase.value === 'waiting' ? t('workflow.run.pauseAll') : t('workflow.run.pause')))
 /** 停着能继续：暂停 / 取消都给「继续」（取消只是不显示等待样式）。 */
 const showResume = computed(() => props.run.status === 'paused' || props.run.status === 'cancelled')
 const showCancel = computed(() => props.run.status === 'running' || props.run.status === 'pending' || props.run.status === 'paused')
-/** 节点视图、正在看的那一步已暂停且运行没在跑：给「现在交接」。 */
+/** 节点视图、正在看的那一步已暂停：停着或部分暂停（别的分支在跑）都给「现在交接」。 */
 const canStartHandoff = computed(
-  () => !isOverview.value && viewedStatus.value === 'paused' && props.run.status !== 'running' && !!viewedExec.value,
+  () =>
+    !isOverview.value &&
+    viewedStatus.value === 'paused' &&
+    (props.run.status !== 'running' || phase.value === 'waiting') &&
+    !!viewedExec.value,
+)
+/** 节点视图、这一步停住且别的分支还在跑（部分暂停）：可以「继续这一步」。 */
+const canResumeStep = computed(
+  () =>
+    !isOverview.value &&
+    viewedStatus.value === 'paused' &&
+    phase.value === 'waiting' &&
+    !!viewedExec.value,
 )
 const hasCommands = computed(
-  () => showPause.value || showResume.value || showCancel.value || canStartHandoff.value,
+  () => showPause.value || showResume.value || showCancel.value || canStartHandoff.value || canResumeStep.value,
 )
+
+async function onResumeStep() {
+  const r = props.run
+  const exec = viewedExec.value
+  if (!r || !exec || nodeActionBusy.value) return
+  resumeStepBusy.value = true
+  try {
+    await resumeNode(r.id, viewedNode.value.nodeId, exec.id || '')
+    emit('refresh')
+  } catch (err) {
+    appLog.w(TAG, 'resume step failed', err)
+    toast.show(t('workflow.run.resumeStepFailed'), { type: 'error', icon: 'error', duration: 3000 })
+  } finally {
+    resumeStepBusy.value = false
+  }
+}
 
 async function onStartHandoff() {
   const r = props.run
   const exec = viewedExec.value
   if (!r || !exec || nodeActionBusy.value) return
-  nodeActionBusy.value = true
+  handoffBusy.value = true
   try {
     await startHandoff(r.id, viewedNode.value.nodeId, exec.id || '')
     toast.show(t('workflow.run.startHandoff'))
@@ -425,7 +465,7 @@ async function onStartHandoff() {
     appLog.w(TAG, 'start handoff failed', err)
     toast.show(t('workflow.run.startHandoffFailed'), { type: 'error', icon: 'error', duration: 3000 })
   } finally {
-    nodeActionBusy.value = false
+    handoffBusy.value = false
   }
 }
 

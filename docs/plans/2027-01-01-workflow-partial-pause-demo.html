@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>工作流：「部分暂停」与「已暂停」（示意）</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --bg-soft: #f6f7f9;
+    --bg-hover: #f1f2f5;
+    --border: #e4e6eb;
+    --border-strong: #c9cdd4;
+    --text: #1f2329;
+    --text-muted: #8a9099;
+    --accent: #458588;
+    --accent-soft: rgba(69, 133, 136, 0.12);
+    --ok: #2f9e44;
+    --ok-soft: rgba(47, 158, 68, 0.1);
+    --warn: #e08a00;
+    --warn-soft: rgba(224, 138, 0, 0.12);
+    --danger: #d33;
+    --danger-soft: rgba(221, 51, 51, 0.1);
+    --radius: 10px;
+    font-size: 14px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1d2021;
+      --bg-soft: #282828;
+      --bg-hover: #32302f;
+      --border: #3c3836;
+      --border-strong: #504945;
+      --text: #ebdbb2;
+      --text-muted: #a89984;
+      --accent: #83a598;
+      --accent-soft: rgba(131, 165, 152, 0.18);
+      --ok: #b8bb26;
+      --ok-soft: rgba(184, 187, 38, 0.14);
+      --warn: #fabd2f;
+      --warn-soft: rgba(250, 189, 47, 0.16);
+      --danger: #fb4934;
+      --danger-soft: rgba(251, 73, 52, 0.16);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 28px 20px 56px;
+    background: var(--bg-soft); color: var(--text);
+    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  main { max-width: 980px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  .sub { color: var(--text-muted); font-size: 13px; margin: 0 0 22px; }
+  .sub b { color: var(--text); }
+
+  .board {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 14px;
+    overflow: hidden; margin-bottom: 22px; box-shadow: 0 1px 2px rgba(0,0,0,.04);
+  }
+  .board-title {
+    display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+    padding: 12px 16px 10px; border-bottom: 1px solid var(--border);
+  }
+  .board-title b { font-size: 14px; }
+  .board-title span { color: var(--text-muted); font-size: 12.5px; }
+  .tag {
+    display: inline-block; font-size: 11px; font-weight: 500; border-radius: 999px;
+    padding: 1px 8px; background: var(--bg-soft); color: var(--text-muted); border: 1px solid var(--border);
+  }
+  .tag.warn { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); }
+  .tag.ok { color: var(--ok); border-color: var(--ok); background: var(--ok-soft); }
+  .tag.accent { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+
+  /* ── 头部通用（与 WorkflowStageHeader 同款） ── */
+  .head { display: flex; flex-direction: column; gap: 8px; padding: 10px 18px 12px; border-bottom: 1px solid var(--border); }
+  .head-nav { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .stepper { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; padding: 2px 0; }
+  .stepper::-webkit-scrollbar { display: none; }
+  .col { flex: none; display: flex; align-items: center; gap: 2px; padding: 0 2px; }
+  .col + .col::before { content: ''; width: 14px; height: 1px; margin-right: 2px; background: var(--border-strong); flex: none; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 10px; border-radius: 999px;
+    border: 1px solid transparent; background: transparent; color: var(--text-muted);
+    font-size: 12.5px; white-space: nowrap;
+  }
+  .chip .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--border-strong); }
+  .chip[data-status="succeeded"] { color: var(--text); }
+  .chip[data-status="succeeded"] .dot { background: var(--ok); }
+  .chip[data-status="running"], .chip[data-status="paused"] {
+    color: var(--warn); font-weight: 500; background: color-mix(in srgb, var(--warn) 12%, var(--bg));
+  }
+  .chip[data-status="running"] .dot, .chip[data-status="paused"] .dot { background: var(--warn); }
+  .chip[data-status="paused"] { animation: breathe 1.2s ease-in-out infinite; }
+  @keyframes breathe {
+    0%, 100% { background-color: color-mix(in srgb, var(--warn) 12%, var(--bg)); border-color: transparent; }
+    50% { background-color: color-mix(in srgb, var(--warn) 30%, var(--bg)); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+  }
+  .chip[data-status="cancelled"] { color: var(--text-muted); }
+  .chip[data-status="cancelled"] .dot { background: var(--text-muted); }
+  .chip[data-status="pending"] { opacity: .55; }
+  .chip[data-status="pending"] .dot { background: transparent; border: 1px solid var(--border-strong); }
+  .chip.is-viewed { outline: 1.5px solid var(--accent); }
+
+  .head-actions { flex: none; display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+  .fbtn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 24px; padding: 0 12px;
+    border-radius: 12px; border: 1px solid color-mix(in srgb, var(--text-muted) 40%, transparent);
+    background: var(--bg-soft); color: var(--text); font-size: 12.5px; font-weight: 500; white-space: nowrap;
+  }
+  .fbtn.primary { border-color: var(--accent); background: var(--accent); color: #fff; }
+  .fbtn.warn { border-color: var(--warn); background: var(--warn-soft); color: var(--warn); }
+  .fbtn.danger { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
+  .fbtn.ghost { border-color: var(--border-strong); background: var(--bg); color: var(--text-muted); }
+
+  .head-status {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 5px;
+    font-size: 12px; color: var(--text-muted); min-width: 0;
+  }
+  .head-status .sdot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); flex: none; }
+  .head-status .st { font-weight: 500; color: var(--text); }
+  .head-status[data-tone="running"] .sdot, .head-status[data-tone="waiting"] .sdot { background: var(--warn); }
+  .head-status[data-tone="running"] .st, .head-status[data-tone="waiting"] .st { color: var(--warn); }
+  .head-status[data-tone="waiting"] .sdot { animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .head-status[data-tone="ok"] .sdot { background: var(--ok); }
+  .head-status[data-tone="ok"] .st { color: var(--ok); }
+
+  .head-hint {
+    display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px; border-radius: 6px;
+    background: var(--bg-soft); color: var(--text-muted); font-size: 12px; line-height: 1.5;
+  }
+  .head-hint.waiting { background: var(--warn-soft); color: var(--text); }
+  .head-hint .ico { flex: none; margin-top: 1px; color: var(--warn); }
+  .head-hint .txt { flex: 1; min-width: 0; }
+
+  /* ── 会话列表行 ── */
+  .rows { padding: 10px 16px 14px; display: flex; flex-direction: column; gap: 6px; }
+  .srow {
+    display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+    border: 1px solid var(--border); border-radius: 8px; background: var(--bg);
+    border-left: 3px solid transparent;
+  }
+  .srow.waiting { border-left-color: var(--warn); }
+  .srow .name { font-weight: 500; }
+  .srow .meta { color: var(--text-muted); font-size: 12px; margin-left: auto; }
+  .srow .meta.warn { color: var(--warn); }
+
+  /* ── 对照表 ── */
+  .classify { padding: 0 16px 16px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--text-muted); font-weight: 500; font-size: 12px; }
+  td.y { color: var(--ok); font-weight: 600; }
+  td.n { color: var(--danger); font-weight: 600; }
+  td.new { color: var(--accent); font-weight: 600; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: var(--text-muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>工作流：「部分暂停」与「已暂停」区分开</h1>
+  <p class="sub">示意原型 · 一句话规则：<b>整条停着 = 「已暂停」（我停的）；跑着有一步停住 = 「部分暂停 · 等你处理」（在跑的照跑，停住那一步也能处理）</b>。两种状态不再共用一个词，能做的事也不再一样。</p>
+
+  <!-- 1. 部分暂停 -->
+  <section class="board">
+    <div class="board-title">
+      <b>① 部分暂停 · 等你处理</b>
+      <span>运行还在跑（另一条分支执行中），这一步停住了等你</span>
+      <span class="tag warn">新状态</span>
+    </div>
+    <div class="head">
+      <div class="head-nav">
+        <div class="stepper">
+          <div class="col"><span class="chip" data-status="succeeded"><span class="dot"></span>起草</span></div>
+          <div class="col"><span class="chip" data-status="paused"><span class="dot"></span>评审</span></div>
+          <div class="col"><span class="chip" data-status="running"><span class="dot"></span>改写</span></div>
+          <div class="col"><span class="chip" data-status="pending"><span class="dot"></span>发布</span></div>
+        </div>
+        <div class="head-actions">
+          <button class="fbtn warn">全部暂停</button>
+          <button class="fbtn danger">取消运行</button>
+        </div>
+      </div>
+      <div class="head-status" data-tone="waiting">
+        <span class="sdot"></span><span class="st">部分暂停 · 等你处理</span>
+        <span>· 第 1 轮</span>
+        <span>· 成功 1 · 跳过 0 · 已暂停 1 · 待执行 1</span>
+      </div>
+      <div class="head-hint waiting">
+        <span class="ico">ⓘ</span>
+        <span class="txt">需要处理：评审：还没写出交接卡。点阶段条那一格进去处理</span>
+      </div>
+    </div>
+    <div class="rows">
+      <div class="srow waiting">
+        <span class="name">写一段关于春天的长文</span>
+        <span class="meta warn">部分暂停 · 等你处理（1 个节点：还没写出交接卡）</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. 已暂停 -->
+  <section class="board">
+    <div class="board-title">
+      <b>② 已暂停（我点的）</b>
+      <span>整条停着，没有任何节点在跑；「继续」把所有没完成的都拉起来</span>
+      <span class="tag accent">已有</span>
+    </div>
+    <div class="head">
+      <div class="head-nav">
+        <div class="stepper">
+          <div class="col"><span class="chip" data-status="succeeded"><span class="dot"></span>起草</span></div>
+          <div class="col"><span class="chip" data-status="paused"><span class="dot"></span>评审</span></div>
+          <div class="col"><span class="chip" data-status="paused"><span class="dot"></span>改写</span></div>
+          <div class="col"><span class="chip" data-status="pending"><span class="dot"></span>发布</span></div>
+        </div>
+        <div class="head-actions">
+          <button class="fbtn primary">继续</button>
+          <button class="fbtn danger">取消运行</button>
+        </div>
+      </div>
+      <div class="head-status" data-tone="waiting">
+        <span class="sdot"></span><span class="st">已暂停</span>
+        <span>· 第 1 轮</span>
+        <span>· 成功 1 · 跳过 0 · 已暂停 2 · 待执行 1</span>
+      </div>
+      <div class="head-hint waiting">
+        <span class="ico">ⓘ</span>
+        <span class="txt">本次运行已手动暂停，点「继续」可继续运行。</span>
+      </div>
+    </div>
+    <div class="rows">
+      <div class="srow">
+        <span class="name">写一段关于春天的长文</span>
+        <span class="meta">已暂停 · 评审（已暂停（你点的））</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. 已取消 -->
+  <section class="board">
+    <div class="board-title">
+      <b>③ 已取消（停着但不再催你）</b>
+      <span>上一轮已定：不显示等你处理，点「继续」可以接着跑</span>
+      <span class="tag">已有</span>
+    </div>
+    <div class="head">
+      <div class="head-nav">
+        <div class="stepper">
+          <div class="col"><span class="chip" data-status="succeeded"><span class="dot"></span>起草</span></div>
+          <div class="col"><span class="chip" data-status="cancelled"><span class="dot"></span>评审</span></div>
+          <div class="col"><span class="chip" data-status="pending"><span class="dot"></span>发布</span></div>
+        </div>
+        <div class="head-actions">
+          <button class="fbtn primary">继续</button>
+        </div>
+      </div>
+      <div class="head-status" data-tone="muted">
+        <span class="sdot"></span><span class="st">已取消</span>
+        <span>· 成功 1 · 跳过 0 · 已暂停 0 · 待执行 2</span>
+      </div>
+      <div class="head-hint">
+        <span class="ico">ⓘ</span>
+        <span class="txt">本次运行已取消，点「继续」可以接着跑。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. 能力对照 -->
+  <section class="board">
+    <div class="board-title">
+      <b>④ 三种状态能做什么</b>
+      <span>蓝色 = 这次新放开的能力</span>
+    </div>
+    <div class="classify">
+      <table>
+        <thead>
+          <tr><th>动作</th><th>部分暂停 · 等你处理</th><th>已暂停</th><th>已取消</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>回答节点提问</td><td class="new">✓ 新放开</td><td class="y">✓</td><td class="y">✓</td></tr>
+          <tr><td>提交交接卡「提交到下一步」</td><td class="new">✓ 新放开</td><td class="y">✓</td><td class="y">✓</td></tr>
+          <tr><td>现在交接</td><td class="new">✓ 新放开</td><td class="y">✓</td><td class="n">✗</td></tr>
+          <tr><td>单节点继续</td><td class="new">✓ 新放开</td><td class="y">✓</td><td class="y">✓</td></tr>
+          <tr><td>整条「继续」</td><td class="n">✗（还在跑，没有可继续的）</td><td class="y">✓</td><td class="y">✓</td></tr>
+          <tr><td>全部暂停</td><td class="y">✓（把在跑的也停掉）</td><td>—</td><td>—</td></tr>
+          <tr><td>取消运行</td><td class="y">✓</td><td class="y">✓</td><td>—（空操作）</td></tr>
+        </tbody>
+      </table>
+      <p class="note" style="color:var(--text-muted);font-size:12px;margin-top:10px">
+        部分暂停时运行确实在跑（另一条分支执行中），所以不能「整条继续」——要么处理停住的那一步，要么「全部暂停」把在跑的也停掉再继续。
+      </p>
+    </div>
+  </section>
+
+  <!-- 5. 数据口径 -->
+  <section class="board">
+    <div class="board-title">
+      <b>⑤ 数据口径</b>
+      <span>不新增数据库枚举；服务端算一个派生展示状态 <code>phase</code> 下发给前后端</span>
+    </div>
+    <div class="classify">
+      <table>
+        <thead><tr><th>数据库 status</th><th>pausedCount</th><th>phase（派生）</th><th>状态词</th></tr></thead>
+        <tbody>
+          <tr><td><code>running</code></td><td>0</td><td><code>running</code></td><td>运行中</td></tr>
+          <tr><td><code>running</code></td><td>&gt;0</td><td><code>waiting</code></td><td>部分暂停 · 等你处理</td></tr>
+          <tr><td><code>paused</code></td><td>—</td><td><code>paused</code></td><td>已暂停</td></tr>
+          <tr><td><code>cancelled</code></td><td>0</td><td><code>cancelled</code></td><td>已取消</td></tr>
+          <tr><td><code>pending</code> / <code>succeeded</code></td><td>—</td><td>原值</td><td>待开始 / 已完成</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+</body>
+</html>

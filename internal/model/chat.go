@@ -300,6 +300,11 @@ type WorkflowRunBrief struct {
 	ID         string `json:"id"`
 	WorkflowID string `json:"workflowId"`
 	Status     string `json:"status"`
+	// Phase 是展示口径：running 且有节点停住等你处理时是 waiting（界面写
+	// 「部分暂停 · 等你处理」），其余等于 Status。
+	Phase string `json:"phase"`
+	// WaitReason 是 paused 的来源（manual / restart / node）。
+	WaitReason string `json:"waitReason,omitempty"`
 	Round      int    `json:"round"`
 	// PausedCount 是停在「已暂停、等你处理」的节点数（运行并行时仍是 running）。
 	PausedCount int                    `json:"pausedCount,omitempty"`

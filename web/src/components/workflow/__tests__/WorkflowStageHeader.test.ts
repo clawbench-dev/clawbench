@@ -259,6 +259,36 @@ describe('WorkflowStageHeader', () => {
   })
 
   // 取消只是「停着能继续」：命令组给「继续」，不给「取消」（已经取消了）。
+  // 部分暂停（运行还在跑、有节点停住等你处理）：状态词是「部分暂停 · 等你处理」，
+  // 「暂停」按钮改叫「全部暂停」（它会把在跑的分支也停掉），不给整条「继续」。
+  it('labels a partially paused run as waiting and renames the pause button', () => {
+    const w = mount(WorkflowStageHeader, {
+      props: { run: makeRun({ status: 'running', pausedCount: 1, phase: 'waiting' }), viewed: null },
+    })
+    expect(w.find('.wf-run-status-text').text()).toBe('workflow.status.waiting')
+    const pause = w.find('[data-action="workflow-run-pause"]')
+    expect(pause.exists()).toBe(true)
+    expect(pause.text()).toBe('workflow.run.pauseAll')
+    expect(w.find('[data-action="workflow-run-resume"]').exists()).toBe(false)
+    expect(w.find('[data-action="workflow-run-cancel"]').exists()).toBe(true)
+    // 状态点要呼吸：data-tone 按 phase（waiting）走，不是按 status（running）。
+    const bar = w.find('[data-role="workflow-statusbar"]')
+    expect(bar.attributes('data-tone')).toBe('waiting')
+    expect(bar.find('.wf-run-dot').classes()).toContain('pulse')
+    w.unmount()
+  })
+
+  // 部分暂停的节点视图：这一步停住、别的分支还在跑 → 给「现在交接」与「继续这一步」。
+  it('offers handoff and resume-step in the node view while other branches still run', () => {
+    const w = mountHeader(
+      makeRun({ status: 'running', pausedCount: 1, phase: 'waiting' }),
+      { nodeId: 'n3', name: '评审·文风', execId: 'x3', sessionId: 's-n3' },
+    )
+    expect(w.find('[data-action="workflow-start-handoff"]').exists()).toBe(true)
+    expect(w.find('[data-action="workflow-resume-step"]').exists()).toBe(true)
+    w.unmount()
+  })
+
   it('offers resume on a cancelled run too, and no cancel button', () => {
     const w = mount(WorkflowStageHeader, { props: { run: makeRun({ status: 'cancelled' }), viewed: null } })
     expect(w.find('[data-action="workflow-run-resume"]').exists()).toBe(true)

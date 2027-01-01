@@ -156,6 +156,10 @@ type RunState struct {
 	// ResumeDetail 是续跑时随原因带的一句补充（目前只有「交接卡格式不对：<原因>」
 	// 里的 <原因>，喂给 handoffRepairNudgeText），与 Resume 配对、启动时一起消费。
 	ResumeDetail map[string]string `json:"resumeDetail,omitempty"`
+	// AutoSubmitHandoff 标记某节点这一轮出卡后自动提交（不等「交接前问我」）：
+	// 运行中（部分暂停）点「现在交接」时置上，那一轮结束时消费掉（出卡 → 提交，
+	// 没出卡 → 清掉，别留到下一次）。
+	AutoSubmitHandoff map[string]bool `json:"autoSubmitHandoff,omitempty"`
 }
 
 func (s *RunState) ensure() {
@@ -182,6 +186,9 @@ func (s *RunState) ensure() {
 	}
 	if s.ResumeDetail == nil {
 		s.ResumeDetail = map[string]string{}
+	}
+	if s.AutoSubmitHandoff == nil {
+		s.AutoSubmitHandoff = map[string]bool{}
 	}
 }
 

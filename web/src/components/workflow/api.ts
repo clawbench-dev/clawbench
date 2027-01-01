@@ -141,6 +141,8 @@ export interface WorkflowRun {
   projectId: number
   input: string
   status: RunStatus
+  /** 展示口径（服务端派生）：running 且有节点停住等你处理时是 waiting（「部分暂停 · 等你处理」），其余等于 status。 */
+  phase?: string
   /** 暂停来源：manual（用户点了暂停）/ restart（服务重启打断）/ node（某个节点停住等你处理）。 */
   waitReason: string
   trigger: string
@@ -503,6 +505,17 @@ export async function startHandoff(runId: string, nodeId: string, execId = ''): 
 
 // ───────────────────────────── 运行状态展示 ─────────────────────────────
 
+/**
+ * 运行的展示状态：服务端下发 `phase`（waiting = 还在跑但有节点停住等你处理），
+ * 没下发时（老数据 / 测试夹具）按 status + pausedCount 现算一份，口径与后端一致。
+ */
+export function runPhase(run: Pick<WorkflowRun, 'status' | 'phase' | 'pausedCount'> | null | undefined): string {
+  if (!run) return ''
+  if (run.phase) return run.phase
+  if (run.status === 'running' && (run.pausedCount ?? 0) > 0) return 'waiting'
+  return run.status
+}
+
 /** 状态 → i18n key（`workflow.status.<key>`）。列表行与状态条共用。 */
 export function runStatusKey(status: RunStatus | NodeStatus | string): string {
   switch (status) {
@@ -510,6 +523,8 @@ export function runStatusKey(status: RunStatus | NodeStatus | string): string {
       return 'pending'
     case 'running':
       return 'running'
+    case 'waiting':
+      return 'waiting'
     case 'paused':
       return 'paused'
     case 'succeeded':
@@ -528,6 +543,7 @@ export function runStatusTone(status: RunStatus | NodeStatus | string): 'running
   switch (status) {
     case 'running':
       return 'running'
+    case 'waiting':
     case 'paused':
       return 'waiting'
     case 'succeeded':

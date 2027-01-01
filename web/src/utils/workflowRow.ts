@@ -25,6 +25,10 @@ export interface WorkflowRunBrief {
   id: string
   workflowId: string
   status: string
+  /** 展示口径：waiting = 还在跑但有节点停住等你处理（「部分暂停 · 等你处理」）。 */
+  phase?: string
+  /** 暂停来源（manual / restart / node）。 */
+  waitReason?: string
   round: number
   /** 停在「已暂停、等你处理」的节点数（运行并行时仍是 running）。 */
   pausedCount?: number
@@ -46,7 +50,9 @@ export function isWorkflowSessionType(sessionType?: string | null): boolean {
  */
 export function workflowRowRunState(run?: WorkflowRunBrief | null): { running: boolean; waiting: boolean } {
   const status = run?.status
-  if ((run?.pausedCount ?? 0) > 0 || status === 'paused') return { running: true, waiting: true }
+  // phase === 'waiting' 与 pausedCount > 0 是同一件事的两种写法（后端两者都给；
+  // 只给 phase 的来源也要能判对）。
+  if (run?.phase === 'waiting' || (run?.pausedCount ?? 0) > 0 || status === 'paused') return { running: true, waiting: true }
   if (status === 'running') return { running: true, waiting: false }
   return { running: false, waiting: false }
 }
@@ -68,14 +74,20 @@ export function workflowRowStatusText(
   if (!run) return ''
   // 已取消的运行停着但不再催你：不拼「N 个已暂停」。
   const paused = run.status === 'cancelled' ? [] : (run.nodes || []).filter((n) => n.status === 'paused')
-  const base = t(`workflow.status.${run.status === 'paused' ? 'paused' : run.status === 'running' ? 'running' : run.status}`)
+  const waiting = run.phase === 'waiting' || (run.status === 'running' && (run.pausedCount ?? 0) > 0)
+  const base = waiting
+    ? t('workflow.status.waiting')
+    : t(`workflow.status.${run.status === 'paused' ? 'paused' : run.status === 'running' ? 'running' : run.status}`)
   if (paused.length === 0) return base
   const first = paused[0]
   const reasonText = pauseReasonText(first.error, t).text
   const reason = reasonText ? `（${reasonText}）` : ''
-  const head = t('workflow.run.pausedCount', { n: paused.length })
-  if (run.status === 'running') {
-    return `${t('workflow.status.running')} · ${head}${paused.length === 1 ? reason : ''}`
+  if (waiting) {
+    // 部分暂停：状态词本身就是「部分暂停 · 等你处理」，后面跟节点数（单个带原因）。
+    // 不再拼「N 个已暂停」——「已暂停」是整条运行停着的那个词，拼在一起会混。
+    return paused.length === 1
+      ? `${base}（${first.nodeName || first.nodeId}：${reasonText || t('workflow.status.paused')}）`
+      : `${base}（${t('workflow.run.pausedCount', { n: paused.length })}）`
   }
   return paused.length === 1
     ? `${base} · ${first.nodeName || first.nodeId}${reason}`
