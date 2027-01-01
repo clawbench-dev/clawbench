@@ -26,7 +26,7 @@
 
     <button
       v-if="showSettingsAction && !running && !waiting"
-      class="meeting-text-btn"
+      class="text-btn"
       type="button"
       data-action="meeting-artifact-settings"
       @click="openSettings"
@@ -35,7 +35,7 @@
     </button>
     <button
       v-if="running || waiting"
-      class="meeting-text-btn"
+      class="text-btn"
       type="button"
       data-action="meeting-artifact-cancel"
       @click="emit('cancel')"
@@ -44,7 +44,7 @@
     </button>
     <button
       v-else
-      class="meeting-text-btn"
+      class="text-btn"
       type="button"
       :disabled="Boolean(blocked)"
       data-action="meeting-artifact-regenerate"
@@ -73,7 +73,6 @@ import { computed, inject } from 'vue'
 import { useI18n } from 'vue-i18n'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { setPendingSettingsCategory } from '@/composables/useSettingsNavigation'
-import '@/assets/meeting-text-btn.css'
 import type {
   MeetingArtifactKind,
   MeetingArtifactState,

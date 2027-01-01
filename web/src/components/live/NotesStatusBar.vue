@@ -12,7 +12,7 @@
     </span>
     <button
       v-if="showRetry"
-      class="meeting-text-btn notes-status__action"
+      class="text-btn notes-status__action"
       type="button"
       data-role="notes-retry-mic"
       @click="emit('retry')"

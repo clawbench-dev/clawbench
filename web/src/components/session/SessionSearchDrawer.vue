@@ -13,7 +13,7 @@
       <template v-if="!selectedSession">
         <Search :size="16" class="bs-header-icon" />
         <span class="bs-header-title">{{ t('sessionSearch.title') }}</span>
-        <button class="acp-resume-header-btn" @click.stop="emit('open-acp-sessions')" :title="t('sessionSearch.loadExternalSession')">
+        <button class="text-btn text-btn--secondary acp-resume-header-btn" @click.stop="emit('open-acp-sessions')" :title="t('sessionSearch.loadExternalSession')">
           <Import :size="13" />
           <span>{{ t('sessionSearch.loadExternalSession') }}</span>
         </button>
@@ -1251,30 +1251,13 @@ defineExpose({ focusSearchInput })
   .detail-back-btn:hover {
     background: rgba(0, 102, 204, 0.1);
   }
-
-  .acp-resume-header-btn:hover {
-    background: rgba(0, 102, 204, 0.1);
-    color: var(--accent-color, #4a90d9);
-  }
 }
 
-/* ACP "load external session" button — right side of the search header */
+/* ACP "load external session" button — right side of the search header. Shape
+   and colours come from the shared `.text-btn` / `--secondary`; only the
+   trailing-edge pin is local. */
 .acp-resume-header-btn {
-  height: calc(26 * var(--dp));
-  padding: 0 var(--space-4);
-  border: none;
-  background: none;
-  color: var(--text-secondary, #495057);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-sm);
-  transition: background var(--duration-base), color var(--duration-base);
   margin-left: auto;
-  flex-shrink: 0;
-  white-space: nowrap;
 }
 
 /* Higher specificity than .bs-header-title so flex:1 reliably wins, keeping the

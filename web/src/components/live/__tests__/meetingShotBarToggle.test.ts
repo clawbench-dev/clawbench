@@ -8,14 +8,15 @@ import { readWebFile } from '@/testUtils/readWebFile'
  *
  * The live toggle used to carry `meeting-link` — a class that only exists in
  * MeetingDetail's scoped block — so nothing styled it and the browser's filled
- * rectangle appeared next to the muted text. The shape now lives once in
- * `assets/meeting-text-btn.css` and both buttons wear it; this pins the parity
- * so the two cannot drift back apart.
+ * rectangle appeared next to the muted text. The shape is now the shared
+ * `.text-btn` in `css/components.css` (the meeting pages' own stylesheet is
+ * gone) and every caller wears it; this pins the parity so the two cannot
+ * drift back apart.
  *
  * jsdom applies no stylesheets, so the checks are at the source.
  */
 
-const SHARED = 'src/assets/meeting-text-btn.css'
+const SHARED = 'css/components.css'
 const shared = readWebFile(SHARED)
 
 function sourceOf(rel: string): string {
@@ -27,7 +28,7 @@ const stage = sourceOf('src/components/live/MeetingStage.vue')
 
 describe('meeting text button is one shared shape', () => {
   it('holds the shape in the shared sheet, keyed to the interface scale', () => {
-    expect(shared).toContain('.meeting-text-btn {')
+    expect(shared).toContain('.text-btn {')
     expect(shared).toContain('height: calc(26 * var(--dp))')
     expect(shared).toContain('color: var(--accent-color)')
     expect(shared).toContain('background: transparent')
@@ -36,15 +37,14 @@ describe('meeting text button is one shared shape', () => {
     expect(shared).toContain('background: var(--bg-hover)')
   })
 
-  it('is worn by both callers, which both import the sheet', () => {
+  it('is worn by both callers (the shared sheet is global)', () => {
     for (const [name, src] of [
       ['MeetingArtifactBar.vue', artifactBar],
       ['MeetingStage.vue', stage],
     ] as const) {
-      expect(src, `${name} must import the shared sheet`).toContain(
-        "import '@/assets/meeting-text-btn.css'",
-      )
-      expect(src, `${name} must wear the shared class`).toContain('meeting-text-btn')
+      expect(src, `${name} must wear the shared class`).toContain('text-btn')
+      // The per-page sheet is gone — a local copy would fork the shape again.
+      expect(src, `${name} must not import the removed meeting sheet`).not.toContain('meeting-text-btn.css')
     }
   })
 

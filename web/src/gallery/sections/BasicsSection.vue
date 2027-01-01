@@ -57,6 +57,23 @@
     </DemoCard>
 
     <DemoCard
+      title="纯文字动作 .text-btn / .link-btn"
+      file="web/css/components.css"
+      desc="没有边框和底色的文字按钮，两种：.text-btn 是一行状态条里的词级动作（26dp 高、主题色字），--secondary 是灰字款；.link-btn 是设置行 / 列表行里的内联动作（下划线文字 + 可选图标）。药丸会喊的地方用它。"
+      code="<button class=&quot;text-btn&quot;>重新识别</button>
+<button class=&quot;text-btn text-btn--secondary&quot;>加载外部会话</button>
+<button class=&quot;link-btn link-btn--primary&quot;>+ 添加</button>"
+    >
+      <div class="fbtn-row">
+        <button class="text-btn">重新识别</button>
+        <button class="text-btn" disabled>禁用</button>
+        <button class="text-btn text-btn--secondary">加载外部会话</button>
+        <button class="link-btn">移除</button>
+        <button class="link-btn link-btn--primary">+ 添加</button>
+      </div>
+    </DemoCard>
+
+    <DemoCard
       title="ActionBar 图标工具条"
       file="web/src/components/common/ActionBar.vue"
       desc="一排图标按钮的唯一实现：放不下就折叠进「更多」菜单（mode=menu）或横向滚动（mode=scroll）。每个按钮必须有 title；文字控件不要塞进条里，放在条外面。"

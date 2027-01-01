@@ -426,6 +426,9 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 - **设置面板的底部动作走设置页的常驻页脚**：`SettingsPage` 的 `<footer class="settings-page__footer">` 是唯一那条（面板经 `useSettingsPanelFooter()` + `Teleport` 落进去，「需要重启」那颗与它们并排）；面板自己不再把保存/操作行放在滚动正文末尾。抽屉里（无页脚槽）传 `inline-footer` 留在卡片内。
 - **页脚动作条**：`display:flex` + `gap: var(--space-3)` + `padding: var(--space-3) var(--space-4)` + `border-top: 1px solid var(--border-color)` + `background: var(--bg-primary)` + `flex-shrink: 0`；放不下时 `flex-wrap: nowrap` + `overflow-x: auto`（右对齐用 `justify-content: safe flex-end`，否则溢出的一侧滚不到）。**正文里的动作行反过来：允许换行（`flex-wrap: wrap`），不许 `flex: 1`**（换行按基础宽度判定，`flex:1` 等于 `flex-basis:0%`，永远挤一行顶出右边）。
 - 设置面板内的按钮一律复用 `.fbtn`；行内图标按钮 `.icon-btn`（24dp 见方，破坏性加 `--icon-btn--danger`）。
+- **纯文字动作只有两档，都来自 `components.css`**，不要再自造 `.xxx-text-btn`：
+  - **`.link-btn`**——设置行 / 列表行里的内联动作（下划线文字 + 可选图标，如「移除」「添加」）。它是第 4 类「内联动作」，药丸会喊的地方用它。
+  - **`.text-btn`**（26dp 高、主题色字、透明底）——一行状态条里的词级动作（会议纪要状态条的「重新识别」、截图条的「暂停截图」、听记健康条的「重试麦克风」、表单标题旁的「配置媒体转发服务」）。`--secondary` 是灰字款（抽屉头部的「加载外部会话」）。
 - **图标按钮只有两档，别的页面不许再自造 `.xxx-icon-btn`**：
   - **24dp（`.icon-btn`）**——行内的动作：列表行尾、设置行、表格行、卡片内的小按钮。
   - **28dp（`.icon-btn--lg`）**——**独立的**图标按钮（不在 ActionBar 里的）：面板页头（返回、改名、邮件回信那一排）、浏览器工具条、端口映射卡片底行、Markdown 编辑器的浮动工具条。与 ActionBar `size="header"` 的按钮同规格，页头和裸工具条看起来是一家人。

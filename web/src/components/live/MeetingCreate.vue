@@ -242,7 +242,7 @@
             <div class="meeting-more__row" data-role="meeting-relay-section">
               <span class="meeting-subsection">{{ t('meeting.create.relay') }}</span>
               <button
-                class="meeting-text-btn"
+                class="text-btn"
                 type="button"
                 data-action="meeting-relay-settings"
                 @click="emit('relaySettings')"
@@ -412,9 +412,6 @@ import '@/assets/meeting-panel.css'
 // The section / field / hint / checkbox primitives, shared with the running
 // meeting's 会议管理 tab so one form has one look.
 import '@/assets/meeting-form.css'
-// The relay heading's word-level action (配置媒体转发服务) — the meeting views'
-// shared inline text button.
-import '@/assets/meeting-text-btn.css'
 
 const props = defineProps<{ active?: boolean }>()
 const emit = defineEmits<{ back: []; started: []; relaySettings: [] }>()

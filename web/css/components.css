@@ -1003,6 +1003,59 @@
     cursor: not-allowed;
 }
 
+/* ── Inline text action (.text-btn) ───────────────────────────────────────────
+   A word-level action sitting inside a one-line status strip (a meeting's
+   artifact bar, the notes health bar, a form row's heading). Accent text, no
+   border, no fill — it must read as words in that line, not as a control in
+   the corner. Height is the strip's 26dp baseline so strips line up when they
+   are on screen together. One shape for every caller. */
+.text-btn {
+    flex-shrink: 0;
+    height: calc(26 * var(--dp));
+    padding: 0 var(--space-3);
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--accent-color);
+    font: inherit;
+    font-size: var(--font-size-xs);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background var(--duration-fast) ease;
+}
+
+.text-btn:hover:not(:disabled) {
+    background: var(--bg-hover);
+}
+
+.text-btn:disabled {
+    color: var(--text-muted);
+    cursor: default;
+}
+
+.text-btn:focus-visible {
+    outline: calc(2 * var(--dp)) solid var(--accent-color);
+    outline-offset: calc(1 * var(--dp));
+}
+
+/* Secondary flavour: the same word action with muted text (a header's
+   "load external session" entry). Hover lifts it to the accent. */
+.text-btn--secondary {
+    height: calc(26 * var(--dp));
+    padding: 0 var(--space-4);
+    gap: var(--space-2);
+    display: inline-flex;
+    align-items: center;
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+    transition: background var(--duration-base), color var(--duration-base);
+}
+
+.text-btn--secondary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+    color: var(--accent-color);
+}
+
 /* ── Settings controls (shared) ───────────────────────────────────────────────
    Single source of truth for the settings controls that were previously
    duplicated across components: the switch (copied verbatim into SettingsItem
