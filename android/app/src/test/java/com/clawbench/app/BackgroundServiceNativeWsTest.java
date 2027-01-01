@@ -733,6 +733,45 @@ public class BackgroundServiceNativeWsTest {
     }
 
     @Test
+    public void workflowNodeExtra_buildsCamelCaseNodeFromEvent() throws Exception {
+        org.json.JSONObject data = new org.json.JSONObject();
+        org.json.JSONObject wn = new org.json.JSONObject();
+        wn.put("run_session_id", "run-1");
+        wn.put("node_id", "n_1");
+        wn.put("node_name", "review");
+        wn.put("exec_id", "e9");
+        wn.put("session_id", "ns-1");
+        data.put("workflow_node", wn);
+
+        Method method = BackgroundService.class.getDeclaredMethod("workflowNodeExtra", org.json.JSONObject.class);
+        method.setAccessible(true);
+        org.json.JSONObject out = (org.json.JSONObject) method.invoke(null, data);
+
+        assertNotNull(out);
+        assertEquals("run-1", out.getString("runSessionId"));
+        assertEquals("n_1", out.getString("nodeId"));
+        assertEquals("review", out.getString("nodeName"));
+        assertEquals("e9", out.getString("execId"));
+        assertEquals("ns-1", out.getString("sessionId"));
+    }
+
+    @Test
+    public void workflowNodeExtra_incompleteOrMissingNodeIsNull() throws Exception {
+        Method method = BackgroundService.class.getDeclaredMethod("workflowNodeExtra", org.json.JSONObject.class);
+        method.setAccessible(true);
+
+        org.json.JSONObject withoutNode = new org.json.JSONObject();
+        withoutNode.put("session_id", "s-1");
+        assertNull(method.invoke(null, withoutNode));
+
+        org.json.JSONObject incomplete = new org.json.JSONObject();
+        org.json.JSONObject wn = new org.json.JSONObject();
+        wn.put("run_session_id", "run-1");
+        incomplete.put("workflow_node", wn);
+        assertNull(method.invoke(null, incomplete));
+    }
+
+    @Test
     public void postEventNotification_unknownEventType_returnsEarly() throws Exception {
         org.json.JSONObject data = new org.json.JSONObject();
         data.put("status", "completed");

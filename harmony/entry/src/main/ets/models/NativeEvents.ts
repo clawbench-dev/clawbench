@@ -14,6 +14,14 @@ export interface NativeForgeItem {
   title?: string;
 }
 
+export interface NativeWorkflowNode {
+  run_session_id?: string;
+  node_id?: string;
+  node_name?: string;
+  exec_id?: string;
+  session_id?: string;
+}
+
 export interface NativeForgeTarget {
   projectPath?: string;
   type: string;
@@ -39,6 +47,7 @@ export interface NativeEventData {
   event_type?: string;
   event?: NativeForgeEvent;
   item?: NativeForgeItem;
+  workflow_node?: NativeWorkflowNode;
 }
 
 export interface NativeEvent {
@@ -67,6 +76,15 @@ export interface NativeNavigation {
   forge?: boolean;
   mailMessageId?: number;
   forgeTarget?: NativeForgeTarget;
+  workflowNode?: NativeWorkflowNodeRef;
+}
+
+export interface NativeWorkflowNodeRef {
+  runSessionId: string;
+  nodeId: string;
+  nodeName?: string;
+  execId?: string;
+  sessionId?: string;
 }
 
 export interface NotificationLaunch {
@@ -227,6 +245,10 @@ export function navigationForEvent(event: NativeEvent): NativeNavigation | undef
     if (Number.isSafeInteger(data.message_id) && (data.message_id || 0) > 0) {
       navigation.messageId = data.message_id;
     }
+    const node = workflowNodeForData(data.workflow_node);
+    if (node) {
+      navigation.workflowNode = node;
+    }
   } else if (event.event === 'live_event' && typeof data.token === 'string' &&
     /^[a-zA-Z0-9_-]{1,160}$/.test(data.token)) {
     navigation.token = data.token;
@@ -252,6 +274,40 @@ export function navigationForEvent(event: NativeEvent): NativeNavigation | undef
     return undefined;
   }
   return navigation;
+}
+
+function workflowNodeForData(raw: NativeWorkflowNode | undefined): NativeWorkflowNodeRef | undefined {
+  if (!raw || typeof raw.run_session_id !== 'string' || typeof raw.node_id !== 'string') {
+    return undefined;
+  }
+  const runSessionId = boundedEventText(raw.run_session_id, 160);
+  const nodeId = boundedEventText(raw.node_id, 160);
+  if (!/^[a-zA-Z0-9_-]{1,160}$/.test(runSessionId) || !/^[a-zA-Z0-9_-]{1,160}$/.test(nodeId)) {
+    return undefined;
+  }
+  const node: NativeWorkflowNodeRef = { runSessionId, nodeId };
+  const nodeName = boundedEventText(raw.node_name, 200);
+  if (nodeName) {
+    node.nodeName = nodeName;
+  }
+  const execId = boundedEventText(raw.exec_id, 160);
+  if (execId) {
+    node.execId = execId;
+  }
+  const sessionId = boundedEventText(raw.session_id, 160);
+  if (sessionId && /^[a-zA-Z0-9_-]{1,160}$/.test(sessionId)) {
+    node.sessionId = sessionId;
+  }
+  return node;
+}
+
+function sameWorkflowNode(left: NativeWorkflowNodeRef | undefined, right: NativeWorkflowNodeRef | undefined): boolean {
+  if (!left || !right) {
+    return left === right;
+  }
+  return Object.keys(left).length === Object.keys(right).length &&
+    left.runSessionId === right.runSessionId && left.nodeId === right.nodeId &&
+    left.nodeName === right.nodeName && left.execId === right.execId && left.sessionId === right.sessionId;
 }
 
 function forgeTargetForEvent(data: NativeEventData): NativeForgeTarget | undefined {
@@ -401,6 +457,11 @@ export function isAllowedNotificationLaunch(launch: NotificationLaunch, origins:
       task_id: nav.taskId, execution_id: nav.executionId, session_id: nav.sessionId,
       project_path: nav.projectPath, message_id: nav.messageId, token: nav.token,
       mail_message_id: nav.mailMessageId,
+      workflow_node: nav.workflowNode ? {
+        run_session_id: nav.workflowNode.runSessionId, node_id: nav.workflowNode.nodeId,
+        node_name: nav.workflowNode.nodeName, exec_id: nav.workflowNode.execId,
+        session_id: nav.workflowNode.sessionId
+      } : undefined,
       event: nav.forgeTarget ? {
         item_type: nav.forgeTarget.type, number: nav.forgeTarget.number,
         run_id: nav.forgeTarget.runId, project_path: nav.forgeTarget.projectPath
@@ -412,5 +473,6 @@ export function isAllowedNotificationLaunch(launch: NotificationLaunch, origins:
     checked.sessionId === nav.sessionId && checked.projectPath === nav.projectPath &&
     checked.messageId === nav.messageId && checked.token === nav.token && checked.usageMeter === nav.usageMeter &&
     checked.mailMessageId === nav.mailMessageId &&
-    checked.forge === nav.forge && sameForgeTarget(checked.forgeTarget, nav.forgeTarget);
+    checked.forge === nav.forge && sameForgeTarget(checked.forgeTarget, nav.forgeTarget) &&
+    sameWorkflowNode(checked.workflowNode, nav.workflowNode);
 }

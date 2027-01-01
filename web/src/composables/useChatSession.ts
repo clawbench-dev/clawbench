@@ -1703,7 +1703,7 @@ export function useChatSession(options: UseChatSessionOptions) {
         // surviving card block still reads as answered and cannot be clicked
         // again until the page is reloaded. Scoped to the rewound session, so
         // it is safe to run even when another session is on screen.
-        clearSessionCardLiveStates(sid)
+        if (sid) clearSessionCardLiveStates(sid)
       }
       if (data.status === 'rewound' && sid === currentSessionId.value) {
         clearPlanState()
@@ -1714,7 +1714,7 @@ export function useChatSession(options: UseChatSessionOptions) {
         // entries whose rows are gone — and since the next loadHistory rebuilds
         // the store from the authoritative snapshot, this is only about the
         // window before that refresh.
-        clearQueue(sid)
+        if (sid) clearQueue(sid)
       }
       // Safety net: if the session completed/cancelled but loading is still true,
       // it means the chat_stream 'done'/'cancelled' event was missed or its

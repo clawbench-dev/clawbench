@@ -5779,7 +5779,7 @@ onMounted(async () => {
             const nav = await getNative()?.getPendingNavigation?.()
             if (nav) {
               const parsed = JSON.parse(nav)
-              const { sessionId, taskId, executionId, projectPath, forge, messageId, mail, mailMessageId } = parsed
+              const { sessionId, taskId, executionId, projectPath, forge, messageId, mail, mailMessageId, workflowNode } = parsed
               // Same resolver as the live-click handler: the native shell names
               // this field `forgeTarget`, and routing both entry points through
               // one function is what keeps them from drifting apart.
@@ -5833,6 +5833,14 @@ onMounted(async () => {
                 // Navigation data found — stop polling
                 pollCleared = true
                 if (messageId) setPendingMessageNavigation(sessionId, messageId)
+                if (workflowNode?.nodeId) {
+                  requestOpenWorkflowNode({
+                    sessionId: workflowNode.runSessionId || sessionId,
+                    nodeId: workflowNode.nodeId,
+                    name: workflowNode.nodeName || workflowNode.nodeId,
+                    execId: workflowNode.execId || '',
+                  })
+                }
                 if (projectPath && projectPath !== store.state.projectRoot) {
                   // Need to switch project first — use hot switch instead of reload
                   hotSwitchProject(projectPath, sessionId)

@@ -3981,6 +3981,38 @@ public class BackgroundService extends Service {
     }
 
     /**
+     * Build the workflow-node deep-link extra for a card notification.
+     *
+     * A card raised by a workflow node carries `workflow_node`
+     * (run_session_id / node_id / node_name / exec_id / session_id): the card
+     * is registered on the run session, so session_id alone lands on the run
+     * overview instead of the node that is waiting. Returned as a compact JSON
+     * string with the same camelCase keys the Web shell reads; null when the
+     * event has no usable node identity.
+     */
+    static JSONObject workflowNodeExtra(JSONObject data) {
+        JSONObject wn = data == null ? null : data.optJSONObject("workflow_node");
+        if (wn == null) return null;
+        String runSessionId = wn.optString("run_session_id", "");
+        String nodeId = wn.optString("node_id", "");
+        if (runSessionId.isEmpty() || nodeId.isEmpty()) return null;
+        try {
+            JSONObject out = new JSONObject();
+            out.put("runSessionId", runSessionId);
+            out.put("nodeId", nodeId);
+            String nodeName = wn.optString("node_name", "");
+            if (!nodeName.isEmpty()) out.put("nodeName", nodeName);
+            String execId = wn.optString("exec_id", "");
+            if (!execId.isEmpty()) out.put("execId", execId);
+            String nodeSessionId = wn.optString("session_id", "");
+            if (!nodeSessionId.isEmpty()) out.put("sessionId", nodeSessionId);
+            return out;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
      * Post a system notification for an AI event.
      * Title/alert formatting aligned with DingTalk templates:
      *   session_update:
@@ -4121,6 +4153,8 @@ public class BackgroundService extends Service {
             } else {
                 intent.putExtra("event_type", "card_pending".equals(status) ? "card_pending" : "session_update");
                 if (!sessionId.isEmpty()) intent.putExtra("session_id", sessionId);
+                JSONObject workflowNode = workflowNodeExtra(data);
+                if (workflowNode != null) intent.putExtra("workflow_node", workflowNode.toString());
             }
             if (!projectPath.isEmpty()) intent.putExtra("project_path", projectPath);
 
@@ -4545,6 +4579,8 @@ public class BackgroundService extends Service {
             } else {
                 intent.putExtra("event_type", "card_pending".equals(status) ? "card_pending" : "session_update");
                 if (!sessionId.isEmpty()) intent.putExtra("session_id", sessionId);
+                JSONObject workflowNode = workflowNodeExtra(data);
+                if (workflowNode != null) intent.putExtra("workflow_node", workflowNode.toString());
             }
             if (!projectPath.isEmpty()) intent.putExtra("project_path", projectPath);
 
