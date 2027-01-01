@@ -55,8 +55,8 @@
           </div>
         </div>
         <div class="ms-actions">
-          <button type="button" class="ms-btn" data-role="ms-back" @click="view = 'options'">{{ t('common.back') }}</button>
-          <button type="button" class="ms-btn ms-btn--primary" data-role="ms-use-login" :disabled="saving" @click="useLogin">
+          <button type="button" class="fbtn" data-role="ms-back" @click="view = 'options'">{{ t('common.back') }}</button>
+          <button type="button" class="fbtn fbtn-primary" data-role="ms-use-login" :disabled="saving" @click="useLogin">
             {{ t('settings.items.agentModelSourceUseLogin') }}
           </button>
         </div>
@@ -108,8 +108,8 @@
         <div class="ms-actions">
           <!-- Back to the provider list when there is one, otherwise to the
                three options: the list would be empty and only offer "new". -->
-          <button type="button" class="ms-btn" :disabled="saving" @click="back()">{{ t('common.cancel') }}</button>
-          <button type="button" class="ms-btn ms-btn--primary" :disabled="saving || !customFormValid" data-role="ms-provider-save" @click="saveCustom">
+          <button type="button" class="fbtn" :disabled="saving" @click="back()">{{ t('common.cancel') }}</button>
+          <button type="button" class="fbtn fbtn-primary" :disabled="saving || !customFormValid" data-role="ms-provider-save" @click="saveCustom">
             {{ t('settings.items.agentModelSourceSaveUse') }}
           </button>
         </div>
@@ -138,8 +138,8 @@
         </label>
         <p v-if="error" class="form-error ms-error" data-role="ms-error">{{ error }}</p>
         <div class="ms-actions">
-          <button type="button" class="ms-btn" :disabled="saving" @click="view = 'options'">{{ t('common.back') }}</button>
-          <button type="button" class="ms-btn ms-btn--primary" :disabled="saving || !officialFormValid" data-role="ms-official-save" @click="saveOfficial">
+          <button type="button" class="fbtn" :disabled="saving" @click="view = 'options'">{{ t('common.back') }}</button>
+          <button type="button" class="fbtn fbtn-primary" :disabled="saving || !officialFormValid" data-role="ms-official-save" @click="saveOfficial">
             {{ t('settings.items.agentModelSourceSaveUse') }}
           </button>
         </div>
@@ -152,6 +152,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import '@/assets/form-controls.css'
+import '@/assets/modal-footer-btn.css'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { maybeRemindHelperModel } from '@/utils/helperModelReminderFlow'
 import BottomSheet from '@/components/common/BottomSheet.vue'
@@ -579,20 +580,4 @@ async function saveOfficial() {
 .ms-select { cursor: pointer; }
 .ms-error { margin: 0 0 var(--space-4); }
 .ms-actions { display: flex; justify-content: flex-end; gap: var(--space-3); margin-top: var(--space-5); }
-.ms-btn {
-  height: calc(32 * var(--dp));
-  padding: 0 var(--space-6);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-secondary);
-  font-size: var(--font-size-sm);
-  cursor: pointer;
-}
-.ms-btn--primary {
-  border-color: var(--accent-color);
-  background: var(--accent-color);
-  color: #fff;
-}
-.ms-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 </style>

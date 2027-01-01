@@ -433,7 +433,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
   - **24dp（`.icon-btn`）**——行内的动作：列表行尾、设置行、表格行、卡片内的小按钮。
   - **28dp（`.icon-btn--lg`）**——**独立的**图标按钮（不在 ActionBar 里的）：面板页头（返回、改名、邮件回信那一排）、浏览器工具条、端口映射卡片底行、Markdown 编辑器的浮动工具条。与 ActionBar `size="header"` 的按钮同规格，页头和裸工具条看起来是一家人。
   - 在 `ActionBar` 里的按钮**不写类名**：`size="bar"` 给 24dp、`size="header"` 给 28dp，选中态用 `.active`、主操作用 `.is-primary`、破坏性用 `.is-danger`，全部由共享规则给。
-  - 两档之外**刻意保留自己的**（不是图标按钮，别收）：终端虚拟键盘的 32dp 方键（`.toolbar-btn`）、聊天气泡下与输入栏的 22dp 动作行（`.chat-action-btn`）、Markdown 浮动工具条里带文字的 26dp 按钮（`.md-bar-btn`）。
+  - 两档之外**刻意保留自己的**（不是图标按钮，别收）：终端虚拟键盘的 32dp 方键（`.toolbar-btn`）、聊天气泡下与输入栏的 22dp 动作行（`.chat-action-btn`）、Markdown 浮动工具条里带文字的 26dp 按钮（`.md-bar-btn`）、代码预览浮层的 22dp 工具条（`.code-preview-btn`）、灯箱的 40dp 圆形按钮（`.lb-btn`）、标注浮层的 32dp 圆形按钮（`.anno__btn`）、排队条 / 定时条里的 1px padding 小胶囊（`.queued-bar-action` / `.scheduled-bar-action`）。分享页（`share.html` 独立入口）的 `.share-btn` 不共用主应用的样式表，也不收。
 - 守卫：`components/live/__tests__/meetingFooterButtons.test.ts`、`settings/__tests__/settingsButtonLanguage.css.test.ts`。
 
 ### 筛选控件：统一用 FilterSelect

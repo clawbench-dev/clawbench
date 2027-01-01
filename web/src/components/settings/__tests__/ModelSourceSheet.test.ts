@@ -173,7 +173,7 @@ describe('ModelSourceSheet', () => {
     await wrapper.find('[data-source="custom"]').trigger('click')
     expect(wrapper.text()).toContain('新建模型提供商')
 
-    await wrapper.find('.ms-actions .ms-btn').trigger('click')
+    await wrapper.find('.ms-actions .fbtn').trigger('click')
     expect(wrapper.text()).toContain('模型来源')
   })
 

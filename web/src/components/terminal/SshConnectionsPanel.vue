@@ -7,7 +7,7 @@
     <div class="sshconn-toolbar">
       <button
         type="button"
-        class="sshconn-btn sshconn-btn--primary"
+        class="fbtn fbtn-primary"
         data-action="sshconn-add"
         @click="openCreate"
       >
@@ -16,7 +16,7 @@
       </button>
       <button
         type="button"
-        class="sshconn-btn"
+        class="fbtn"
         data-action="sshconn-import"
         :disabled="importBusy"
         @click="openImport"
@@ -87,7 +87,7 @@
             <div class="sshconn-row-fp">{{ t('settings.items.sshConnHostKeySeen') }}: <code>{{ testResult[c.id].hostKeyMismatch!.seen }}</code></div>
             <button
               type="button"
-              class="sshconn-btn sshconn-btn--danger"
+              class="fbtn fbtn-danger"
               data-action="sshconn-trust-host-key"
               :disabled="trustingId === c.id"
               @click="trustNewHostKey(c)"
@@ -560,25 +560,6 @@ onMounted(load)
 .sshconn-toolbar {
   display: flex;
   gap: var(--space-2);
-}
-
-.sshconn-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  padding: var(--space-2) var(--space-4);
-  font-size: var(--font-size-sm);
-  cursor: pointer;
-}
-.sshconn-btn:disabled { opacity: .5; cursor: not-allowed; }
-.sshconn-btn--primary {
-  background: var(--accent-color);
-  border-color: var(--accent-color);
-  color: #fff;
 }
 
 .sshconn-empty {
