@@ -118,6 +118,14 @@ describe('workflow headers read as the same bar as other panels', () => {
     expect(decls, '.workflow-list-title rule must exist').not.toBeNull()
     expect(decls).toMatch(/font-size:\s*var\(--font-size-md\)/)
   })
+
+  it('lists the cards in a single column', () => {
+    // 不再按最小列宽分列：一行一张卡片，占满整行宽度。
+    const cards = baseRule(listSfc, 'workflow-cards')
+    expect(cards, '.workflow-cards rule must exist').not.toBeNull()
+    expect(cards).toMatch(/grid-template-columns:\s*1fr/)
+    expect(cards).not.toMatch(/auto-fill|auto-fit|minmax/)
+  })
 })
 
 describe('optical centring of the workflow chips', () => {

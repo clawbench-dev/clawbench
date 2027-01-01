@@ -90,13 +90,6 @@
               :disabled="busy"
               @click.stop="toggleScope(wf)"
             />
-            <button
-              class="workflow-card-more"
-              :title="t('common.moreActions')"
-              @click.stop="openMenu($event, wf)"
-            >
-              <MoreVertical :size="14" />
-            </button>
           </div>
 
           <p class="workflow-card-desc" :class="{ 'is-empty': !wf.description }">
@@ -125,14 +118,52 @@
             <span class="workflow-card-time">
               {{ t('workflow.list.updatedAt', { time: formatRelativeTime(wf.updatedAt) }) }}
             </span>
-            <button
-              class="workflow-card-quote"
-              :title="t('file.header.quoteInChat')"
-              :aria-label="t('file.header.quoteInChat')"
-              @click.stop="quoteWorkflow(wf)"
-            >
-              <MessageSquare :size="13" />
-            </button>
+            <!-- 卡片操作和待办卡片同一套：无边框无底色的共享 .icon-btn，文字只进悬停提示。
+                 来自应用的流程只读：不给改名和删除。 -->
+            <div class="workflow-card-actions" v-tip>
+              <button
+                type="button"
+                class="icon-btn workflow-card-quote"
+                data-action="workflow-quote"
+                :title="t('file.header.quoteInChat')"
+                :aria-label="t('file.header.quoteInChat')"
+                @click.stop="quoteWorkflow(wf)"
+              >
+                <MessageSquare :size="14" />
+              </button>
+              <button
+                v-if="!wf.sourceApp"
+                type="button"
+                class="icon-btn"
+                data-action="workflow-rename"
+                :title="t('common.rename')"
+                :aria-label="t('common.rename')"
+                @click.stop="startRename(wf)"
+              >
+                <Pencil :size="14" />
+              </button>
+              <button
+                type="button"
+                class="icon-btn"
+                data-action="workflow-duplicate"
+                :title="t('workflow.list.duplicate')"
+                :aria-label="t('workflow.list.duplicate')"
+                @click.stop="startDuplicate(wf)"
+              >
+                <Copy :size="14" />
+              </button>
+              <button
+                v-if="!wf.sourceApp"
+                type="button"
+                class="icon-btn icon-btn--danger"
+                data-action="workflow-delete"
+                :title="t('common.delete')"
+                :aria-label="t('common.delete')"
+                @click.stop="startDelete(wf)"
+              >
+                <Trash2 :size="14" />
+              </button>
+            </div>
           </div>
         </article>
       </div>
@@ -172,25 +203,6 @@
         </div>
       </div>
     </ModalDialog>
-
-    <Teleport to="body">
-      <div
-        v-if="menu.visible"
-        class="context-menu visible"
-        :style="{ left: menu.x + 'px', top: menu.y + 'px' }"
-        @click.stop
-      >
-        <template v-if="!menu.target?.sourceApp">
-          <div class="context-menu-item" @click.stop="startRename()">{{ t('common.rename') }}</div>
-        </template>
-        <div class="context-menu-item" @click.stop="startDuplicate()">{{ t('workflow.list.duplicate') }}</div>
-        <template v-if="!menu.target?.sourceApp">
-          <div class="context-menu-divider" />
-          <div class="context-menu-item danger" @click.stop="startDelete()">{{ t('common.delete') }}</div>
-        </template>
-      </div>
-      <div v-if="menu.visible" class="ctx-overlay" @click="closeMenu" />
-    </Teleport>
   </div>
 </template>
 
@@ -201,9 +213,9 @@
  * is never useful, but the template only PREFILLS; the graph it produces is an
  * ordinary graph with no template marker.
  */
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronRight, GitBranch, MessageSquare, MoreVertical, Network, Plus, Search, Square } from 'lucide-vue-next'
+import { ChevronRight, Copy, GitBranch, MessageSquare, Network, Pencil, Plus, Search, Square, Trash2 } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ScopeBadge from '@/components/common/ScopeBadge.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
@@ -215,7 +227,6 @@ import { filterWorkflows } from './filterWorkflows'
 import WorkflowShape from '@/components/workflow/WorkflowShape.vue'
 import AvatarStack, { type StackMember } from '@/components/common/AvatarStack.vue'
 import { appLog } from '@/utils/appLog'
-import { clampMenuToViewport, visibleContextMenu } from '@/utils/contextMenuClamp'
 import { formatRelativeTime } from '@/utils/format'
 import {
   createWorkflow,
@@ -259,8 +270,6 @@ const query = ref('')
 const filtered = computed(() => filterWorkflows(items.value, query.value))
 
 const pickerOpen = ref(false)
-
-const menu = ref({ visible: false, x: 0, y: 0, target: null as WorkflowSummary | null })
 
 const { getAgent, getAgentBackend, getAgentName } = useAgents()
 const { isWideScreen } = useWideScreenLayout()
@@ -373,33 +382,10 @@ async function createFromTemplate(id: TemplateId) {
 }
 
 /**
- * Open the card menu anchored at the ⋮ button's bottom-RIGHT corner (same
- * anchor as the session list) and clamp it into the viewport once it is laid
- * out — the button sits at the card's right edge, so on a phone the raw
- * coordinates pushed the menu half off the screen.
+ * 重命名 / 复制 / 删除都在卡片底部那排图标按钮上直接触发，不再有右键式弹出菜单
+ * （原来的 ⋮ 菜单已删），所以三个函数直接收卡片对应的流程对象。
  */
-function openMenu(e: MouseEvent, wf: WorkflowSummary) {
-  const rect = (e.currentTarget as HTMLElement | null)?.getBoundingClientRect?.()
-  const x = rect ? rect.right : e.clientX
-  const y = rect ? rect.bottom : e.clientY
-  menu.value = { visible: true, x, y, target: wf }
-  nextTick(() => {
-    if (!menu.value.visible) return
-    const pos = clampMenuToViewport(menu.value, visibleContextMenu())
-    menu.value.x = pos.x
-    menu.value.y = pos.y
-  })
-}
-
-function closeMenu() {
-  menu.value.visible = false
-}
-
-const menuTarget = computed(() => menu.value.target)
-
-async function startRename() {
-  const target = menuTarget.value
-  closeMenu()
+async function startRename(target: WorkflowSummary) {
   if (!target) return
   const opts = buildWorkflowRenamePromptOptions({
     currentName: target.name,
@@ -446,9 +432,7 @@ async function toggleScope(wf: WorkflowSummary) {
   }
 }
 
-async function startDuplicate() {
-  const target = menuTarget.value
-  closeMenu()
+async function startDuplicate(target: WorkflowSummary) {
   if (!target) return
   busy.value = true
   try {
@@ -461,9 +445,7 @@ async function startDuplicate() {
   }
 }
 
-async function startDelete() {
-  const target = menuTarget.value
-  closeMenu()
+async function startDelete(target: WorkflowSummary) {
   if (!target) return
   const ok = await dialog.confirm(t('workflow.list.deleteConfirm', { name: target.name }), {
     title: t('workflow.list.deleteTitle'),
@@ -558,7 +540,8 @@ defineExpose({ reload: load })
 
 .workflow-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(calc(260 * var(--dp)), 1fr));
+  /* 单列：一行一张卡片，卡片占满整行宽度（原来按 300dp 最小列宽分列，看着还是挤）。 */
+  grid-template-columns: 1fr;
   gap: var(--space-2);
 }
 
@@ -613,20 +596,6 @@ defineExpose({ reload: load })
   white-space: nowrap;
 }
 
-.workflow-card-more {
-  flex: none;
-  border: none;
-  background: none;
-  color: var(--text-muted);
-  cursor: pointer;
-  padding: 0;
-  line-height: 1;
-}
-
-.workflow-card-more:hover {
-  color: var(--text-primary);
-}
-
 /* 描述最多两行：卡片高度靠它拉开层次，但不能被长描述撑开。 */
 .workflow-card-desc {
   margin: 0;
@@ -676,28 +645,17 @@ defineExpose({ reload: load })
   white-space: nowrap;
 }
 
+/* 卡片操作：引用 / 重命名 / 复制 / 删除，和待办卡片底部同一套共享 .icon-btn
+   （无边框无底色、悬停才出浅底），靠右排一行。 */
+.workflow-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
 .workflow-card.draggable { cursor: grab; }
 .workflow-card.draggable:active { cursor: grabbing; }
-
-.workflow-card-quote {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(22 * var(--dp));
-  height: calc(22 * var(--dp));
-  border: none;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: color var(--duration-base), background var(--duration-base);
-}
-
-.workflow-card-quote:hover {
-  color: var(--accent-color);
-  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
-}
 
 /* ── 新建流程：模板选择 ── */
 .workflow-template-picker {

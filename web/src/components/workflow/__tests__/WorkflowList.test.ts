@@ -107,14 +107,6 @@ function mountList(attachTo?: HTMLElement): VueWrapper {
   return wrapper
 }
 
-function menuItems(): HTMLElement[] {
-  return Array.from(document.body.querySelectorAll('.context-menu-item')) as HTMLElement[]
-}
-
-function menuItem(key: string): HTMLElement {
-  return menuItems().find((el) => el.textContent?.includes(key)) as HTMLElement
-}
-
 describe('WorkflowList', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -244,24 +236,23 @@ describe('WorkflowList', () => {
     expect(wrapper.find('[data-action="workflow-new"]').exists()).toBe(true)
   })
 
-  it('duplicates and deletes from the card context menu', async () => {
+  it('duplicates and deletes from the card footer icon buttons', async () => {
     mockListWorkflows.mockResolvedValue([summary()])
     mockDuplicateWorkflow.mockResolvedValue(summary({ id: 'wf-copy', name: 'Copy' }))
     mockDeleteWorkflow.mockResolvedValue(undefined)
     const wrapper = mountList(document.body)
     await flushPromises()
 
-    await wrapper.find('.workflow-card-more').trigger('click')
-    await nextTick()
-    expect(menuItems().some((el) => el.textContent?.includes('workflow.list.duplicate'))).toBe(true)
-    menuItem('workflow.list.duplicate').click()
+    // 卡片右上角不再有 ⋮ 菜单：操作都在卡片底部那排图标按钮上。
+    expect(wrapper.find('.workflow-card-more').exists()).toBe(false)
+    expect(wrapper.find('.context-menu').exists()).toBe(false)
+
+    await wrapper.find('[data-action="workflow-duplicate"]').trigger('click')
     await flushPromises()
     expect(mockDuplicateWorkflow).toHaveBeenCalledWith('wf-1', expect.any(String))
     expect(wrapper.findAll('.workflow-card')).toHaveLength(2)
 
-    await wrapper.findAll('.workflow-card-more')[1].trigger('click')
-    await nextTick()
-    menuItem('common.delete').click()
+    await wrapper.findAll('[data-action="workflow-delete"]')[1].trigger('click')
     await flushPromises()
     // 删除确认走全站统一的确认对话框（useDialog.confirm），不再自建模态框。
     expect(mockConfirm).toHaveBeenCalled()
@@ -269,43 +260,33 @@ describe('WorkflowList', () => {
     expect(wrapper.findAll('.workflow-card')).toHaveLength(1)
   })
 
-  it('clamps the card menu inside the viewport when the ⋮ sits at the right edge', async () => {
+  it('keeps the card actions in the footer as plain icon buttons with tooltips', async () => {
     mockListWorkflows.mockResolvedValue([summary()])
-    const wrapper = mountList(document.body)
+    const wrapper = mountList()
     await flushPromises()
 
-    const origW = window.innerWidth
-    const origH = window.innerHeight
-    const origOW = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')
-    const origOH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
-    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true })
-    Object.defineProperty(window, 'innerHeight', { value: 844, configurable: true })
-    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { value: 140, configurable: true })
-    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { value: 120, configurable: true })
-    try {
-      const btn = wrapper.find('.workflow-card-more').element as HTMLElement
-      // The ⋮ button of a card on a 390px phone sits at the panel's right edge.
-      btn.getBoundingClientRect = () => ({
-        right: 380, bottom: 800, left: 360, top: 780, width: 20, height: 20, x: 360, y: 780, toJSON: () => ({}),
-      }) as DOMRect
-      await wrapper.find('.workflow-card-more').trigger('click')
-      await nextTick()
-      await nextTick()
-
-      const menu = document.body.querySelector('.context-menu.visible') as HTMLElement
-      expect(menu).toBeTruthy()
-      const left = parseFloat(menu.style.left)
-      const top = parseFloat(menu.style.top)
-      expect(left).toBeLessThanOrEqual(390 - 140 - 8)
-      expect(top).toBeLessThanOrEqual(844 - 120 - 8)
-      expect(left).toBeGreaterThanOrEqual(8)
-      expect(top).toBeGreaterThanOrEqual(8)
-    } finally {
-      Object.defineProperty(window, 'innerWidth', { value: origW, configurable: true })
-      Object.defineProperty(window, 'innerHeight', { value: origH, configurable: true })
-      if (origOW) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', origOW)
-      if (origOH) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOH)
+    const foot = wrapper.find('.workflow-card-foot')
+    expect(foot.exists()).toBe(true)
+    const actions = foot.findAll('.workflow-card-actions button')
+    // 引用 / 重命名 / 复制 / 删除，全是共享 .icon-btn 图标按钮，文字只进 title。
+    expect(actions).toHaveLength(4)
+    for (const btn of actions) {
+      expect(btn.classes()).toContain('icon-btn')
+      expect(btn.text()).toBe('')
+      expect(btn.attributes('title')).toBeTruthy()
+      expect(btn.find('svg').exists()).toBe(true)
     }
+    // 删除是危险色款。
+    expect(foot.find('[data-action="workflow-delete"]').classes()).toContain('icon-btn--danger')
+  })
+
+  it('hides rename and delete for app-provided (read-only) flows', async () => {
+    mockListWorkflows.mockResolvedValue([summary({ sourceApp: 'app-x' })])
+    const wrapper = mountList()
+    await flushPromises()
+    expect(wrapper.find('[data-action="workflow-rename"]').exists()).toBe(false)
+    expect(wrapper.find('[data-action="workflow-delete"]').exists()).toBe(false)
+    expect(wrapper.find('[data-action="workflow-duplicate"]').exists()).toBe(true)
   })
 
   it('renames through the dialog prompt and reloads via exposed method', async () => {
@@ -315,9 +296,7 @@ describe('WorkflowList', () => {
     const wrapper = mountList(document.body)
     await flushPromises()
 
-    await wrapper.find('.workflow-card-more').trigger('click')
-    await nextTick()
-    menuItem('common.rename').click()
+    await wrapper.find('[data-action="workflow-rename"]').trigger('click')
     await flushPromises()
     expect(mockRenameWorkflow).toHaveBeenCalledWith('wf-1', 'Renamed flow')
     expect(wrapper.find('.workflow-card-name').text()).toBe('Renamed flow')
