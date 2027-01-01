@@ -85,7 +85,12 @@ describe('Harness pages share the settings page surface', () => {
 describe('Harness pages use the shared dialog shell, not a hand-rolled overlay', () => {
   it.each(HARNESS_FILES)('%s does not teleport its own modal overlay', (file) => {
     const src = source(file)
-    expect(src).not.toMatch(/<Teleport\b/)
+    // The only sanctioned Teleport is the action row landing in the settings
+    // page's persistent footer (`panelFooterTarget`); a modal overlay of its
+    // own must stay gone.
+    for (const m of src.matchAll(/<Teleport\b[^>]*>/g)) {
+      expect(m[0], `${file}: Teleport is only for the panel footer`).toContain('panelFooterTarget')
+    }
     expect(src).not.toMatch(/__overlay\b|overlay\s*\{/)
   })
 
@@ -129,7 +134,8 @@ describe('Harness pages use the shared pill variants', () => {
   })
 
   it('the harness delete action is a danger pill', () => {
-    expect(source('HarnessDetailPage.vue')).toMatch(/fbtn fbtn-danger[\s\S]*data-action="harness-delete"/)
+    // Bottom action bar → the large size (design-guide §按钮).
+    expect(source('HarnessDetailPage.vue')).toMatch(/fbtn fbtn--lg fbtn-danger[\s\S]*data-action="harness-delete"/)
   })
 })
 

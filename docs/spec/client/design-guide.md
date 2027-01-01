@@ -423,6 +423,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 - **组件若独立使用 `.fbtn`（不经过 `ModalDialog`），必须自己 `import '@/assets/modal-footer-btn.css'`**，不能依赖祖先恰好导入过。
 - **底栏里的会话列表胶囊也要跟同排按钮同档**：`SessionListPill` 传 `size="lg"`（28dp / 13dp 字，几何逐项照 `.fbtn--lg`），填充仍是它自己的中性款——风格不动、尺寸对齐。聊天输入栏那枚保持默认 `md`（跟同排的 22dp 动作行齐）。
 - **不要新建 `.xxx-btn` 局部类**（`.meeting-btn` 那类历史遗留已删）：页脚里只有 `.fbtn`，正文里的行内小动作才允许更小的局部类。
+- **设置面板的底部动作走设置页的常驻页脚**：`SettingsPage` 的 `<footer class="settings-page__footer">` 是唯一那条（面板经 `useSettingsPanelFooter()` + `Teleport` 落进去，「需要重启」那颗与它们并排）；面板自己不再把保存/操作行放在滚动正文末尾。抽屉里（无页脚槽）传 `inline-footer` 留在卡片内。
 - **页脚动作条**：`display:flex` + `gap: var(--space-3)` + `padding: var(--space-3) var(--space-4)` + `border-top: 1px solid var(--border-color)` + `background: var(--bg-primary)` + `flex-shrink: 0`；放不下时 `flex-wrap: nowrap` + `overflow-x: auto`（右对齐用 `justify-content: safe flex-end`，否则溢出的一侧滚不到）。**正文里的动作行反过来：允许换行（`flex-wrap: wrap`），不许 `flex: 1`**（换行按基础宽度判定，`flex:1` 等于 `flex-basis:0%`，永远挤一行顶出右边）。
 - 设置面板内的按钮一律复用 `.fbtn`；行内图标按钮 `.icon-btn`（24dp 见方，破坏性加 `--icon-btn--danger`）。
 - **图标按钮只有两档，别的页面不许再自造 `.xxx-icon-btn`**：

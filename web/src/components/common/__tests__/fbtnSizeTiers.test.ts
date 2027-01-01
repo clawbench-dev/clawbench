@@ -119,6 +119,13 @@ const BOTTOM_BARS = [
   'create-agent-wizard__actions',
   'mail-compose__actions',
   'si-footer',
+  // Settings panels: their action row lands in the settings page's persistent
+  // footer (Teleport), so it is that page's bottom bar.
+  'group-panel__save-row',
+  'settings-agent-detail__actions',
+  'harness-detail__actions',
+  'settings-agents-index__actions',
+  'settings-harnesses-index__actions',
 ]
 
 /** Inner markup of a `<div … class="…bottomBar…">` / `<footer …>` block. */

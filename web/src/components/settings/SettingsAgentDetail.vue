@@ -205,40 +205,43 @@
     <div v-if="agent?.installCmd" class="settings-agent-detail__install-hint">
       {{ t('settings.items.agentReinstallHint') }}
     </div>
-    <div class="settings-agent-detail__actions">
-      <button class="fbtn settings-agent-detail__action-btn" @click="startCopy">
-        <Copy :size="14" class="settings-agent-detail__action-icon" />
-        <span>{{ t('settings.items.agentCopy') }}</span>
-      </button>
-      <!-- One-click install / reinstall. Same command the welcome panel runs
-           (the server owns it), so this is the "reinstall or upgrade" path for
-           an agent that is already detected but broken or out of date. Hidden
-           when the backend ships no installer. -->
-      <button
-        v-if="agent?.installCmd"
-        class="fbtn settings-agent-detail__action-btn"
-        data-action="agent-install"
-        @click="installDialogOpen = true"
-      >
-        <PackagePlus :size="14" class="settings-agent-detail__action-icon" />
-        <span>{{ t('settings.items.agentReinstall') }}</span>
-      </button>
-      <!-- Disable / enable toggle. The default agent cannot be disabled (the
-           backend refuses it too), so its button is inert with a tooltip. -->
-      <button
-        class="fbtn settings-agent-detail__action-btn"
-        :disabled="isDefaultAgentValue"
-        :title="isDefaultAgentValue ? t('settings.items.agentCannotDisableDefault') : undefined"
-        @click="handleToggleDisabled"
-      >
-        <component :is="agent?.disabled ? Play : Ban" :size="14" class="settings-agent-detail__action-icon" />
-        <span>{{ agent?.disabled ? t('settings.items.agentEnable') : t('settings.items.agentDisable') }}</span>
-      </button>
-      <button v-if="!isAppAgent" class="fbtn fbtn-danger settings-agent-detail__delete-btn" @click="handleDelete">
-        <Trash2 :size="14" class="settings-agent-detail__delete-icon" />
-        <span>{{ t('settings.items.agentDelete') }}</span>
-      </button>
-    </div>
+    <!-- 底部操作行：Teleport 到设置页的常驻页脚（没有页脚时留在原地）。 -->
+    <Teleport :to="panelFooterTarget || 'body'" :disabled="!panelFooterTarget">
+      <div class="settings-agent-detail__actions">
+        <button class="fbtn fbtn--lg settings-agent-detail__action-btn" @click="startCopy">
+          <Copy :size="14" class="settings-agent-detail__action-icon" />
+          <span>{{ t('settings.items.agentCopy') }}</span>
+        </button>
+        <!-- One-click install / reinstall. Same command the welcome panel runs
+             (the server owns it), so this is the "reinstall or upgrade" path for
+             an agent that is already detected but broken or out of date. Hidden
+             when the backend ships no installer. -->
+        <button
+          v-if="agent?.installCmd"
+          class="fbtn fbtn--lg settings-agent-detail__action-btn"
+          data-action="agent-install"
+          @click="installDialogOpen = true"
+        >
+          <PackagePlus :size="14" class="settings-agent-detail__action-icon" />
+          <span>{{ t('settings.items.agentReinstall') }}</span>
+        </button>
+        <!-- Disable / enable toggle. The default agent cannot be disabled (the
+             backend refuses it too), so its button is inert with a tooltip. -->
+        <button
+          class="fbtn fbtn--lg settings-agent-detail__action-btn"
+          :disabled="isDefaultAgentValue"
+          :title="isDefaultAgentValue ? t('settings.items.agentCannotDisableDefault') : undefined"
+          @click="handleToggleDisabled"
+        >
+          <component :is="agent?.disabled ? Play : Ban" :size="14" class="settings-agent-detail__action-icon" />
+          <span>{{ agent?.disabled ? t('settings.items.agentEnable') : t('settings.items.agentDisable') }}</span>
+        </button>
+        <button v-if="!isAppAgent" class="fbtn fbtn--lg fbtn-danger settings-agent-detail__delete-btn" @click="handleDelete">
+          <Trash2 :size="14" class="settings-agent-detail__delete-icon" />
+          <span>{{ t('settings.items.agentDelete') }}</span>
+        </button>
+      </div>
+    </Teleport>
     <div v-if="isAppAgent" class="settings-agent-detail__uninstall-hint">
       {{ t('settings.items.agentAppUninstallHint', { app: sourceAppName }) }}
     </div>
@@ -333,6 +336,7 @@ import AgentToolPolicyDrawer from './AgentToolPolicyDrawer.vue'
 import AgentDelegationModelsDrawer from './AgentDelegationModelsDrawer.vue'
 import AgentAboutDrawer from './AgentAboutDrawer.vue'
 import SettingsCard from './SettingsCard.vue'
+import { useSettingsPanelFooter } from '@/composables/useSettingsPanelFooter'
 import CopyAgentDrawer from './CopyAgentDrawer.vue'
 import SwitchBackendDrawer from './SwitchBackendDrawer.vue'
 import AgentAvatarDrawer from './AgentAvatarDrawer.vue'
@@ -393,6 +397,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const { target: panelFooterTarget } = useSettingsPanelFooter()
 const toast = useToast()
 const dialog = useDialog()
 // Same refresh action the chat session sheet uses: the agent is asked for its

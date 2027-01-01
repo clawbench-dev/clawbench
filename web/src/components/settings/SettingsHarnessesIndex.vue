@@ -104,28 +104,31 @@
       </div>
     </SettingsCard>
 
-    <div class="settings-harnesses-index__actions">
-      <button
-        class="fbtn settings-harnesses-index__action-btn"
-        type="button"
-        data-action="harness-rescan"
-        :class="{ 'refresh-spin--active': rescanning }"
-        :disabled="rescanning"
-        @click="handleRescan"
-      >
-        <RefreshCw :size="14" class="settings-harnesses-index__action-icon" />
-        <span>{{ rescanning ? t('settings.items.agentRescanning') : t('settings.items.harnessRescan') }}</span>
-      </button>
-      <button
-        class="fbtn settings-harnesses-index__action-btn"
-        type="button"
-        data-action="harness-add"
-        @click="openAdd"
-      >
-        <Plus :size="14" class="settings-harnesses-index__action-icon" />
-        <span>{{ t('settings.items.harnessAdd') }}</span>
-      </button>
-    </div>
+    <!-- 页面操作行：Teleport 到设置页的常驻页脚（没有页脚时留在原地）。 -->
+    <Teleport :to="panelFooterTarget || 'body'" :disabled="!panelFooterTarget">
+      <div class="settings-harnesses-index__actions">
+        <button
+          class="fbtn fbtn--lg settings-harnesses-index__action-btn"
+          type="button"
+          data-action="harness-rescan"
+          :class="{ 'refresh-spin--active': rescanning }"
+          :disabled="rescanning"
+          @click="handleRescan"
+        >
+          <RefreshCw :size="14" class="settings-harnesses-index__action-icon" />
+          <span>{{ rescanning ? t('settings.items.agentRescanning') : t('settings.items.harnessRescan') }}</span>
+        </button>
+        <button
+          class="fbtn fbtn--lg settings-harnesses-index__action-btn"
+          type="button"
+          data-action="harness-add"
+          @click="openAdd"
+        >
+          <Plus :size="14" class="settings-harnesses-index__action-icon" />
+          <span>{{ t('settings.items.harnessAdd') }}</span>
+        </button>
+      </div>
+    </Teleport>
 
     <!-- 智能体运行框架的环境变量：全局一个开关（shell_env.inherit），与具体哪个
          框架无关，所以放在列表页最底部的一张卡片里，而不是每个框架详情各一份。 -->
@@ -215,6 +218,7 @@ import BottomSheet from '@/components/common/BottomSheet.vue'
 import SettingsCard from './SettingsCard.vue'
 import SettingsItem from './SettingsItem.vue'
 import SettingsSearchFilter from './SettingsSearchFilter.vue'
+import { useSettingsPanelFooter } from '@/composables/useSettingsPanelFooter'
 import SearchInput from '@/components/common/SearchInput.vue'
 import { categoryItems, type ItemSpec } from './settingsFieldMap'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
@@ -243,6 +247,7 @@ watch(() => props.searchKeys, (keys) => {
 }, { immediate: true })
 
 const { t } = useI18n()
+const { target: panelFooterTarget } = useSettingsPanelFooter()
 const toast = useToast()
 const { getServerValueWithDefault, setServerValue } = useSettingsConfig()
 
