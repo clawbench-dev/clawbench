@@ -143,7 +143,9 @@ describe('row icon buttons use the shared primitive', () => {
   it.each([
     ['MailSetting.vue', 'mail-icon-btn'],
     ['ProviderSetting.vue', 'provider-icon-btn'],
-    ['DockPluginSetting.vue', 'plugin-gear'],
+    // The gear moved into the shared row component (DockFeatureRow draws both
+    // the plugin and the app rows), so that is where the shared class is pinned.
+    ['DockFeatureRow.vue', 'plugin-gear'],
     ['ProviderSetting.vue', 'provider-catalog-refresh'],
   ])('%s has no local icon-button class %s', (file, legacy) => {
     const src = source(file)
