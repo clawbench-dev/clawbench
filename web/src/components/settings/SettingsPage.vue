@@ -530,7 +530,6 @@ watch(() => props.active, (val) => {
   border-top: 1px solid var(--border-color);
   flex-shrink: 0;
   gap: var(--space-4);
-  padding-bottom: calc(8 * var(--dp) + env(safe-area-inset-bottom, 0));
   overflow-x: auto;
   overflow-y: hidden;
 }

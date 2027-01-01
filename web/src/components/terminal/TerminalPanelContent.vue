@@ -2974,10 +2974,6 @@ defineExpose({ activate: () => {}, deactivate: () => {} })
 }
 .shift-tab-label { font-size: var(--font-size-2xs); font-weight: var(--font-weight-bold); line-height: 1.3; }
 
-@media (max-width: 768px) {
-  .main-toolbar-row { padding-bottom:max(var(--space-2), env(safe-area-inset-bottom)); }
-}
-
 @media (hover: none) {
   .toolbar-btn:hover { background: transparent; }
   .toolbar-btn.shortcut:hover { background: transparent; }
