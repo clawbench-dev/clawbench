@@ -116,7 +116,7 @@
               <p>遮罩只覆盖这个框，而不是整页。</p>
             </div>
             <template #footer>
-              <button class="fbtn fbtn-primary" @click="scopeModal = false">知道了</button>
+              <button class="fbtn fbtn--lg fbtn-primary" @click="scopeModal = false">知道了</button>
             </template>
           </ModalDialog>
         </OverlayScopeProvider>

@@ -67,9 +67,11 @@ describe('.fbtn variants are single-hyphen and declared only in the shared sheet
     const offenders: string[] = []
     for (const file of FILES) {
       const src = stripComments(readFileSync(file, 'utf8'))
-      if (/\bfbtn--[a-z]/.test(src)) offenders.push(rel(file))
+      // `.fbtn--lg` is the sanctioned size modifier (same naming as
+      // `.icon-btn--lg`); any other double-hyphen token is a typo.
+      if (/\bfbtn--(?!lg\b)[a-z]/.test(src)) offenders.push(rel(file))
     }
-    expect(offenders, 'use fbtn-primary / fbtn-ghost (one hyphen)').toEqual([])
+    expect(offenders, 'use fbtn-primary / fbtn-danger (one hyphen)').toEqual([])
   })
 
   it('no component declares a new pill variant (appearance on a bare .fbtn* class)', () => {
@@ -93,9 +95,14 @@ describe('.fbtn variants are single-hyphen and declared only in the shared sheet
     expect(offenders, 'the pill family lives only in assets/modal-footer-btn.css').toEqual([])
   })
 
-  it('the shared sheet still declares the ghost and primary variants', () => {
+  it('the shared sheet declares the two sizes and the colour variants', () => {
     const css = readFileSync(join(ROOT, 'assets', 'modal-footer-btn.css'), 'utf8')
+    expect(css).toMatch(/\.fbtn--lg\s*\{/)
     expect(css).toMatch(/\.fbtn-primary\s*\{/)
-    expect(css).toMatch(/\.fbtn-ghost\s*\{/)
+    expect(css).toMatch(/\.fbtn-danger\s*\{/)
+    // The old icon-only and ghost variants are gone: icon buttons use
+    // `.icon-btn`, and the "ghost" look folded into the plain secondary button.
+    expect(css).not.toMatch(/\.fbtn-icon\s*\{/)
+    expect(css).not.toMatch(/\.fbtn-ghost\s*\{/)
   })
 })

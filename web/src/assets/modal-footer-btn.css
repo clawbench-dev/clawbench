@@ -70,33 +70,14 @@
   cursor: not-allowed;
 }
 
-/* Icon-only variant of the same button: a single-action button that carries
-   just a glyph (the share centre's open-source / direct-link / share-to). It
-   keeps EVERYTHING from `.fbtn` — height 24, radius 6, border, fill, hover — so
-   it sits level and reads as the same family as its labelled neighbours; only
-   the width collapses around the 14px icon: square 24dp. */
-.fbtn-icon {
-  width: calc(24 * var(--dp));
-  padding: 0;
-}
-
-/* Ghost variant: the same 24dp pill, but transparent with a thin border and
-   secondary text — a light "view / switch" control that must sit next to the
-   solid command pills without reading as one of them (workflow run footer:
-   view snapshot + interactive/unattended mode chip). */
-.fbtn-ghost {
-  border-color: var(--border-color);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--font-size-xs);
-  font-weight: normal;
-  gap: 4px;
-  padding: 0 var(--space-3);
-}
-.fbtn-ghost:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-  border-color: var(--text-muted);
+/* Large size (28dp): a footer / bottom-bar button — the row that ends a
+   dialog or a page, where pressing it is a decision. The 24dp base stays for
+   in-row actions (settings rows, list rows, cards, chat cards). Two sizes
+   only, named like `.icon-btn` / `.icon-btn--lg`. */
+.fbtn--lg {
+  height: calc(28 * var(--dp));
+  padding: 0 var(--space-6);
+  font-size: var(--font-size-md);
 }
 
 /* Primary: solid accent pill. The border is a darker shade of the accent so

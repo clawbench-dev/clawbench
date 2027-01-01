@@ -412,9 +412,14 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 
 ### 按钮
 
-**`.fbtn`**（`web/src/assets/modal-footer-btn.css`）是唯一的按钮语言，24dp 高、圆角 6dp（`--radius-sm`，圆角矩形，与输入框 / 菜单行同一套圆角）。变体 `.fbtn-primary` / `-danger` / `-warn` / `-success` / `-icon` / `-ghost`。
+**`.fbtn`**（`web/src/assets/modal-footer-btn.css`）是唯一的圆角矩形按钮语言，圆角 6dp（`--radius-sm`，与输入框 / 菜单行同一套圆角）。**只有两档，跟图标按钮 `.icon-btn` / `.icon-btn--lg` 同名同尺寸**：
+- **小档 `.fbtn`（24dp，12dp 字）**——跟别的控件并排的行内动作：设置行内联确认、列表行、卡片行内、聊天内嵌卡片（提问卡 / 确认卡 / 交接卡）、横幅提示条。
+- **大档 `.fbtn--lg`（28dp，13dp 字）**——独占一条栏或决定一件事：弹窗 / 抽屉页脚、页面底部动作栏（任务详情、会议、工作流底栏、只读会话底栏、任务表单页脚）、空状态主按钮。
+
+颜色变体 `.fbtn-primary` / `-danger` / `-warn` / `-success`，可与 `--lg` 叠加。**同一个容器里只用一档**——一条底栏 / 一行按钮全是同一档，主次只靠颜色（`fbtn-primary`）区分，不要靠大小混排。**没有图标变体、没有 ghost 变体**：纯图标按钮用 `.icon-btn`（`--primary` / `--danger` / `--lg`），「透明底细框」已并进次按钮。
 
 - **组件若独立使用 `.fbtn`（不经过 `ModalDialog`），必须自己 `import '@/assets/modal-footer-btn.css'`**，不能依赖祖先恰好导入过。
+- **底栏里的会话列表胶囊也要跟同排按钮同档**：`SessionListPill` 传 `size="lg"`（28dp / 13dp 字，几何逐项照 `.fbtn--lg`），填充仍是它自己的中性款——风格不动、尺寸对齐。聊天输入栏那枚保持默认 `md`（跟同排的 22dp 动作行齐）。
 - **不要新建 `.xxx-btn` 局部类**（`.meeting-btn` 那类历史遗留已删）：页脚里只有 `.fbtn`，正文里的行内小动作才允许更小的局部类。
 - **页脚动作条**：`display:flex` + `gap: var(--space-3)` + `padding: var(--space-3) var(--space-4)` + `border-top: 1px solid var(--border-color)` + `background: var(--bg-primary)` + `flex-shrink: 0`；放不下时 `flex-wrap: nowrap` + `overflow-x: auto`（右对齐用 `justify-content: safe flex-end`，否则溢出的一侧滚不到）。**正文里的动作行反过来：允许换行（`flex-wrap: wrap`），不许 `flex: 1`**（换行按基础宽度判定，`flex:1` 等于 `flex-basis:0%`，永远挤一行顶出右边）。
 - 设置面板内的按钮一律复用 `.fbtn`；行内图标按钮 `.icon-btn`（24dp 见方，破坏性加 `--icon-btn--danger`）。
