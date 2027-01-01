@@ -860,7 +860,6 @@ button.wf-stage-chip:hover {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding-left: calc(34 * var(--dp));
   font-size: var(--font-size-sm);
   color: var(--text-muted);
 }

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import WorkflowStageHeader from '@/components/workflow/WorkflowStageHeader.vue'
 import type { WorkflowGraph, WorkflowRun } from '@/components/workflow/api'
+import { readWebFile } from '@/testUtils/readWebFile'
 
 const { mockPauseRun, mockResumeRun, mockCancelRun, mockStartHandoff } = vi.hoisted(() => ({
   mockPauseRun: vi.fn(),
@@ -169,15 +170,17 @@ describe('WorkflowStageHeader', () => {
     w.unmount()
   })
 
-  // 横幅缩进只给节点视图（那里有返回圆钮，要跟阶段条起头对齐）；
-  // 概览视图没有返回钮，横幅直接顶到最左，不白占 34dp。
-  it('indents the hint banner only in the node view, not in the overview', () => {
+  // 横幅一律不缩进：两个视图都从最左排起（不跟返回圆钮 / 阶段条对齐）。
+  it('never indents the hint banner', () => {
     const overview = mount(WorkflowStageHeader, { props: { run: makeRun({ status: 'paused' }), viewed: null } })
     expect(overview.find('[data-role="workflow-stage-hint"]').classes()).not.toContain('is-indented')
     overview.unmount()
     const nodeView = mountHeader(makeRun({ status: 'paused' }), { nodeId: 'n3', name: '评审·文风', execId: 'x3', sessionId: 's-n3' })
-    expect(nodeView.find('[data-role="workflow-stage-hint"]').classes()).toContain('is-indented')
+    expect(nodeView.find('[data-role="workflow-stage-hint"]').classes()).not.toContain('is-indented')
     nodeView.unmount()
+    const src = readWebFile('src/components/workflow/WorkflowStageHeader.vue')
+    const rule = src.match(/^\.wf-stage-hint\s*\{([^}]*)\}/m)?.[1] ?? ''
+    expect(rule).not.toMatch(/padding-left/)
   })
 
   // 节点视图只讲这一步：没有整条运行的状态行，也没有整条运行的命令（暂停/继续/取消运行）。
