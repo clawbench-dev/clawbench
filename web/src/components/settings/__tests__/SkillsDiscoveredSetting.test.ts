@@ -91,8 +91,8 @@ const i18n = createI18n({
           capFilterOtherAgent: 'Other agents',
           skillsOpenPath: 'Open in file manager',
           skillsPathMissing: 'File does not exist',
-          skillsDirsAdd: 'Add local directory',
-          skillsReposAdd: 'Add Git repository',
+          skillsDirsAdd: 'Local directory',
+          skillsReposAdd: 'Git repository',
           skillsDelete: 'Delete skill',
           skillsDeleteConfirm: 'Delete the skill "{name}"? The directory {path} will be removed and cannot be restored.',
           skillsDeleted: 'Deleted skill "{name}"',
@@ -639,8 +639,8 @@ describe('SkillsDiscoveredSetting footer entries', () => {
     const reposBtn = w.find('[data-skills-repos-open]')
     expect(dirsBtn.exists()).toBe(true)
     expect(reposBtn.exists()).toBe(true)
-    expect(dirsBtn.text()).toContain('Add local directory')
-    expect(reposBtn.text()).toContain('Add Git repository')
+    expect(dirsBtn.text()).toContain('Local directory')
+    expect(reposBtn.text()).toContain('Git repository')
     // Both entries live in the same footer row as the market actions.
     expect(dirsBtn.element.closest('.skills-discovered__actions')).toBeTruthy()
     expect(w.findAll('.bs-stub')).toHaveLength(0)

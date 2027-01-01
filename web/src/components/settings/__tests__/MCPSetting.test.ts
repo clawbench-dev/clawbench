@@ -747,8 +747,8 @@ describe('MCPSetting tools drawer tab binding', () => {
   }
 
   function openToolsDrawer(wrapper: ReturnType<typeof mountSetting>) {
-    const btn = wrapper.find('.mcp-row--builtin').findAll('button')[0]
-    expect(btn, '内置行必须有配置工具按钮').toBeTruthy()
+    const btn = wrapper.find('.mcp-row--builtin [data-mcp-tools-configure]')
+    expect(btn.exists(), '内置行必须有配置工具按钮').toBe(true)
     return btn.trigger('click')
   }
 

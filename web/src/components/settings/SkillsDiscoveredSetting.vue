@@ -33,17 +33,14 @@
       <CapabilityChips v-model="filter" :chips="chips" />
     </div>
 
-    <!-- The skills market, next to the listing it fills: browse / install and
-         the market sources, without leaving the page that shows what is
-         installed. Source configuration stays in its own card below. -->
-    <div class="skills-discovered__market">
-      <MarketSection
-        ref="market"
-        kind="skills"
-        :installed-names="installedNames"
-        @installed="onMarketInstalled"
-      />
-    </div>
+    <!-- The skills market's actions live in the settings footer (Teleport);
+         this wrapper only holds the sheet and its bookkeeping. -->
+    <MarketSection
+      ref="market"
+      kind="skills"
+      :installed-names="installedNames"
+      @installed="onMarketInstalled"
+    />
 
     <div class="skills-discovered__list settings-scroll-list">
       <div v-if="!skills.length" class="skills-discovered__empty">
@@ -475,18 +472,13 @@ function openPath(p: string) {
   padding: var(--space-3) var(--space-7) var(--space-4);
   border-bottom: 1px solid var(--border-color);
 }
-.skills-discovered__market {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-7) var(--space-4);
-  border-bottom: 1px solid var(--border-color);
-}
 .skills-discovered__list {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
   min-height: 0;
+  /* 列表比共享的 360dp 高一点：技能一条只有几行，360dp 只能看到三四个。 */
+  max-height: calc(560 * var(--dp));
 }
 .skills-discovered__actions {
   display: flex;

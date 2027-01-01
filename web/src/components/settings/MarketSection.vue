@@ -1,6 +1,6 @@
 <template>
   <!-- The market actions a settings page puts in its footer: the "从市场添加"
-       door, the update check and its result. Source management lives inside the
+       door and the update check (its result is shown as a toast). Source management lives inside the
        sheet (reached from 从市场添加), so the page itself carries no source
        strip above the list.
 
@@ -34,13 +34,6 @@
           <component :is="checking ? LoaderCircle : RefreshCw" :size="14" :class="{ 'market-spin': checking }" />
           {{ checking ? t('settings.items.marketChecking') : t('settings.items.marketCheckUpdates') }}
         </button>
-        <span v-if="updateCount > 0" class="market-section__updates" data-market-update-count>
-          {{ t('settings.items.marketUpdatesAvailable', { count: updateCount }) }}
-        </span>
-        <span v-else-if="checked && !checkError" class="market-section__ok" data-market-up-to-date>
-          {{ t('settings.items.marketUpToDate') }}
-        </span>
-        <span v-if="checkError" class="market-section__error" :title="checkError">{{ t('settings.items.marketCheckFailed') }}</span>
       </div>
     </Teleport>
     <MarketSheet
@@ -63,6 +56,7 @@ import '@/assets/modal-footer-btn.css'
 import MarketSheet from '@/components/market/MarketSheet.vue'
 import { useSettingsPanelFooter } from '@/composables/useSettingsPanelFooter'
 import { checkMarketUpdates, type MarketKind, type MarketUpdate } from '@/composables/useMarkets'
+import { useToast } from '@/composables/useToast'
 import { appLog } from '@/utils/appLog'
 
 const props = defineProps<{
@@ -78,14 +72,14 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const { target: panelFooterTarget } = useSettingsPanelFooter()
+const toast = useToast()
 const sheetOpen = ref(false)
 const initialSource = ref<string>()
 /** Entries the last 检查更新 flagged, for THIS kind only. */
 const updates = ref<MarketUpdate[]>([])
 const checking = ref(false)
-const checked = ref(false)
-const checkError = ref('')
 
+/** How many entries of THIS kind the last check flagged. */
 const updateCount = computed(() => updates.value.filter((u) => u.kind === props.kind).length)
 
 function openMarket(sourceId?: string) {
@@ -96,13 +90,17 @@ function openMarket(sourceId?: string) {
 async function onCheckUpdates() {
   if (checking.value) return
   checking.value = true
-  checkError.value = ''
   try {
     updates.value = await checkMarketUpdates()
-    checked.value = true
+    const count = updateCount.value
+    if (count > 0) {
+      toast.show(t('settings.items.marketUpdatesAvailable', { count }), { icon: 'info', type: 'info' })
+    } else {
+      toast.show(t('settings.items.marketUpToDate'), { icon: 'success', type: 'success' })
+    }
   } catch (err) {
-    checkError.value = err instanceof Error ? err.message : String(err)
     appLog.w('MarketSection', 'update check failed', err)
+    toast.show(t('settings.items.marketCheckFailed'), { icon: 'warning', type: 'error' })
   } finally {
     checking.value = false
   }
@@ -144,22 +142,6 @@ defineExpose({ findUpdate, markUpdated, openMarket })
 }
 .market-section__actions .fbtn--lg {
   flex: 0 0 auto;
-}
-.market-section__updates,
-.market-section__ok,
-.market-section__error {
-  flex: none;
-  white-space: nowrap;
-  font-size: var(--font-size-xs);
-}
-.market-section__updates {
-  color: var(--accent-color);
-}
-.market-section__ok {
-  color: var(--color-green);
-}
-.market-section__error {
-  color: var(--color-red);
 }
 .market-spin {
   animation: market-spin 1s linear infinite;

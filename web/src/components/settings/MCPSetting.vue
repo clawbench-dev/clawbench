@@ -30,9 +30,14 @@
           <span class="mcp-name">ClawBench</span>
           <span class="mcp-badge">{{ t('settings.items.mcpBuiltIn') }}</span>
           <span class="mcp-transport">stdio</span>
-          <button class="fbtn" @click="toolsDrawer.open()">
+          <button
+            class="icon-btn"
+            :title="t('settings.items.mcpToolsConfigure')"
+            :aria-label="t('settings.items.mcpToolsConfigure')"
+            data-mcp-tools-configure
+            @click="toolsDrawer.open()"
+          >
             <ListChecks :size="14" />
-            {{ t('settings.items.mcpToolsConfigure') }}
           </button>
         </div>
         <div class="mcp-summary">
@@ -716,6 +721,8 @@ onMounted(() => {
   flex-direction: column;
   min-height: 0;
   margin: 0 calc(-1 * var(--space-7));
+  /* 列表比共享的 360dp 高一点：连接器一条只有两行，360dp 只能看到三四个。 */
+  max-height: calc(560 * var(--dp));
 }
 .mcp-hint,
 .mcp-empty {
@@ -751,7 +758,8 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 .mcp-name {
-  font-weight: var(--font-weight-medium);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
   color: var(--text-primary);
   /* A market-installed name can be long and has no break opportunity inside it;
      without this it would push the row wider than the card. */

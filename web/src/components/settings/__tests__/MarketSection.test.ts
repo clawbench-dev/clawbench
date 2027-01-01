@@ -32,6 +32,9 @@ vi.mock('@/utils/appLog', () => ({
   appLog: { d: vi.fn(), i: vi.fn(), w: vi.fn(), e: vi.fn() },
 }))
 
+const mockToastShow = vi.fn()
+vi.mock('@/composables/useToast', () => ({ useToast: () => ({ show: (...a: unknown[]) => mockToastShow(...a) }) }))
+
 import MarketSection from '@/components/settings/MarketSection.vue'
 import { resetMarketsCache } from '@/composables/useMarkets'
 
@@ -104,21 +107,27 @@ describe('MarketSection', () => {
     expect(wrapper.find('[data-market-check-updates]').element.closest('.market-section__actions')).toBeTruthy()
   })
 
-  it('shows the update result beside the check button only after a successful check', async () => {
+  it('reports the update result as a toast, never inline beside the button', async () => {
     const wrapper = mountSection()
-    expect(wrapper.find('[data-market-up-to-date]').exists()).toBe(false)
 
     mockCheckUpdates.mockResolvedValue([
       { kind: 'mcp', local_key: 'github', name: 'github', source_id: 's', item_id: 'a', current_version: '1', latest_version: '2' },
     ])
     await wrapper.find('[data-market-check-updates]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-market-update-count]').text()).toContain('1')
+    expect(mockToastShow).toHaveBeenLastCalledWith('1 个可更新', expect.objectContaining({ type: 'info' }))
+    expect(wrapper.find('[data-market-update-count]').exists()).toBe(false)
+
+    mockCheckUpdates.mockResolvedValue([])
+    await wrapper.find('[data-market-check-updates]').trigger('click')
+    await flushPromises()
+    expect(mockToastShow).toHaveBeenLastCalledWith('都是最新版本', expect.objectContaining({ type: 'success' }))
 
     mockCheckUpdates.mockRejectedValueOnce(new Error('source timeout'))
     await wrapper.find('[data-market-check-updates]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('.market-section__error').attributes('title')).toBe('source timeout')
+    expect(mockToastShow).toHaveBeenLastCalledWith('检查更新失败', expect.objectContaining({ type: 'error' }))
+    expect(wrapper.find('.market-section__error').exists()).toBe(false)
   })
 
   it('reports only the flagged entries of its own kind', async () => {
