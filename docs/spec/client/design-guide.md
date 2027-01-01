@@ -553,7 +553,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 
 ### Toast
 
-`useToast()`：**图标是内置结构，调用方不传 emoji**（`icon` 传 `ToastIconKey`，不传按 `type` 取默认；`loading` 渲染转环）；悬停暂停倒计时；结束文本选择的 click 不关 toast。样例：弹层浮层 · ToastNotification。
+`useToast()`：**图标是内置结构，调用方不传 emoji**（`icon` 传 `ToastIconKey`，不传按 `type` 取默认；`loading` 渲染转环）；**五种类型各有样式**（success / info / loading 是胶囊，warning / error 是带左竖条的圆角矩形；warning 与 error 的区分在「还能继续但要注意」vs「动作失败」，不要用 `type: 'error'` + `icon: 'warning'` 凑）；悬停暂停倒计时；结束文本选择的 click 不关 toast。样例：弹层浮层 · ToastNotification。
 
 ### 角标
 

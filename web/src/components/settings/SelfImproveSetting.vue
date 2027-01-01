@@ -417,7 +417,7 @@ async function persist(key: string, value: unknown): Promise<void> {
     cfg[key] = serverValue(key)
     const detail = e instanceof Error ? e.message : String(e)
     const base = t('settings.items.selfImproveSaveFailed')
-    toast.show(detail ? `${base} ${detail}` : base, { icon: 'warning', type: 'error' })
+    toast.show(detail ? `${base} ${detail}` : base, { type: 'warning' })
   } finally {
     saving.value = false
     savingKey.value = ''
@@ -446,7 +446,7 @@ function save(key: string, value: unknown): void {
     // would only see "save failed". Keep the typed text so it can be fixed
     // (the row shows `atInvalid` showing the warning); nothing is sent.
     cfg.at = value
-    toast.show(t('settings.items.selfImproveAtInvalid'), { icon: 'warning', type: 'error' })
+    toast.show(t('settings.items.selfImproveAtInvalid'), { type: 'warning' })
     return
   }
   if (cfg[key] === value && savingKey.value !== key && !queue.some((q) => q.key === key)) return
@@ -498,7 +498,7 @@ function saveNumber(key: string, raw: unknown): void {
   const max = NUMBER_MAX[key]
   if ((min !== undefined && v < min) || (max !== undefined && v > max)) {
     // Out of the row's range: show the structured warning instead of a 400.
-    toast.show(t('settings.items.selfImproveNumberRange', { min, max }), { icon: 'warning', type: 'error' })
+    toast.show(t('settings.items.selfImproveNumberRange', { min, max }), { type: 'warning' })
     return
   }
   save(key, v)

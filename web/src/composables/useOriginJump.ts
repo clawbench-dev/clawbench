@@ -3,7 +3,7 @@ import { store as defaultStore } from '@/stores/app'
 import { getFileType } from '@/utils/fileType'
 import { setFileScroll } from '@/utils/fileScrollCache'
 import { gt as defaultGt } from '@/composables/useLocale'
-import { useToast, type ToastIconKey } from '@/composables/useToast'
+import { useToast, type ToastIconKey, type ToastType } from '@/composables/useToast'
 import { PANE_RIGHT, type ActivePane } from '@/composables/useWideScreenLayout'
 import {
   useNavigationContext,
@@ -46,7 +46,7 @@ export interface OriginJumpOptions {
     gt?: (key: string, args?: Record<string, unknown>) => string
   }
   toast?: {
-    show: (msg: string, opts?: { icon?: ToastIconKey; type?: 'info' | 'error' | 'success'; duration?: number }) => void
+    show: (msg: string, opts?: { icon?: ToastIconKey; type?: ToastType; duration?: number }) => void
   }
 }
 
@@ -167,7 +167,7 @@ export function useOriginJump(options: OriginJumpOptions) {
         }
         const ok = await store.selectFile(origin.filePath)
         if (!ok) {
-          toast.show(t('file.toast.fileNotFoundReturned'), { type: 'error', icon: 'warning', duration: 2000 })
+          toast.show(t('file.toast.fileNotFoundReturned'), { type: 'warning', duration: 2000 })
           directoryReturn.clear()
           navigation.consume()
           return true

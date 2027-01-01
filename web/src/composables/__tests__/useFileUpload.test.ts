@@ -792,7 +792,7 @@ describe('useFileUpload', () => {
       // The final aggregate toast is upload.failed and carries the backend reason.
       expect(mockToastShow).toHaveBeenCalledWith(
         expect.stringContaining('upload.failed'),
-        expect.objectContaining({ type: 'error' }),
+        expect.objectContaining({ type: 'warning' }),
       )
       const failedCall = mockToastShow.mock.calls.find((call: any[]) => typeof call[0] === 'string' && call[0].includes('upload.failed'))
       expect(failedCall![0]).toContain('DirectoryNotFound')
@@ -816,7 +816,7 @@ describe('useFileUpload', () => {
 
       expect(mockToastShow).toHaveBeenCalledWith(
         expect.stringContaining('upload.partial'),
-        expect.objectContaining({ type: 'error' }),
+        expect.objectContaining({ type: 'warning' }),
       )
       const partialCall = mockToastShow.mock.calls.find((call: any[]) => typeof call[0] === 'string' && call[0].includes('upload.partial'))
       // Mock gt renders params as JSON: {ok:1,failed:1,error:...}

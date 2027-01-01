@@ -716,7 +716,7 @@ async function finish() {
     await markDismissed()
   } catch (err) {
     appLog.e(TAG, `failed to apply preset ${selectedPreset.value}`, err)
-    toast.show(t('welcomeInfo.presetFailed'), { icon: 'warning', type: 'error' })
+    toast.show(t('welcomeInfo.presetFailed'), { type: 'warning' })
   } finally {
     applying.value = false
   }

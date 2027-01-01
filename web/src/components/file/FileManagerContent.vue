@@ -3651,7 +3651,7 @@ async function doSendByMail() {
     closeCtxMenu()
     const res = await sendPathsByMail([path], entry.type === 'dir' ? name + '.zip' : name)
     if (res.outcome === 'no-mailbox') {
-        if (toast) toast.show(t('file.toast.mailNotConfigured'), { icon: 'warning', type: 'error', duration: 3000 })
+        if (toast) toast.show(t('file.toast.mailNotConfigured'), { type: 'warning', duration: 3000 })
     } else if (res.outcome === 'failed') {
         if (toast) toast.show(res.error || t('file.toast.mailSendFailed'), { icon: 'error', type: 'error', duration: 3000 })
     }
@@ -3914,12 +3914,12 @@ async function onKBPicked(collection) {
         // Only failures: the server's reason is the whole story ("1 failed"
         // would hide that a legacy .doc just needs saving as .docx).
         if (failureText && totals.added === 0 && totals.skipped === 0 && totals.duplicates === 0) {
-            toast.show(failureText, { icon: 'warning', type: 'error', duration: 4000 })
+            toast.show(failureText, { type: 'warning', duration: 4000 })
             return
         }
         if (totals.added === 0 && totals.failed === 0) {
             const hint = skipReasonHint(skipReasons, kbT)
-            toast.show(hint || t('kb.dirImportEmpty'), { icon: 'warning', type: 'error', duration: 3000 })
+            toast.show(hint || t('kb.dirImportEmpty'), { type: 'warning', duration: 3000 })
             return
         }
         // One toast: show() replaces the visible message, so a second call

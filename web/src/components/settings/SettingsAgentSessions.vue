@@ -256,12 +256,12 @@ async function openSession(item: AgentSessionEntry) {
         body: JSON.stringify({ session_id: item.sessionId }),
       })
       if (!resp.ok) {
-        toast.show(t('settings.items.agentSessionsResumeFailed'), { icon: 'warning', type: 'error' })
+        toast.show(t('settings.items.agentSessionsResumeFailed'), { type: 'warning' })
         return
       }
     } catch (err) {
       appLog.e(TAG, 'failed to resume archived session', err)
-      toast.show(t('settings.items.agentSessionsResumeFailed'), { icon: 'warning', type: 'error' })
+      toast.show(t('settings.items.agentSessionsResumeFailed'), { type: 'warning' })
       return
     }
   }

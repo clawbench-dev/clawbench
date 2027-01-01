@@ -53,6 +53,11 @@ describe('ToastNotification', () => {
     expect(document.querySelector('.toast')!.classList.contains('toast-error')).toBe(true)
   })
 
+  it('applies type-specific class for warning', () => {
+    mountToast(createMockToast({ type: 'warning' }))
+    expect(document.querySelector('.toast')!.classList.contains('toast-warning')).toBe(true)
+  })
+
   it('displays the message text', () => {
     mountToast(createMockToast({ message: 'Hello world' }))
     expect(document.querySelector('.toast-text')!.textContent).toBe('Hello world')

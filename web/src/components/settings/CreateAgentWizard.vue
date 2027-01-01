@@ -422,7 +422,7 @@ async function patchExisting(): Promise<boolean> {
         error.value = t('settings.items.agentCreateAcpInvalidName')
         return false
       default:
-        toast.show(t('settings.items.createAgentFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+        toast.show(t('settings.items.createAgentFailed'), { type: 'warning', duration: 3000 })
         return false
     }
   } finally {
@@ -475,7 +475,7 @@ async function submit(): Promise<string> {
         error.value = t('settings.items.agentCreateAcpInvalidName')
         return ''
       default:
-        toast.show(t('settings.items.createAgentFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+        toast.show(t('settings.items.createAgentFailed'), { type: 'warning', duration: 3000 })
         return ''
     }
   } finally {

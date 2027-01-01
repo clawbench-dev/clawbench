@@ -414,7 +414,7 @@ function onDrop(e: DragEvent): void {
 
 function pickFiles(): void {
   if (!importAvailable.value) {
-    toast.show(t('meeting.list.importUnavailable'), { type: 'error', icon: 'warning' })
+    toast.show(t('meeting.list.importUnavailable'), { type: 'warning' })
     return
   }
   fileInput.value?.click()
@@ -451,12 +451,12 @@ async function importFiles(files: File[]): Promise<void> {
   const media = files.filter(isMediaFile)
   if (media.length === 0) {
     if (files.length > 0) {
-      toast.show(t('meeting.list.importUnsupported'), { type: 'error', icon: 'warning' })
+      toast.show(t('meeting.list.importUnsupported'), { type: 'warning' })
     }
     return
   }
   if (!importAvailable.value) {
-    toast.show(t('meeting.list.importUnavailable'), { type: 'error', icon: 'warning' })
+    toast.show(t('meeting.list.importUnavailable'), { type: 'warning' })
     return
   }
   if (importing.value) return
@@ -482,7 +482,7 @@ async function importFiles(files: File[]): Promise<void> {
 
   if (imported === 0) {
     toast.show(t('meeting.list.importFailed', { reason: importFailText(lastReason) }), {
-      type: 'error', icon: 'warning', duration: 6000,
+      type: 'warning', duration: 6000,
     })
     return
   }
@@ -712,7 +712,7 @@ async function askDelete(s: MeetingRecord): Promise<void> {
   // click did nothing.
   toast.show(
     res.reason === 'busy' ? t('meeting.detail.deleteBusy') : t('meeting.detail.deleteFailed'),
-    { type: 'error', icon: 'warning' },
+    { type: 'warning' },
   )
 }
 
@@ -738,7 +738,7 @@ async function askClearAll(): Promise<void> {
   try {
     const res = await history.clearAll()
     if (!res.ok) {
-      toast.show(t('meeting.list.clearAllFailed'), { type: 'error', icon: 'warning' })
+      toast.show(t('meeting.list.clearAllFailed'), { type: 'warning' })
       return
     }
     schedulePoll()

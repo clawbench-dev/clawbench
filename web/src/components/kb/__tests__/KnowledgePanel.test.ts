@@ -983,7 +983,7 @@ describe('KnowledgePanel', () => {
     await wrapper.trigger('drop', { dataTransfer: fileDrop([new File(['x'], 'x.md')]) })
     await flushPromises()
 
-    expect(h.toast).toHaveBeenCalledWith('b.exe: unsupported', expect.objectContaining({ type: 'error' }))
+    expect(h.toast).toHaveBeenCalledWith('b.exe: unsupported', expect.objectContaining({ type: 'warning' }))
     wrapper.unmount()
   })
 

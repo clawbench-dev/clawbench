@@ -230,7 +230,7 @@ function copyValue(value: string) {
   copyText(
     value,
     () => toast.show(t('settings.items.webdavCopied'), { icon: 'success', type: 'success', duration: 2000 }),
-    () => toast.show(t('settings.items.webdavCopyFailed'), { icon: 'warning', type: 'error', duration: 3000 }),
+    () => toast.show(t('settings.items.webdavCopyFailed'), { type: 'warning', duration: 3000 }),
   )
 }
 

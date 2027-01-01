@@ -970,7 +970,7 @@ describe('MeetingDetail rename', () => {
     expect(renameMock).not.toHaveBeenCalled()
     expect(toastShowMock).toHaveBeenCalledWith(
       enMessages.meeting.detail.renameTooLong.replace('{n}', '80'),
-      expect.objectContaining({ type: 'error' }),
+      expect.objectContaining({ type: 'warning' }),
     )
   })
 
@@ -985,7 +985,7 @@ describe('MeetingDetail rename', () => {
 
     expect(toastShowMock).toHaveBeenCalledWith(
       enMessages.meeting.detail.renameFailed,
-      expect.objectContaining({ type: 'error' }),
+      expect.objectContaining({ type: 'warning' }),
     )
     expect(w.find('.meeting-header__title').text()).toBe('Release review')
   })

@@ -255,8 +255,7 @@ describe('MeetingStage source picker', () => {
     await flushPromises()
 
     expect(toastShow).toHaveBeenCalledWith('Could not switch; keeping the current picture', {
-      type: 'error',
-      icon: 'warning',
+      type: 'warning',
     })
     // The toast is the ONLY surface: a persistent copy under the tabs outlived
     // the toast and stayed there until the next successful action.

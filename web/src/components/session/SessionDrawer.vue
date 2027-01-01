@@ -216,7 +216,7 @@ async function handleWorkflowPicked(workflowId, usesInput = false) {
     // 「graph validation failed」。
     const details = e && typeof e === 'object' ? e.details : undefined
     const first = Array.isArray(details) ? details.find((d) => d && d.message)?.message : ''
-    toast.show(first || (e instanceof Error ? e.message : String(e)), { type: 'error', icon: 'warning', duration: 6000 })
+    toast.show(first || (e instanceof Error ? e.message : String(e)), { type: 'warning', duration: 6000 })
   } finally {
     startingWorkflow.value = false
   }

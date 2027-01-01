@@ -1135,7 +1135,7 @@ async function onSave() {
       if (hasEnabledPorts.value) await reconnectTunnel()
     } catch (err) {
       appLog.w(TAG, 'tunnel reconnect after transport change failed', err)
-      toast.show(t('settings.panel.transportApplyFailed'), { icon: 'warning', type: 'error', duration: 5000 })
+      toast.show(t('settings.panel.transportApplyFailed'), { type: 'warning', duration: 5000 })
       return
     } finally {
       saving.value = false
@@ -1244,7 +1244,7 @@ async function handleRagRebuild(kind: RebuildKind) {
     } else if (status.status === 'error') {
       toast.show(
         status.error || t('settings.items.ragRebuildFailed'),
-        { icon: 'warning', type: 'error', duration: 5000 },
+        { type: 'warning', duration: 5000 },
       )
     } else if (status.status === 'cancelled') {
       toast.show(t('settings.items.ragRebuildCancelled'), { icon: 'stop', type: 'info', duration: 3000 })
@@ -1259,7 +1259,7 @@ async function handleRagRebuild(kind: RebuildKind) {
       : ''
     toast.show(
       serverMsg || t('settings.items.ragRebuildFailed'),
-      { icon: 'warning', type: 'error', duration: 5000 },
+      { type: 'warning', duration: 5000 },
     )
   } finally {
     ragRebuildKind.value = null

@@ -156,7 +156,7 @@ export function useSessionManager(options: UseSessionManagerOptions) {
       // entry stays in the queue until its own turn drains. Joining the running
       // turn is a separate, explicit action on that entry (handlePendingAction).
     } catch {
-      toast.show(gt('session.queueFailed'), { icon: 'warning', type: 'error' })
+      toast.show(gt('session.queueFailed'), { type: 'warning' })
       // On enqueue failure, remove the optimistic queue entry we just added.
       if (queueId) {
         removeQueued(sessionId, queueId)
@@ -182,7 +182,7 @@ export function useSessionManager(options: UseSessionManagerOptions) {
       )
       removeQueued(sessionId, queueId)
     } catch {
-      toast.show(gt('session.removeFailed'), { icon: 'warning', type: 'error' })
+      toast.show(gt('session.removeFailed'), { type: 'warning' })
     }
   }
 
@@ -239,7 +239,7 @@ export function useSessionManager(options: UseSessionManagerOptions) {
         toast.show(gt('chat.pending.alreadySent'), { icon: 'warning', type: 'info' })
         return false
       }
-      toast.show(gt('chat.pending.editFailed'), { icon: 'warning', type: 'error' })
+      toast.show(gt('chat.pending.editFailed'), { type: 'warning' })
       return false
     }
   }
@@ -289,7 +289,7 @@ export function useSessionManager(options: UseSessionManagerOptions) {
           data?.msgKey === 'QueueInjectStranded'
             ? gt('chat.pending.insertStranded')
             : gt('chat.pending.actionFailed'),
-          { icon: 'warning', type: 'error' },
+          { type: 'warning' },
         )
         return false
       }
@@ -304,7 +304,7 @@ export function useSessionManager(options: UseSessionManagerOptions) {
         } else if (data?.reason === 'not_queued') {
           toast.show(gt('chat.pending.interruptNotQueued'), { icon: 'warning', type: 'info' })
         } else {
-          toast.show(gt('chat.pending.actionFailed'), { icon: 'warning', type: 'error' })
+          toast.show(gt('chat.pending.actionFailed'), { type: 'warning' })
         }
         return false
       }
@@ -337,7 +337,7 @@ export function useSessionManager(options: UseSessionManagerOptions) {
       // queue anyway, so this is not a failure worth alarming about.
       return false
     } catch {
-      toast.show(gt('chat.pending.actionFailed'), { icon: 'warning', type: 'error' })
+      toast.show(gt('chat.pending.actionFailed'), { type: 'warning' })
       return false
     }
   }
@@ -368,7 +368,7 @@ export function useSessionManager(options: UseSessionManagerOptions) {
         files?: FileEntry[]
       } | null
       if (!resp.ok || !data?.queueId) {
-        toast.show(gt('chat.pending.mergeFailed'), { icon: 'warning', type: 'error' })
+        toast.show(gt('chat.pending.mergeFailed'), { type: 'warning' })
         return ''
       }
       // The backend row is authoritative; mirror it locally so the panel shows
@@ -378,7 +378,7 @@ export function useSessionManager(options: UseSessionManagerOptions) {
       addQueued(sessionId, { queueId: data.queueId, text: data.text || '', files: data.files || [] })
       return data.queueId
     } catch {
-      toast.show(gt('chat.pending.mergeFailed'), { icon: 'warning', type: 'error' })
+      toast.show(gt('chat.pending.mergeFailed'), { type: 'warning' })
       return ''
     }
   }
@@ -416,12 +416,12 @@ export function useSessionManager(options: UseSessionManagerOptions) {
         resp.status === 409
           ? gt('chat.pending.reorderStale')
           : gt('chat.pending.reorderFailed'),
-        { icon: 'warning', type: resp.status === 409 ? 'info' : 'error' },
+        { icon: 'warning', type: resp.status === 409 ? 'info' : 'warning' },
       )
       return false
     } catch {
       setQueueOrder(sessionId, previous)
-      toast.show(gt('chat.pending.reorderFailed'), { icon: 'warning', type: 'error' })
+      toast.show(gt('chat.pending.reorderFailed'), { type: 'warning' })
       return false
     }
   }

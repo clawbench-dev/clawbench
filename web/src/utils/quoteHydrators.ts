@@ -89,7 +89,7 @@ registerQuoteHydrator('mail', async (mailId) => {
     appLog.w(TAG, 'mail quote drop failed', e)
     // The drop happened; say so rather than leaving the user with a drag that
     // visibly did nothing. (The old code path toasted from App.vue only.)
-    useToast().show(gt('common.operationFailed'), { type: 'error', icon: 'warning' })
+    useToast().show(gt('common.operationFailed'), { type: 'warning' })
     return null
   }
 })

@@ -773,7 +773,7 @@ async function regenerateWebhookToken() {
     }
   } catch (e) {
     appLog.w('TaskForm', 'regenerate webhook token failed', e)
-    toast.show(t('task.form.webhookRegenerateFailed'), { icon: 'warning', type: 'error' })
+    toast.show(t('task.form.webhookRegenerateFailed'), { type: 'warning' })
   } finally {
     regenerating.value = false
   }

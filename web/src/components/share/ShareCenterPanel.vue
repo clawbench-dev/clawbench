@@ -669,7 +669,7 @@ async function saveSettings(): Promise<void> {
   if (!item) return
   const ttlRaw = editTtlDays.value.trim()
   if (ttlRaw !== '' && (!Number.isInteger(Number(ttlRaw)) || Number(ttlRaw) < 0)) {
-    toast.show(t('shareSecurity.ttlInvalid'), { icon: 'warning', type: 'error', duration: 2500 })
+    toast.show(t('shareSecurity.ttlInvalid'), { type: 'warning', duration: 2500 })
     return
   }
   const body: Record<string, unknown> = { kind: apiKind(item), token: item.token }
@@ -702,7 +702,7 @@ async function saveSettings(): Promise<void> {
     await reload()
   } catch (e) {
     appLog.w(TAG, 'save share settings failed', e)
-    toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(e instanceof Error ? e.message : String(e), { type: 'warning', duration: 3000 })
   } finally {
     savingSettings.value = false
   }
@@ -785,7 +785,7 @@ async function revokeOne(item: ShareItem): Promise<void> {
     }
   } catch (e) {
     appLog.w(TAG, 'revoke failed', e)
-    toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(e instanceof Error ? e.message : String(e), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -805,7 +805,7 @@ async function clearAll(): Promise<void> {
     toast.show(t('shareCenter.cleared'), { icon: 'link', type: 'success', duration: 2200 })
   } catch (e) {
     appLog.w(TAG, 'clear-all failed', e)
-    toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(e instanceof Error ? e.message : String(e), { type: 'warning', duration: 3000 })
   } finally {
     clearing.value = false
   }

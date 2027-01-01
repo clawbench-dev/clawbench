@@ -276,7 +276,7 @@ const legacyKeys: Record<string, {
                     ? 'settings.items.screenshotHotkeyInvalid'
                     : 'settings.items.screenshotHotkeyTaken',
                 ),
-                { type: 'error', icon: 'warning' },
+                { type: 'warning' },
               )
               // The shell kept the previous binding when the new one was
               // refused: show that one instead of the value that did not take.
@@ -325,7 +325,7 @@ const legacyKeys: Record<string, {
                     ? 'settings.items.screenshotHotkeyInvalid'
                     : 'settings.items.screenshotHotkeyTaken',
                 ),
-                { type: 'error', icon: 'warning' },
+                { type: 'warning' },
               )
               // Stay off: the shell could not bind the stored combination.
               // Adopt its real state rather than assuming — it may have kept a
@@ -358,7 +358,7 @@ const legacyKeys: Record<string, {
               if (result.error === 'unsupported') {
                 useToast().show(
                   i18n.global.t('settings.items.crossAppVoiceUnsupported'),
-                  { type: 'error', icon: 'warning' },
+                  { type: 'warning' },
                 )
               }
             })
@@ -1407,8 +1407,7 @@ export function useSettingsConfig() {
         if (!screenshotHotkeyWarned) {
           screenshotHotkeyWarned = true
           useToast().show(i18n.global.t('settings.items.screenshotHotkeyTaken'), {
-            type: 'error',
-            icon: 'warning',
+            type: 'warning',
           })
         }
       }

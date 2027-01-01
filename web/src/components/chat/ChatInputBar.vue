@@ -651,7 +651,7 @@ async function summarizeCurrentSession() {
     // interface is showing (a Chinese client on an English UI would otherwise
     // get a Chinese toast). The server's own sentence is the fallback for a
     // failure this switch does not know about.
-    toast.show(summarizeErrorText(e, t), { icon: 'warning', type: 'error' })
+    toast.show(summarizeErrorText(e, t), { type: 'warning' })
   } finally {
     summarizing.value = false
   }
@@ -2722,14 +2722,14 @@ async function pasteNativeClipboardImage(native, now) {
   try {
     const base64 = await native.readClipboardImage()
     if (!base64) {
-      toast.show(t('upload.unknownError'), { icon: 'warning', type: 'error' })
+      toast.show(t('upload.unknownError'), { type: 'warning' })
       return
     }
     const file = base64ImageToFile(base64, `clipboard_${now}.png`)
     await uploadAndAttach([file])
   } catch (err) {
     appLog.w('ChatInputBar', 'native clipboard image paste failed', err)
-    toast.show(t('upload.unknownError'), { icon: 'warning', type: 'error' })
+    toast.show(t('upload.unknownError'), { type: 'warning' })
   } finally {
     if (generation === pasteUploadGeneration) {
       pasteOverlayTimer = setTimeout(() => {

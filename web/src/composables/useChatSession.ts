@@ -955,7 +955,7 @@ export function useChatSession(options: UseChatSessionOptions) {
       // request DID reach the server, so the failure is actionable.
       const _msg = err instanceof Error ? err.message : ''
       if (!isTransportError(err)) {
-        toast.show(_msg ? gt('chat.session.loadHistoryFailedDetail', { error: _msg }) : gt('chat.session.loadHistoryFailed'), { icon: 'warning', type: 'error' })
+        toast.show(_msg ? gt('chat.session.loadHistoryFailedDetail', { error: _msg }) : gt('chat.session.loadHistoryFailed'), { type: 'warning' })
       }
       loadHistoryInProgress = false
       if (pendingReload) {
@@ -1382,7 +1382,7 @@ export function useChatSession(options: UseChatSessionOptions) {
     // when we already know creation will fail.
     const maxCount = store.state.sessionMaxCount
     if (maxCount > 0 && store.state.sessionCount >= maxCount) {
-      toast.show(gt('chat.session.sessionLimitReached'), { icon: 'warning', type: 'error' })
+      toast.show(gt('chat.session.sessionLimitReached'), { type: 'warning' })
       return
     }
     // Immediately clear identity and show switching overlay so the user
@@ -1475,10 +1475,10 @@ export function useChatSession(options: UseChatSessionOptions) {
           who
             ? gt('chat.session.createSessionNeedsLogin', { agent: getAgentName(who) })
             : gt('chat.session.createSessionNeedsLoginGeneric'),
-          { icon: 'warning', type: 'error', duration: 6000 },
+          { type: 'warning', duration: 6000 },
         )
       } else {
-        toast.show(_msg ? gt('chat.session.createSessionFailedDetail', { error: _msg }) : gt('chat.session.createSessionFailed'), { icon: 'warning', type: 'error' })
+        toast.show(_msg ? gt('chat.session.createSessionFailedDetail', { error: _msg }) : gt('chat.session.createSessionFailed'), { type: 'warning' })
       }
       // Reset switching/input state on failure — switchSession won't run so
       // its finally block won't fire. On success, switchSession's finally
@@ -1581,11 +1581,11 @@ export function useChatSession(options: UseChatSessionOptions) {
           toast.show(gt('chat.session.archived', { count: data.sessionCount ?? '', max: maxCount }), { icon: 'archive', type: 'success', duration: 2000 })
         }
       } else {
-        toast.show(gt('chat.session.archiveFailed'), { icon: 'warning', type: 'error' })
+        toast.show(gt('chat.session.archiveFailed'), { type: 'warning' })
       }
     } catch (err: unknown) {
       appLog.e(TAG, 'Failed to archive session:', err)
-      toast.show(gt('chat.session.archiveFailed'), { icon: 'warning', type: 'error' })
+      toast.show(gt('chat.session.archiveFailed'), { type: 'warning' })
     } finally {
       pendingSessionOps.value.delete(sessionId)
     }
@@ -1624,11 +1624,11 @@ export function useChatSession(options: UseChatSessionOptions) {
         if (typeof data.sessionCount === 'number') store.state.sessionCount = data.sessionCount
         toast.show(gt('chat.session.destroyed'), { icon: 'delete', type: 'success', duration: 2000 })
       } else {
-        toast.show(gt('chat.session.destroyFailed'), { icon: 'warning', type: 'error' })
+        toast.show(gt('chat.session.destroyFailed'), { type: 'warning' })
       }
     } catch (err: unknown) {
       appLog.e(TAG, 'Failed to destroy session:', err)
-      toast.show(gt('chat.session.destroyFailed'), { icon: 'warning', type: 'error' })
+      toast.show(gt('chat.session.destroyFailed'), { type: 'warning' })
     } finally {
       pendingSessionOps.value.delete(sessionId)
     }
@@ -2044,15 +2044,15 @@ export function useChatSession(options: UseChatSessionOptions) {
           const errData = await resp.json().catch(() => ({}))
           const msgKey = errData.msgKey || ''
           if (resp.status === 409 || msgKey === 'SessionLimitReached') {
-            toast.show(gt('chat.session.sessionLimitReached'), { icon: 'warning', type: 'error' })
+            toast.show(gt('chat.session.sessionLimitReached'), { type: 'warning' })
           } else {
-            toast.show(errData.error || gt('chat.session.continueFailed'), { icon: 'warning', type: 'error' })
+            toast.show(errData.error || gt('chat.session.continueFailed'), { type: 'warning' })
           }
           return false
         }
         const data = await resp.json()
         if (!data.ok || !data.sessionId) {
-          toast.show(gt('chat.session.continueFailed'), { icon: 'warning', type: 'error' })
+          toast.show(gt('chat.session.continueFailed'), { type: 'warning' })
           return false
         }
         sessionId = data.sessionId
@@ -2076,7 +2076,7 @@ export function useChatSession(options: UseChatSessionOptions) {
       return true
     } catch (err: unknown) {
       appLog.e(TAG, 'Failed to continue from execution:', err)
-      toast.show(gt('chat.session.continueFailed'), { icon: 'warning', type: 'error' })
+      toast.show(gt('chat.session.continueFailed'), { type: 'warning' })
       return false
     }
   }
@@ -2121,15 +2121,15 @@ export function useChatSession(options: UseChatSessionOptions) {
         const errData = await resp.json().catch(() => ({}))
         const msgKey = errData.msgKey || ''
         if (resp.status === 409 || msgKey === 'SessionLimitReached') {
-          toast.show(gt('chat.session.sessionLimitReached'), { icon: 'warning', type: 'error' })
+          toast.show(gt('chat.session.sessionLimitReached'), { type: 'warning' })
         } else {
-          toast.show(errData.error || gt('chat.session.forkFailed'), { icon: 'warning', type: 'error' })
+          toast.show(errData.error || gt('chat.session.forkFailed'), { type: 'warning' })
         }
         return false
       }
       const data = await resp.json()
       if (!data.ok || !data.sessionId) {
-        toast.show(gt('chat.session.forkFailed'), { icon: 'warning', type: 'error' })
+        toast.show(gt('chat.session.forkFailed'), { type: 'warning' })
         return false
       }
       const maxCount = store.state.sessionMaxCount
@@ -2158,7 +2158,7 @@ export function useChatSession(options: UseChatSessionOptions) {
       return true
     } catch (err: unknown) {
       appLog.e(TAG, 'Failed to fork session:', err)
-      toast.show(gt('chat.session.forkFailed'), { icon: 'warning', type: 'error' })
+      toast.show(gt('chat.session.forkFailed'), { type: 'warning' })
       return false
     }
   }
@@ -2184,13 +2184,13 @@ export function useChatSession(options: UseChatSessionOptions) {
         if (resp.status === 400 && msgKey === 'NothingToRewind') {
           toast.show(gt('chat.session.nothingToRewind'), { icon: 'info', type: 'info' })
         } else {
-          toast.show(errData.error || gt('chat.session.rewindFailed'), { icon: 'warning', type: 'error' })
+          toast.show(errData.error || gt('chat.session.rewindFailed'), { type: 'warning' })
         }
         return ''
       }
       const data = await resp.json()
       if (!data.ok) {
-        toast.show(gt('chat.session.rewindFailed'), { icon: 'warning', type: 'error' })
+        toast.show(gt('chat.session.rewindFailed'), { type: 'warning' })
         return ''
       }
       // Plan progress is NOT persisted: it lives only on the ACP connection
@@ -2221,7 +2221,7 @@ export function useChatSession(options: UseChatSessionOptions) {
       return data.restoredText || ''
     } catch (err: unknown) {
       appLog.e(TAG, 'Failed to rewind session:', err)
-      toast.show(gt('chat.session.rewindFailed'), { icon: 'warning', type: 'error' })
+      toast.show(gt('chat.session.rewindFailed'), { type: 'warning' })
       return ''
     }
   }

@@ -839,7 +839,7 @@ export function useAutoSpeech() {
       }
 
       if (result.summarizeFailed) {
-        toast.show(gt('autoSpeech.summaryFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+        toast.show(gt('autoSpeech.summaryFailed'), { type: 'warning', duration: 3000 })
       }
 
       if (result.summary) {

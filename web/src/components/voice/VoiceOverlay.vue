@@ -438,8 +438,7 @@ function onCrossAppHotkey(e: Event) {
 function onCrossAppGlobalFailed(e: Event) {
   const accelerator = (e as CustomEvent<{ accelerator?: string }>).detail?.accelerator ?? ''
   toast.show(t('chat.voice.globalShortcutTaken', { key: accelerator || shortcutLabel.value }), {
-    icon: 'warning',
-    type: 'error',
+    type: 'warning',
     duration: 6000,
   })
 }

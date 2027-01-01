@@ -339,7 +339,7 @@ async function translate(code: string, refresh = false): Promise<void> {
     showTranslated.value = true
   } catch (e) {
     appLog.w('MailReader', 'translate failed', e)
-    toast.show(mailErrorMessage(e, t), { type: 'error', icon: 'warning' })
+    toast.show(mailErrorMessage(e, t), { type: 'warning' })
   } finally {
     translating.value = false
   }
@@ -456,7 +456,7 @@ async function attachToChat(a: MailAttachment): Promise<void> {
     await uploadAndAttach([file])
   } catch (e) {
     appLog.w('MailReader', 'attach to chat failed', e)
-    toast.show(t('mail.reader.attachFailed'), { type: 'error', icon: 'warning' })
+    toast.show(t('mail.reader.attachFailed'), { type: 'warning' })
   } finally {
     attachingId.value = 0
   }

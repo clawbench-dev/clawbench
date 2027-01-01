@@ -4134,7 +4134,7 @@ describe('loadHistory', () => {
 
     expect(mockToastFn).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ type: 'error' })
+      expect.objectContaining({ type: 'warning' })
     )
   })
 
@@ -4171,7 +4171,7 @@ describe('loadHistory', () => {
 
     expect(mockToastFn).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ type: 'error' })
+      expect.objectContaining({ type: 'warning' })
     )
   })
 
@@ -4438,7 +4438,7 @@ describe('loadHistory', () => {
 
     expect(mockToastFn).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ type: 'error' })
+      expect.objectContaining({ type: 'warning' })
     )
     expect(session.switching.value).toBe(false)
   })
@@ -4457,7 +4457,7 @@ describe('loadHistory', () => {
 
     expect(mockToastFn).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ type: 'error' })
+      expect.objectContaining({ type: 'warning' })
     )
     expect(session.switching.value).toBe(false)
   })
@@ -4805,7 +4805,7 @@ describe('createSession', () => {
 
     expect(mockToastFn).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ type: 'error' })
+      expect.objectContaining({ type: 'warning' })
     )
   })
 
@@ -4820,7 +4820,7 @@ describe('createSession', () => {
 
     expect(mockToastFn).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ type: 'error' })
+      expect.objectContaining({ type: 'warning' })
     )
   })
 
@@ -5075,7 +5075,7 @@ describe('createSession', () => {
     expect(currentSessionId.value).toBe('old-session')
     expect(mockToastFn).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ type: 'error' })
+      expect.objectContaining({ type: 'warning' })
     )
   })
 
@@ -5117,7 +5117,7 @@ describe('createSession', () => {
     // sessionLimitReached toast should be shown
     expect(mockToastFn).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ type: 'error', icon: 'warning' })
+      expect.objectContaining({ type: 'warning' })
     )
   })
 
@@ -5685,7 +5685,7 @@ describe('archiveSession', () => {
     // Error toast shown when data.ok is false
     expect(mockToastFn).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ icon: 'warning', type: 'error' })
+      expect.objectContaining({ type: 'warning' })
     )
   })
 })
@@ -7607,7 +7607,7 @@ describe('continueFromExecution', () => {
     expect(mockSwitchTab).not.toHaveBeenCalled()
     expect(mockToastFn).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ type: 'error' })
+      expect.objectContaining({ type: 'warning' })
     )
   })
 
@@ -7630,7 +7630,7 @@ describe('continueFromExecution', () => {
     expect(result).toBe(false)
     expect(mockToastFn).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ type: 'error' })
+      expect.objectContaining({ type: 'warning' })
     )
   })
 
@@ -7649,7 +7649,7 @@ describe('continueFromExecution', () => {
     expect(result).toBe(false)
     expect(mockToastFn).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ type: 'error' })
+      expect.objectContaining({ type: 'warning' })
     )
   })
 
@@ -7671,7 +7671,7 @@ describe('continueFromExecution', () => {
     expect(result).toBe(false)
     expect(mockToastFn).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ type: 'error' })
+      expect.objectContaining({ type: 'warning' })
     )
   })
 
@@ -7685,7 +7685,7 @@ describe('continueFromExecution', () => {
     expect(result).toBe(false)
     expect(mockToastFn).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ type: 'error' })
+      expect.objectContaining({ type: 'warning' })
     )
   })
 
@@ -7766,7 +7766,7 @@ describe('forkSession', () => {
     expect(result).toBe(false)
     expect(mockToastFn).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ type: 'error' })
+      expect.objectContaining({ type: 'warning' })
     )
   })
 
@@ -7784,7 +7784,7 @@ describe('forkSession', () => {
     expect(result).toBe(false)
     expect(mockToastFn).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ type: 'error' })
+      expect.objectContaining({ type: 'warning' })
     )
   })
 
@@ -7798,7 +7798,7 @@ describe('forkSession', () => {
     expect(result).toBe(false)
     expect(mockToastFn).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ type: 'error' })
+      expect.objectContaining({ type: 'warning' })
     )
   })
 
@@ -7815,7 +7815,7 @@ describe('forkSession', () => {
     expect(result).toBe(false)
     expect(mockToastFn).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ type: 'error' })
+      expect.objectContaining({ type: 'warning' })
     )
   })
 
@@ -8057,7 +8057,7 @@ describe('rewindSession', () => {
     expect(restored).toBe('')
     expect(mockToastFn).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ type: 'error' })
+      expect.objectContaining({ type: 'warning' })
     )
   })
 
@@ -8089,7 +8089,7 @@ describe('rewindSession', () => {
     expect(restored).toBe('')
     expect(mockToastFn).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ type: 'error' })
+      expect.objectContaining({ type: 'warning' })
     )
   })
 

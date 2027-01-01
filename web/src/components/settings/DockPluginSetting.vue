@@ -527,7 +527,7 @@ async function writeFeature(plugin: DockTabDescriptor, value: boolean): Promise<
     markCustom()
   } catch (err) {
     appLog.e(TAG, `failed to write ${key}`, err)
-    toast.show(t('settings.dockPlugins.saveFailed'), { icon: 'warning', type: 'error' })
+    toast.show(t('settings.dockPlugins.saveFailed'), { type: 'warning' })
   } finally {
     const next = new Set(saving.value)
     next.delete(plugin.id)
@@ -605,7 +605,7 @@ async function onPreset(next: Exclude<DockPreset, 'custom'>): Promise<void> {
     }), { icon: 'success', type: 'success' })
   } catch (err) {
     appLog.e(TAG, `failed to apply preset ${next}`, err)
-    toast.show(t('settings.dockPlugins.saveFailed'), { icon: 'warning', type: 'error' })
+    toast.show(t('settings.dockPlugins.saveFailed'), { type: 'warning' })
   } finally {
     presetBusy.value = false
   }

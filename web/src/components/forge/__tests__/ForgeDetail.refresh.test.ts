@@ -187,7 +187,7 @@ describe('ForgeDetail refresh', () => {
     await refreshBtn(w)!.trigger('click')
     await nextTick()
 
-    expect(toastShow).toHaveBeenCalledWith('forge.detail.refreshFailed', { type: 'error', icon: 'warning' })
+    expect(toastShow).toHaveBeenCalledWith('forge.detail.refreshFailed', { type: 'warning' })
     // The issue is still on screen.
     expect(w.find('.forge-detail-title').text()).toBe('Fix the thing')
   })

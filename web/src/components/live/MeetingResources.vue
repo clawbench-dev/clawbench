@@ -348,7 +348,7 @@ async function saveShareSecurity(): Promise<void> {
   if (!props.shareToken) return
   const ttlRaw = editTtlDays.value.trim()
   if (ttlRaw !== '' && (!Number.isInteger(Number(ttlRaw)) || Number(ttlRaw) < 0)) {
-    toast.show(t('shareSecurity.ttlInvalid'), { icon: 'warning', type: 'error', duration: 2500 })
+    toast.show(t('shareSecurity.ttlInvalid'), { type: 'warning', duration: 2500 })
     return
   }
   const body: Record<string, unknown> = { kind: 'meeting', token: props.shareToken }
@@ -377,7 +377,7 @@ async function saveShareSecurity(): Promise<void> {
     toast.show(t('shareCenter.settingsSaved'), { icon: 'link', type: 'success', duration: 2000 })
     emit('security-saved')
   } catch (e) {
-    toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(e instanceof Error ? e.message : String(e), { type: 'warning', duration: 3000 })
   } finally {
     savingSecurity.value = false
   }

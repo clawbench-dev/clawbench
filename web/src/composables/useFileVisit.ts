@@ -3,7 +3,7 @@ import { store as defaultStore } from '@/stores/app'
 import { getFileType } from '@/utils/fileType'
 import { getFileScroll, getFileScrollEntry, setFileScroll, type FileScrollEntry } from '@/utils/fileScrollCache'
 import { gt as defaultGt } from '@/composables/useLocale'
-import { useToast, type ToastIconKey } from '@/composables/useToast'
+import { useToast, type ToastIconKey, type ToastType } from '@/composables/useToast'
 import { useFileNavStack } from '@/composables/useFileNavStack'
 
 /**
@@ -26,7 +26,7 @@ export interface FileVisitOptions {
     gt?: (key: string, args?: Record<string, unknown>) => string
   }
   toast?: {
-    show: (msg: string, opts?: { icon?: ToastIconKey; type?: 'info' | 'error' | 'success'; duration?: number }) => void
+    show: (msg: string, opts?: { icon?: ToastIconKey; type?: ToastType; duration?: number }) => void
   }
 }
 
@@ -165,7 +165,7 @@ export function useFileVisit(options: FileVisitOptions) {
     }
     const ok = await store.selectFile(previousPath)
     if (!ok) {
-      toast.show(gt('file.toast.fileNotFound'), { type: 'error', icon: 'warning', duration: 2000 })
+      toast.show(gt('file.toast.fileNotFound'), { type: 'warning', duration: 2000 })
       return false
     }
     fileNav.goBack()

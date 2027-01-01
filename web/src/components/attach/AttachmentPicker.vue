@@ -842,12 +842,12 @@ function reportClearResult(
   failedKey: string,
 ) {
   if (!result) {
-    toast.show(t(failedKey), { icon: 'warning', type: 'error' })
+    toast.show(t(failedKey), { type: 'warning' })
     return
   }
   if (result.failed > 0) {
     toast.show(t('chat.attach.clearPartial', { deleted: result.deleted, failed: result.failed }),
-      { icon: 'warning', type: 'error', duration: 3000 })
+      { type: 'warning', duration: 3000 })
     return
   }
   toast.show(t(doneKey, { n: result.deleted }), { icon: 'delete', type: 'success', duration: 2000 })

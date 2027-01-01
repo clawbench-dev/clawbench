@@ -85,7 +85,7 @@ describe('useAcpSession', () => {
       const { loadAcpSessions } = useAcpSession({ currentAgentId })
       await loadAcpSessions()
 
-      expect(mockToastShow).toHaveBeenCalledWith('chat.acpSession.loadFailed', expect.objectContaining({ type: 'error' }))
+      expect(mockToastShow).toHaveBeenCalledWith('chat.acpSession.loadFailed', expect.objectContaining({ type: 'warning' }))
     })
 
     it('shows the spawn failure reason from a 503 response', async () => {
@@ -104,7 +104,7 @@ describe('useAcpSession', () => {
 
       expect(mockToastShow).toHaveBeenCalledWith(
         'chat.acpSession.loadFailed: acp: initialize: EOF (agent stderr: requires Node.js v18.20.8 or newer.)',
-        expect.objectContaining({ type: 'error' }),
+        expect.objectContaining({ type: 'warning' }),
       )
     })
 
@@ -118,7 +118,7 @@ describe('useAcpSession', () => {
       const { loadAcpSessions } = useAcpSession({ currentAgentId })
       await loadAcpSessions()
 
-      expect(mockToastShow).toHaveBeenCalledWith('chat.acpSession.loadFailed', expect.objectContaining({ type: 'error' }))
+      expect(mockToastShow).toHaveBeenCalledWith('chat.acpSession.loadFailed', expect.objectContaining({ type: 'warning' }))
     })
 
     it('falls back to the generic toast when a 503 body is not JSON', async () => {
@@ -131,7 +131,7 @@ describe('useAcpSession', () => {
       const { loadAcpSessions } = useAcpSession({ currentAgentId })
       await loadAcpSessions()
 
-      expect(mockToastShow).toHaveBeenCalledWith('chat.acpSession.loadFailed', expect.objectContaining({ type: 'error' }))
+      expect(mockToastShow).toHaveBeenCalledWith('chat.acpSession.loadFailed', expect.objectContaining({ type: 'warning' }))
     })
 
     it('returns early when no agentId', async () => {
@@ -406,7 +406,7 @@ describe('useAcpSession', () => {
       const result = await acpLoadSession('acp-s1')
 
       expect(result).toBe('not-found')
-      expect(mockToastShow).toHaveBeenCalledWith('chat.acpSession.sessionNotFound', expect.objectContaining({ type: 'error' }))
+      expect(mockToastShow).toHaveBeenCalledWith('chat.acpSession.sessionNotFound', expect.objectContaining({ type: 'warning' }))
       // Session is NOT permanently removed locally — it stays because the host
       // still reports it. The list is re-fetched from the host.
       expect(mockFetch).toHaveBeenLastCalledWith('/api/agents/agent-1/acp-sessions')
@@ -445,7 +445,7 @@ describe('useAcpSession', () => {
       const result = await acpLoadSession('acp-s1')
 
       expect(result).toBeNull()
-      expect(mockToastShow).toHaveBeenCalledWith('chat.acpSession.loadFailed', expect.objectContaining({ type: 'error' }))
+      expect(mockToastShow).toHaveBeenCalledWith('chat.acpSession.loadFailed', expect.objectContaining({ type: 'warning' }))
     })
 
     it('handles fetch exception in acpLoadSession', async () => {
@@ -455,7 +455,7 @@ describe('useAcpSession', () => {
       const result = await acpLoadSession('acp-s1')
 
       expect(result).toBeNull()
-      expect(mockToastShow).toHaveBeenCalledWith('chat.acpSession.loadFailed', expect.objectContaining({ type: 'error' }))
+      expect(mockToastShow).toHaveBeenCalledWith('chat.acpSession.loadFailed', expect.objectContaining({ type: 'warning' }))
     })
   })
 
@@ -515,7 +515,7 @@ describe('useAcpSession', () => {
       const result = await acpSyncSession('sid-1')
 
       expect(result).toBeNull()
-      expect(mockToastShow).toHaveBeenCalledWith('chat.acpSession.syncFailed', expect.objectContaining({ type: 'error' }))
+      expect(mockToastShow).toHaveBeenCalledWith('chat.acpSession.syncFailed', expect.objectContaining({ type: 'warning' }))
     })
   })
 

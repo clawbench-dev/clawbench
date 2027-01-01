@@ -76,7 +76,7 @@ describe('cancelExecution (shared util)', () => {
     expect(ok).toBe(false)
     expect(mockToastShow).toHaveBeenCalledWith(
       expect.stringContaining('boom'),
-      expect.objectContaining({ type: 'error' }),
+      expect.objectContaining({ type: 'warning' }),
     )
   })
 })

@@ -62,7 +62,7 @@ export function useAgentRefresh(agentId: () => string) {
       // the capability snapshot belong to that row (agents only point at it).
       const harnessId = getAgent(id)?.harnessId || ''
       if (!harnessId) {
-        toast.show(t('chat.sessionSetting.refreshFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+        toast.show(t('chat.sessionSetting.refreshFailed'), { type: 'warning', duration: 3000 })
         return
       }
       const data = await apiPost<AgentRefreshResponse>(`/api/harnesses/${harnessId}/refresh-models`, {}, { timeoutMs: AGENT_REFRESH_TIMEOUT_MS })
@@ -86,14 +86,14 @@ export function useAgentRefresh(agentId: () => string) {
       const e = err as RefreshError | undefined
       const msgKey = e?.msgKey
       if (msgKey === 'CLINotFound') {
-        toast.show(t('chat.sessionSetting.cliNotFound'), { icon: 'warning', type: 'error', duration: 4000 })
+        toast.show(t('chat.sessionSetting.cliNotFound'), { type: 'warning', duration: 4000 })
       } else if (msgKey === 'ModelDiscoveryNotSupported') {
         // A silent probe (right after a backend switch) treats "this backend has
         // no list to report" as an answer, not a failure: nothing is broken and
         // there is nothing to do, so a red toast would read as "the switch
         // failed". A manual refresh still says why it did nothing.
         if (!opts.silent) {
-          toast.show(t('chat.sessionSetting.discoveryNotSupported'), { icon: 'warning', type: 'error', duration: 4000 })
+          toast.show(t('chat.sessionSetting.discoveryNotSupported'), { type: 'warning', duration: 4000 })
         }
       } else if (msgKey === 'ModelDiscoveryFailed') {
         // Show the backend's reason (e.g. which paths were probed) when
@@ -104,10 +104,10 @@ export function useAgentRefresh(agentId: () => string) {
           detail
             ? t('chat.sessionSetting.discoveryFailedWithDetail', { detail })
             : t('chat.sessionSetting.discoveryFailed'),
-          { icon: 'warning', type: 'error', duration: 6000 },
+          { type: 'warning', duration: 6000 },
         )
       } else {
-        toast.show(t('chat.sessionSetting.refreshFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+        toast.show(t('chat.sessionSetting.refreshFailed'), { type: 'warning', duration: 3000 })
       }
     } finally {
       refreshing.value = false

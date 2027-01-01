@@ -145,7 +145,7 @@ async function load() {
     detail.value = (await resp.json()) as ProjectDetail
   } catch (err) {
     appLog.e(TAG, 'failed to load project detail', err)
-    toast.show(t('settings.items.projectLoadFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.items.projectLoadFailed'), { type: 'warning', duration: 3000 })
   } finally {
     loading.value = false
   }
@@ -160,7 +160,7 @@ async function switchToProject() {
     switchTab?.('chat')
   } catch (err) {
     appLog.e(TAG, 'failed to switch project', err)
-    toast.show(t('settings.items.projectSwitchFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.items.projectSwitchFailed'), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -183,7 +183,7 @@ async function renameProject(newPath: string) {
     })
     const body = await resp.json().catch(() => ({}))
     if (!resp.ok) {
-      toast.show(body.error || t('settings.items.projectRenameFailed'), { icon: 'warning', type: 'error', duration: 4000 })
+      toast.show(body.error || t('settings.items.projectRenameFailed'), { type: 'warning', duration: 4000 })
       return
     }
 
@@ -197,7 +197,7 @@ async function renameProject(newPath: string) {
       } catch (err) {
         appLog.e(TAG, 'renamed project but failed to switch to its new path', err)
         await load()
-        toast.show(t('settings.items.projectSwitchFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+        toast.show(t('settings.items.projectSwitchFailed'), { type: 'warning', duration: 3000 })
         return
       }
     }
@@ -205,7 +205,7 @@ async function renameProject(newPath: string) {
     toast.show(t('settings.items.projectRenameSuccess'), { icon: 'success', type: 'success', duration: 2500 })
   } catch (err) {
     appLog.e(TAG, 'failed to rename project', err)
-    toast.show(t('settings.items.projectRenameFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.items.projectRenameFailed'), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -238,7 +238,7 @@ async function deleteProject() {
     )
     if (input === null) return
     if (input.trim() !== name) {
-      toast.show(t('settings.items.projectDeleteNameMismatch'), { icon: 'warning', type: 'error', duration: 3000 })
+      toast.show(t('settings.items.projectDeleteNameMismatch'), { type: 'warning', duration: 3000 })
       return
     }
   }
@@ -248,13 +248,13 @@ async function deleteProject() {
     if (!resp.ok) {
       const body = await resp.json().catch(() => ({}))
       const msg = body.error || t('settings.items.projectDeleteFailed')
-      toast.show(msg, { icon: 'warning', type: 'error', duration: 3000 })
+      toast.show(msg, { type: 'warning', duration: 3000 })
       return
     }
     emit('deleted')
   } catch (err) {
     appLog.e(TAG, 'failed to delete project', err)
-    toast.show(t('settings.items.projectDeleteFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.items.projectDeleteFailed'), { type: 'warning', duration: 3000 })
   }
 }
 

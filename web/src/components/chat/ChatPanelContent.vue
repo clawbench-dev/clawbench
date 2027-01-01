@@ -977,7 +977,7 @@ async function resumeArchivedSession() {
   } catch (err) {
     appLog.w(TAG, 'resume archived session failed', err)
     const msg = err instanceof Error ? err.message : ''
-    toast.show(msg || t('sessionSearch.resumeFailed'), { icon: 'warning', type: 'error' })
+    toast.show(msg || t('sessionSearch.resumeFailed'), { type: 'warning' })
   } finally {
     resumingArchived.value = false
   }
@@ -1886,7 +1886,7 @@ async function saveQuoteNote(note) {
         }
     } catch (err) {
         appLog.w(TAG, 'save quote note failed', err)
-        toast.show(t('quoteBar.sendFailed', { error: err?.message || String(err) }), { icon: 'warning', type: 'error' })
+        toast.show(t('quoteBar.sendFailed', { error: err?.message || String(err) }), { type: 'warning' })
     } finally {
         quoteNoteSaving.value = false
     }
@@ -3042,7 +3042,7 @@ async function handleSwitchModel(model) {
     const msg = detail
       ? t('chat.modelSwitcher.switchFailedDetail', { detail })
       : err?.message || t('chat.modelSwitcher.switchFailed')
-    toast.show(msg, { icon: 'warning', type: 'error' })
+    toast.show(msg, { type: 'warning' })
     // The server rejected the switch outright and did not keep it, so the
     // optimistic chip would lie. Restore the previous model.
     restoreModelSelection(sid)
@@ -3153,7 +3153,7 @@ function handleSwitchConfigOption(payload) {
   identity.setConfigOptionValue(configId, value)
   persistSessionUpdate({ configOptions: { [configId]: value } }).then((res) => {
     if (res?.saveFailed) {
-      toast.show(t('chat.sessionSetting.configOptionSaveFailed'), { icon: 'warning', type: 'error' })
+      toast.show(t('chat.sessionSetting.configOptionSaveFailed'), { type: 'warning' })
     }
   })
 }
@@ -3184,7 +3184,7 @@ function handleSwitchThinkingEffort(level) {
   // on the same model would pick this level up.
   persistSessionUpdate({ thinkingEffort: level }).then((res) => {
     if (res?.saveFailed) {
-      toast.show(t('chat.thinkingEffortSwitcher.saveFailed', { effort: levelName }), { icon: 'warning', type: 'error' })
+      toast.show(t('chat.thinkingEffortSwitcher.saveFailed', { effort: levelName }), { type: 'warning' })
       return
     }
     if (!res?.thinkingEffortRejected) return
@@ -3199,7 +3199,7 @@ function handleSwitchThinkingEffort(level) {
     identity.thinkingEffortState.currentName.value = previousName
     toast.show(
       t('chat.thinkingEffortSwitcher.rejected', { effort: levelName }),
-      { icon: 'warning', type: 'error' },
+      { type: 'warning' },
     )
   })
 }
@@ -3227,7 +3227,7 @@ function handleSwitchMode(mode) {
     if (identity.modeState.currentId.value !== mode.id) return // user already moved on
     identity.modeState.currentId.value = previous
     identity.modeState.currentName.value = previousName
-    toast.show(t('chat.modeSwitcher.saveFailed', { mode: modeDisplayName(mode) }), { icon: 'warning', type: 'error' })
+    toast.show(t('chat.modeSwitcher.saveFailed', { mode: modeDisplayName(mode) }), { type: 'warning' })
   })
 }
 
@@ -3478,7 +3478,7 @@ async function patchNodeSessionSettings(fields) {
     await loadNodeSessionState(sid)
   } catch (err) {
     appLog.w(TAG, 'node session settings patch failed', err)
-    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error' })
+    toast.show(t('settings.saveFailed'), { type: 'warning' })
   }
 }
 
@@ -3558,7 +3558,7 @@ async function handleBtw(question) {
   // 节点视图里旁路提问挂在那条节点会话上（它不是运行会话，服务端会放行）。
   const sid = composerSessionId.value
   if (!sid) {
-    toast.show(t('chat.btw.failed'), { icon: 'warning', type: 'error' })
+    toast.show(t('chat.btw.failed'), { type: 'warning' })
     return
   }
 
@@ -3594,7 +3594,7 @@ async function handleBtw(question) {
     const rec = data?.record
     if (!rec) {
       removePendingBtw(pendingId)
-      toast.show(t('chat.btw.failed'), { icon: 'warning', type: 'error' })
+      toast.show(t('chat.btw.failed'), { type: 'warning' })
       return
     }
     // A model failure still returns a record (with `error` set) so the anchor
@@ -3613,7 +3613,7 @@ async function handleBtw(question) {
     removePendingBtw(pendingId)
     appLog.w(TAG, 'btw question failed', err)
     const msg = err?.message || t('chat.btw.failed')
-    toast.show(msg, { icon: 'warning', type: 'error' })
+    toast.show(msg, { type: 'warning' })
   }
 }
 
@@ -4058,7 +4058,7 @@ async function sendMessageNow(text, filePaths, files) {
         // best-effort; if any of them throws, the error would otherwise skip
         // straight to sendMessage's catch (which restores the input text) and
         // the "发送失败" toast would never appear.
-        toast.show(t('toast.sendFailed'), { icon: 'warning', type: 'error' })
+        toast.show(t('toast.sendFailed'), { type: 'warning' })
         appLog.e(TAG, 'sendMessageNow failed', err)
         // Remove the optimistically pushed user message on failure — its POST
         // never committed, so the in-flight guard must also be released.
@@ -4224,7 +4224,7 @@ watch(
                 // must not claim a search happened for those sources.
                 toast.show(
                     gt(jumpFailureMessageKey(req.source)),
-                    { icon: 'warning', type: 'error' },
+                    { type: 'warning' },
                 )
             }
         })
@@ -4504,7 +4504,7 @@ async function handleResetSession() {
           toast.show(t('chat.contentBlocks.resetSessionBlocked'), { icon: 'warning', type: 'info' })
         }
     } catch {
-        toast.show(t('chat.contentBlocks.resetSessionFailed'), { icon: 'warning', type: 'error' })
+        toast.show(t('chat.contentBlocks.resetSessionFailed'), { type: 'warning' })
     }
 }
 
@@ -4524,12 +4524,12 @@ async function handleResumeSession({ sessionId, sessionTitle }) {
         })
         if (!resp.ok) {
             const data = await resp.json().catch(() => ({}))
-            toast.show(data.error || t('chat.contentBlocks.ragResumeFailed'), { icon: 'warning', type: 'error' })
+            toast.show(data.error || t('chat.contentBlocks.ragResumeFailed'), { type: 'warning' })
             return
         }
         await session.switchSession(sessionId)
     } catch {
-        toast.show(t('chat.contentBlocks.ragResumeFailed'), { icon: 'warning', type: 'error' })
+        toast.show(t('chat.contentBlocks.ragResumeFailed'), { type: 'warning' })
     }
 }
 

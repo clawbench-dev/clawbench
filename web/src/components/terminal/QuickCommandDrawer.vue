@@ -319,7 +319,7 @@ const importer = createJsonImporter({
       : reason === 'kindMismatch'
         ? 'terminal.importKindMismatch'
         : 'terminal.importInvalidFile'
-    toast.show(t(key), { icon: 'warning', type: 'error' })
+    toast.show(t(key), { type: 'warning' })
   },
   onSummary: ({ imported, skipped }) => {
     toast.show(t('terminal.importSuccess', { imported, skipped }), { icon: 'success', type: 'success' })

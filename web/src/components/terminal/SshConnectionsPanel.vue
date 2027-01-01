@@ -418,7 +418,7 @@ async function removeConnection(c: Connection) {
     await load()
     toast.show(t('settings.items.sshConnDeleted'), { icon: 'info', type: 'info' })
   } catch (e) {
-    toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error' })
+    toast.show(e instanceof Error ? e.message : String(e), { type: 'warning' })
   } finally {
     deletingId.value = null
   }

@@ -118,7 +118,7 @@ describe('stageShareTargetResult', () => {
       const { attach, attached } = makeAttach()
       const out = stageShareTargetResult({ paths: [], failure: reason as keyof typeof cases, failed: 0 }, attach)
       expect(out.toastKey).toBe(key)
-      expect(out.variant.type).toBe('error')
+      expect(out.variant.type).toBe('warning')
       // Nothing is attached when the server stored nothing.
       expect(attached).toEqual([])
     }
@@ -139,7 +139,7 @@ describe('stageShareTargetResult', () => {
     expect(out.toastKey).toBe('chat.attach.shareTargetPartial')
     expect(out.toastParams).toEqual({ n: 2, failed: 3 })
     // Not "success": the user has to notice something was dropped.
-    expect(out.variant.type).toBe('error')
+    expect(out.variant.type).toBe('warning')
   })
 
   it('counts only the files it actually attached', () => {
@@ -172,6 +172,6 @@ describe('stageShareTargetResult — already-attached vs failed', () => {
     const out = stageShareTargetResult({ paths: ['a.png'], failed: 1 }, () => false)
     expect(out.toastKey).toBe('chat.attach.shareTargetPartial')
     expect(out.toastParams).toEqual({ n: 0, failed: 1 })
-    expect(out.variant.type).toBe('error')
+    expect(out.variant.type).toBe('warning')
   })
 })

@@ -440,7 +440,7 @@ async function refreshCustomFonts() {
   if (result.ok) {
     customFontTick.value++
   } else {
-    toast.show(t('settings.items.fontDirScanError'), { icon: 'warning', type: 'error', duration: 4000 })
+    toast.show(t('settings.items.fontDirScanError'), { type: 'warning', duration: 4000 })
   }
 }
 watch(() => props.categoryId, (id) => {
@@ -1059,10 +1059,10 @@ async function handleUpdate(item: ItemSpec, value: unknown) {
     // to act (retry the disable, or unbind manually).
     for (const w of result.warnings ?? []) {
       appLog.w('SettingsCategory', `${item.key} saved with warning: ${w}`)
-      toast.show(w, { icon: 'warning', type: 'error', duration: 8000 })
+      toast.show(w, { type: 'warning', duration: 8000 })
     }
   } catch {
-    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -1123,7 +1123,7 @@ function handleClick(item: ItemSpec) {
     copyText(
       'clawbench service install',
       () => toast.show(t('settings.items.registerServiceCopied'), { icon: 'success', type: 'success', duration: 3000 }),
-      () => toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 }),
+      () => toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 }),
     )
   }
   if (item.key === 'uiScaleAutoFit') {

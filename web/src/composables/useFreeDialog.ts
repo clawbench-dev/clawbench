@@ -694,7 +694,7 @@ function recoverCapture(reason: string): void {
     // behaviour being fixed here.
     appLog.e(TAG, `capture ${reason} after ${captureRecoveries} re-acquisitions; leaving the mode`)
     stop({ notify: false })
-    useToast().show(gt('chat.voice.micSilent'), { icon: 'warning', type: 'error', duration: 8000 })
+    useToast().show(gt('chat.voice.micSilent'), { type: 'warning', duration: 8000 })
     return
   }
   captureRecoveries += 1
@@ -992,7 +992,7 @@ function ensureCapture(): Promise<boolean> {
       stream = await acquiring
     } catch (e) {
       lastError.value = gt(classifyMicError(e) === 'denied' ? 'chat.voice.micDenied' : 'chat.voice.micUnavailable')
-      toast.show(lastError.value, { icon: 'warning', type: 'error', duration: 6000 })
+      toast.show(lastError.value, { type: 'warning', duration: 6000 })
       appLog.e(TAG, `getUserMedia failed ${describeMicError(e)}`)
       // The reason is already on screen; a second "dialog closed" toast would
       // overwrite it (the toast slot holds one message).
@@ -1015,7 +1015,7 @@ function ensureCapture(): Promise<boolean> {
     audioTrack?.addEventListener('ended', () => {
       if (myGen !== gen || phase.value === 'idle') return
       lastError.value = gt('chat.voice.micLost')
-      useToast().show(lastError.value, { icon: 'warning', type: 'error', duration: 6000 })
+      useToast().show(lastError.value, { type: 'warning', duration: 6000 })
       // The reason is already on screen; "dialog closed" would replace it.
       stop({ notify: false })
     })
@@ -1048,7 +1048,7 @@ function ensureCapture(): Promise<boolean> {
     void s.start().catch((err) => {
       appLog.e(TAG, 'pcm capture failed', err)
       lastError.value = gt('chat.voice.micUnavailable')
-      toast.show(lastError.value, { icon: 'warning', type: 'error', duration: 6000 })
+      toast.show(lastError.value, { type: 'warning', duration: 6000 })
       stop({ notify: false })
     })
     return true
@@ -1106,7 +1106,7 @@ async function openListening(): Promise<void> {
     try { sock.close() } catch { /* already closed */ }
     if (attempts >= CONNECT_ATTEMPTS) {
       lastError.value = gt('chat.voice.connectFailed')
-      toast.show(lastError.value, { icon: 'warning', type: 'error', duration: 6000 })
+      toast.show(lastError.value, { type: 'warning', duration: 6000 })
       stop({ notify: false })
       return
     }
@@ -1157,7 +1157,7 @@ async function openListening(): Promise<void> {
           checkTrigger({ finalized: true })
         } else if (msg.type === 'error') {
           lastError.value = msg.message || gt('chat.voice.transcribeFailed')
-          toast.show(lastError.value, { icon: 'warning', type: 'error', duration: 6000 })
+          toast.show(lastError.value, { type: 'warning', duration: 6000 })
           stop({ notify: false })
         }
       } catch { /* ignore malformed */ }
@@ -1188,7 +1188,7 @@ async function openListening(): Promise<void> {
       }
       appLog.w(TAG, `dictation socket failed while listening ${describeSocketFailure(sock, 'error', Date.now() - attemptStartedAt)}`)
       lastError.value = gt('chat.voice.connectFailed')
-      toast.show(lastError.value, { icon: 'warning', type: 'error', duration: 6000 })
+      toast.show(lastError.value, { type: 'warning', duration: 6000 })
       stop({ notify: false })
     }
     sock.onclose = (ev) => {

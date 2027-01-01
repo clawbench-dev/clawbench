@@ -866,7 +866,7 @@ async function deleteSelected(): Promise<void> {
   }
   exitSelectMode()
   if (errors.length > 0) {
-    toast.show(errors[0], { icon: 'warning', type: 'error', duration: 4000 })
+    toast.show(errors[0], { type: 'warning', duration: 4000 })
   } else {
     toast.show(t('kb.deleteSelectedDone', { count: done }), { type: 'success', duration: 2200 })
   }
@@ -889,7 +889,7 @@ async function reindexSelected(): Promise<void> {
   exitSelectMode()
   startKBIndexWatch()
   if (errors.length > 0) {
-    toast.show(errors[0], { icon: 'warning', type: 'error', duration: 4000 })
+    toast.show(errors[0], { type: 'warning', duration: 4000 })
   } else {
     toast.show(t('kb.reindexSelectedDone', { count }), { type: 'success', duration: 2200 })
   }
@@ -949,7 +949,7 @@ function onDrop(e: DragEvent): void {
   const data = readAttachDragData(e.dataTransfer)
   if (data) {
     if (!selected.value) {
-      toast.show(t('kb.dropSelectCollection'), { icon: 'warning', type: 'error', duration: 2600 })
+      toast.show(t('kb.dropSelectCollection'), { type: 'warning', duration: 2600 })
       return
     }
     void submitAdd(attachDragTargets(data))
@@ -974,7 +974,7 @@ function onDrop(e: DragEvent): void {
 async function addDroppedFiles(expanding: Promise<ExpandResult>): Promise<void> {
   const col = selected.value
   if (!col) {
-    toast.show(t('kb.dropSelectCollection'), { icon: 'warning', type: 'error', duration: 2600 })
+    toast.show(t('kb.dropSelectCollection'), { type: 'warning', duration: 2600 })
     return
   }
   // A blocked library (server unreachable, feature off) cannot take files; the
@@ -983,7 +983,7 @@ async function addDroppedFiles(expanding: Promise<ExpandResult>): Promise<void> 
 
   const { files } = await expanding
   if (files.length === 0) {
-    toast.show(t('kb.dirImportEmpty'), { icon: 'warning', type: 'error', duration: 2600 })
+    toast.show(t('kb.dirImportEmpty'), { type: 'warning', duration: 2600 })
     return
   }
 
@@ -1004,7 +1004,7 @@ async function addDroppedFiles(expanding: Promise<ExpandResult>): Promise<void> 
     const first = res.errors[0] || t('kb.unsupported')
     toast.show(
       res.failed === 1 ? first : t('kb.addPartial', { first, count: res.failed - 1 }),
-      { icon: 'warning', type: 'error', duration: 4000 },
+      { type: 'warning', duration: 4000 },
     )
   } finally {
     adding.value = false
@@ -1281,7 +1281,7 @@ async function addFromURL(): Promise<void> {
     startKBIndexWatch()
     toast.show(t('kb.urlDone'), { type: 'success', duration: 2400 })
   } catch (e) {
-    toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error', duration: 4000 })
+    toast.show(e instanceof Error ? e.message : String(e), { type: 'warning', duration: 4000 })
   }
 }
 
@@ -1298,7 +1298,7 @@ async function removeCurrent(): Promise<void> {
     await deleteCollection(col.id)
     toast.show(t('kb.deleted'), { type: 'success', duration: 1800 })
   } catch (e) {
-    toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(e instanceof Error ? e.message : String(e), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -1312,7 +1312,7 @@ async function reindexCurrent(): Promise<void> {
     startKBIndexWatch()
     toast.show(t('kb.reindexQueued'), { type: 'success', duration: 1800 })
   } catch (e) {
-    toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(e instanceof Error ? e.message : String(e), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -1348,7 +1348,7 @@ async function onMovePicked(collection: { id: number; name: string }): Promise<v
   exitSelectMode()
   await refresh(true)
   if (errors.length > 0) {
-    toast.show(errors[0], { icon: 'warning', type: 'error', duration: 4000 })
+    toast.show(errors[0], { type: 'warning', duration: 4000 })
   } else {
     toast.show(t('kb.moveDone', { count: done, name: collection.name }), {
       type: 'success',
@@ -1396,7 +1396,7 @@ async function onDrawerReindex(id: number): Promise<void> {
     toast.show(t('kb.reindexDocQueued'), { type: 'success', duration: 1800 })
     documentDrawer.value?.reload()
   } catch (e) {
-    toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(e instanceof Error ? e.message : String(e), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -1410,7 +1410,7 @@ async function onDrawerRefresh(id: number): Promise<void> {
     })
     if (changed) documentDrawer.value?.reload()
   } catch (e) {
-    toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error', duration: 4000 })
+    toast.show(e instanceof Error ? e.message : String(e), { type: 'warning', duration: 4000 })
   }
 }
 
@@ -1440,7 +1440,7 @@ async function onDrawerDelete(payload: { id: number; title: string }): Promise<v
     closeDocument()
     offerUndo(source, t('kb.deleted'))
   } catch (e) {
-    toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(e instanceof Error ? e.message : String(e), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -1490,7 +1490,7 @@ async function onDrawerTags(payload: { id: number; tags: string }): Promise<void
     await setDocumentTags(payload.id, payload.tags)
     toast.show(t('kb.tagsSaved'), { type: 'success', duration: 1800 })
   } catch (e) {
-    toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(e instanceof Error ? e.message : String(e), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -1593,7 +1593,7 @@ async function submitAdd(entries: FileEntry[]): Promise<void> {
           closeAdd()
           toast.show(
             hint || (preview.duplicates > 0 ? t('kb.dirImportAllDuplicates') : t('kb.dirImportEmpty')),
-            { icon: 'warning', type: 'error', duration: 3200 },
+            { type: 'warning', duration: 3200 },
           )
           return
         }
@@ -1645,7 +1645,7 @@ async function submitAdd(entries: FileEntry[]): Promise<void> {
     closeAdd()
     const messy = totals.skipped > 0 || totals.duplicates > 0 || totals.failed > 0
     if (totals.added === 0 && totals.skipped === 0 && totals.duplicates === 0 && totals.failed === 0) {
-      toast.show(t('kb.dirImportEmpty'), { icon: 'warning', type: 'error', duration: 3200 })
+      toast.show(t('kb.dirImportEmpty'), { type: 'warning', duration: 3200 })
       return
     }
     // "3 skipped" does not tell the user a legacy .doc only needs saving as
@@ -1659,7 +1659,7 @@ async function submitAdd(entries: FileEntry[]): Promise<void> {
       duration: 4000,
     })
     if (totals.truncated) {
-      toast.show(t('kb.dirImportTruncated'), { icon: 'warning', type: 'error', duration: 4000 })
+      toast.show(t('kb.dirImportTruncated'), { type: 'warning', duration: 4000 })
     }
     return
   }
@@ -1674,7 +1674,7 @@ async function submitAdd(entries: FileEntry[]): Promise<void> {
   const first = failed[0]
   toast.show(
     failed.length === 1 ? first : t('kb.addPartial', { first, count: failed.length - 1 }),
-    { icon: 'warning', type: 'error', duration: 4000 },
+    { type: 'warning', duration: 4000 },
   )
 }
 
@@ -1686,7 +1686,7 @@ async function removeDoc(doc: KBDocument): Promise<void> {
     await deleteDocument(doc.id)
     offerUndo(doc.source_path, t('kb.deleted'))
   } catch (e) {
-    toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(e instanceof Error ? e.message : String(e), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -1718,7 +1718,7 @@ async function undoDelete(path: string): Promise<void> {
     startKBIndexWatch()
     toast.show(t('kb.undoDone'), { type: 'success', duration: 2000 })
   } catch {
-    toast.show(t('kb.undoFailed'), { icon: 'warning', type: 'error', duration: 3600 })
+    toast.show(t('kb.undoFailed'), { type: 'warning', duration: 3600 })
   }
 }
 
@@ -1728,7 +1728,7 @@ async function reindexDoc(doc: KBDocument): Promise<void> {
     startKBIndexWatch()
     toast.show(t('kb.reindexDocQueued'), { type: 'success', duration: 1800 })
   } catch (e) {
-    toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(e instanceof Error ? e.message : String(e), { type: 'warning', duration: 3000 })
   }
 }
 

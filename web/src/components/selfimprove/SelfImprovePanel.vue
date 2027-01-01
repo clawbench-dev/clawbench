@@ -1185,7 +1185,7 @@ async function loadAll(silent = false): Promise<void> {
 function reconcileEdits(): void {
   if (editingMemory.value && !memoryRaw.value.some((m) => m.id === editingMemory.value)) {
     cancelEditMemory()
-    toast.show(t('selfImprove.editTargetGone'), { icon: 'warning', type: 'error' })
+    toast.show(t('selfImprove.editTargetGone'), { type: 'warning' })
   }
 }
 

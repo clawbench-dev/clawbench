@@ -314,7 +314,7 @@ async function toggleScope(todo: TodoItem) {
   try {
     await patchTodo(todo.id, { scope: next })
   } catch (err) {
-    toast.show(err instanceof Error ? err.message : String(err), { icon: 'warning', type: 'error' })
+    toast.show(err instanceof Error ? err.message : String(err), { type: 'warning' })
   } finally {
     scopeBusy.value = null
   }
@@ -324,7 +324,7 @@ async function toggleStatus(todo: TodoItem) {
   try {
     await patchTodo(todo.id, { status: todo.status === 'open' ? 'done' : 'open' })
   } catch (err) {
-    toast.show(err instanceof Error ? err.message : String(err), { icon: 'warning', type: 'error' })
+    toast.show(err instanceof Error ? err.message : String(err), { type: 'warning' })
   }
 }
 
@@ -369,7 +369,7 @@ async function submitEditor() {
     }
     editorOpen.value = false
   } catch (err) {
-    toast.show(err instanceof Error ? err.message : String(err), { icon: 'warning', type: 'error' })
+    toast.show(err instanceof Error ? err.message : String(err), { type: 'warning' })
   } finally {
     saving.value = false
   }
@@ -392,7 +392,7 @@ async function onDelete(todo: TodoItem) {
     next.delete(todo.id)
     expanded.value = next
   } catch (err) {
-    toast.show(err instanceof Error ? err.message : String(err), { icon: 'warning', type: 'error' })
+    toast.show(err instanceof Error ? err.message : String(err), { type: 'warning' })
   }
 }
 

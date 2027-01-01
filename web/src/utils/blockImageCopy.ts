@@ -75,7 +75,7 @@ export function copyElementAsImage(
     } else {
       toast.show(
         failureCode === 'too-large' ? gt('common.imageTooLarge') : gt('common.operationFailed'),
-        { type: 'error', icon: 'warning' },
+        { type: 'warning' },
       )
     }
     return result

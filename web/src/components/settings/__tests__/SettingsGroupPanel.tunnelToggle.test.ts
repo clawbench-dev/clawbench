@@ -485,7 +485,7 @@ describe('save after a transport change', () => {
 
     expect(mockToastShow).toHaveBeenCalledWith(
       '传输方式已保存，但隧道重连失败，端口映射暂不可用',
-      expect.objectContaining({ type: 'error' }),
+      expect.objectContaining({ type: 'warning' }),
     )
     expect(mockToastShow).not.toHaveBeenCalledWith('配置已保存', expect.anything())
   })

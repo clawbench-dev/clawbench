@@ -100,10 +100,10 @@ async function saveDir() {
       emit('restartNeeded', result.changedColdFields)
     }
     for (const warning of result.warnings ?? []) {
-      toast.show(warning, { icon: 'warning', type: 'error', duration: 8000 })
+      toast.show(warning, { type: 'warning', duration: 8000 })
     }
   } catch {
-    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
     // The store rolled itself back; show what is actually stored.
     dirDraft.value = savedDir.value
   } finally {

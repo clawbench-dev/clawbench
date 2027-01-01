@@ -3066,7 +3066,7 @@ describe('FileManagerContent — send by mail', () => {
 
     expect(mocks.mockToastShow).toHaveBeenCalledWith(
       expect.stringContaining('邮箱'),
-      expect.objectContaining({ type: 'error' }),
+      expect.objectContaining({ type: 'warning' }),
     )
   })
 })
@@ -3171,7 +3171,7 @@ describe('FileManagerContent — add to knowledge base', () => {
     // converting to .docx.
     expect(mocks.mockToastShow).toHaveBeenCalledWith(
       'old.doc: 旧版 .doc 不支持，请另存为 .docx 再添加',
-      expect.objectContaining({ type: 'error' }),
+      expect.objectContaining({ type: 'warning' }),
     )
     wrapper.unmount()
   })

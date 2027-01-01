@@ -1969,7 +1969,7 @@ describe('server warnings surfaced to the user', () => {
 
     expect(mockToastShow).toHaveBeenCalledWith(
       'forge disabled, but clearing repository bindings failed: boom',
-      expect.objectContaining({ type: 'error' }),
+      expect.objectContaining({ type: 'warning' }),
     )
   })
 

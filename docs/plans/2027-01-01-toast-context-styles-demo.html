@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Toast 分上下文样式 Demo</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px; background: #f1f3f5; color: #212529;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .sub { font-size: 13px; color: #6c757d; margin-bottom: 20px; }
+  .boards { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
+  .board {
+    flex: 1 1 460px; min-width: 320px; border-radius: 14px; padding: 20px;
+    background: var(--bg-primary); color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    --bg-primary: #ffffff; --bg-secondary: #f8f9fa; --bg-tertiary: #e9ecef; --bg-elevated: #ffffff;
+    --text-primary: #212529; --text-secondary: #495057; --text-muted: #6c757d;
+    --border-color: #dee2e6; --accent-color: #4a90d9; --color-info: #1f6feb;
+    --color-green: #16a34a; --color-yellow: #a16207; --color-red: #dc2626;
+    --shadow-md: 0 4px 12px rgba(0,0,0,.12);
+  }
+  .board[data-theme-base="dark"] {
+    background: var(--bg-primary); color: var(--text-primary);
+    --bg-primary: #0d1117; --bg-secondary: #161b22; --bg-tertiary: #21262d; --bg-elevated: #21262d;
+    --text-primary: #c9d1d9; --text-secondary: #8b949e; --text-muted: #6e7681;
+    --border-color: #30363d; --accent-color: #58a6ff; --color-info: #58a6ff;
+    --color-green: #3fb950; --color-yellow: #e3b341; --color-red: #f85149;
+    --shadow-md: 0 4px 12px rgba(0,0,0,.4);
+  }
+  .board-title { font-size: 13px; font-weight: 600; color: var(--text-secondary); margin-bottom: 14px; }
+  .row { padding: 12px 0; border-bottom: 1px dashed var(--border-color); }
+  .row:last-child { border-bottom: 0; }
+  .row-meta { display: flex; gap: 8px; align-items: baseline; font-size: 12px; color: var(--text-muted); margin-bottom: 8px; }
+  .row-meta b { color: var(--text-secondary); font-weight: 600; }
+  .stage { background: var(--bg-secondary); border-radius: 10px; padding: 14px 16px; display: flex; justify-content: center; }
+
+  /* ── 设计稿：toast 本体 ── */
+  .toast {
+    display: inline-flex; align-items: center; gap: 8px;
+    max-width: 100%; padding: 8px 14px;
+    border-radius: 999px;               /* 默认胶囊：成功 / 提示 / 进行中 */
+    font-size: 13px; font-weight: 500; line-height: 1.4;
+    box-shadow: var(--shadow-md);
+    position: relative; overflow: hidden;
+  }
+  .toast-icon { flex: none; width: 16px; height: 16px; display: inline-flex; }
+  .toast-text { min-width: 0; }
+
+  /* 成功：柔和绿底 + 绿描边 + 绿图标（轻，不抢眼） */
+  .toast--success {
+    background: color-mix(in srgb, var(--color-green) 14%, var(--bg-elevated));
+    border: 1px solid color-mix(in srgb, var(--color-green) 35%, transparent);
+    color: var(--text-primary);
+  }
+  .toast--success .toast-icon { color: var(--color-green); }
+
+  /* 提示 / 进行中：中性表面 + 主题色图标（最轻） */
+  .toast--info, .toast--loading {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-color);
+    color: var(--text-primary);
+  }
+  .toast--info .toast-icon { color: var(--color-info); }
+
+  /* 警告：圆角矩形 + 左侧琥珀竖条 + 三角图标（形状就与胶囊不同） */
+  .toast--warning {
+    border-radius: 10px;
+    padding-left: 18px;
+    background: color-mix(in srgb, var(--color-yellow) 16%, var(--bg-elevated));
+    border: 1px solid color-mix(in srgb, var(--color-yellow) 40%, transparent);
+    color: var(--text-primary);
+  }
+  .toast--warning::before {
+    content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+    background: var(--color-yellow);
+  }
+  .toast--warning .toast-icon { color: var(--color-yellow); }
+
+  /* 错误：实心红底白字 + 圆角矩形 + 左侧深色竖条（最重，一眼看到） */
+  .toast--error {
+    border-radius: 10px;
+    padding-left: 18px;
+    background: color-mix(in srgb, var(--color-red) 82%, var(--bg-tertiary));
+    color: #fff;
+  }
+  .toast--error::before {
+    content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+    background: rgba(0, 0, 0, .28);
+  }
+  .toast--error .toast-icon { color: #fff; }
+  [data-theme-base="dark"] .toast--error {
+    background: color-mix(in srgb, var(--color-red) 55%, var(--bg-tertiary));
+  }
+
+  /* 转环（进行中） */
+  .spinner {
+    width: 16px; height: 16px; border-radius: 50%;
+    border: 2px solid color-mix(in srgb, var(--accent-color) 25%, transparent);
+    border-top-color: var(--accent-color);
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .notes { margin-top: 16px; font-size: 12px; color: #6c757d; line-height: 1.8; }
+  .notes code { background: #e9ecef; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+  <h1>Toast 分上下文样式</h1>
+  <div class="sub">同一套位置与字号；<b>颜色 + 形状</b> 双重区分，色弱也能分辨。成功/提示/进行中是胶囊，警告/错误是带左竖条的圆角矩形。</div>
+
+  <div class="boards">
+    <!-- 浅色 -->
+    <div class="board" data-theme-base="light">
+      <div class="board-title">浅色主题</div>
+
+      <div class="row">
+        <div class="row-meta"><b>成功 success</b><span>· 胶囊 · 2 秒 · 结果落定</span></div>
+        <div class="stage">
+          <div class="toast toast--success">
+            <span class="toast-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg></span>
+            <span class="toast-text">已开启无人值守（只管这一次运行）</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="row-meta"><b>提示 info</b><span>· 胶囊 · 3 秒 · 中性告知</span></div>
+        <div class="stage">
+          <div class="toast toast--info">
+            <span class="toast-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></span>
+            <span class="toast-text">已复制到剪贴板</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="row-meta"><b>进行中 loading</b><span>· 胶囊 · 不自动消失 · 结束后被结果替换</span></div>
+        <div class="stage">
+          <div class="toast toast--loading">
+            <span class="spinner"></span>
+            <span class="toast-text">正在导出…</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="row-meta"><b>警告 warning</b><span>· 圆角矩形 + 左竖条 · 4 秒 · 还能继续但要注意</span></div>
+        <div class="stage">
+          <div class="toast toast--warning">
+            <span class="toast-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg></span>
+            <span class="toast-text">当前连接不稳定，操作可能中断</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="row-meta"><b>错误 error</b><span>· 圆角矩形 + 左竖条 · 6 秒 · 动作失败</span></div>
+        <div class="stage">
+          <div class="toast toast--error">
+            <span class="toast-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg></span>
+            <span class="toast-text">保存失败，请稍后重试</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="row-meta"><b>长文案</b><span>· 换行时保持对齐</span></div>
+        <div class="stage">
+          <div class="toast toast--error">
+            <span class="toast-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg></span>
+            <span class="toast-text">删除技能「财务对账」失败：目录被占用，请关闭正在使用它的窗口后重试</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 深色 -->
+    <div class="board" data-theme-base="dark">
+      <div class="board-title">深色主题</div>
+
+      <div class="row">
+        <div class="row-meta"><b>成功 success</b></div>
+        <div class="stage">
+          <div class="toast toast--success">
+            <span class="toast-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg></span>
+            <span class="toast-text">已开启无人值守（只管这一次运行）</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="row-meta"><b>提示 info</b></div>
+        <div class="stage">
+          <div class="toast toast--info">
+            <span class="toast-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></span>
+            <span class="toast-text">已复制到剪贴板</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="row-meta"><b>进行中 loading</b></div>
+        <div class="stage">
+          <div class="toast toast--loading">
+            <span class="spinner"></span>
+            <span class="toast-text">正在导出…</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="row-meta"><b>警告 warning</b></div>
+        <div class="stage">
+          <div class="toast toast--warning">
+            <span class="toast-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg></span>
+            <span class="toast-text">当前连接不稳定，操作可能中断</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="row-meta"><b>错误 error</b></div>
+        <div class="stage">
+          <div class="toast toast--error">
+            <span class="toast-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg></span>
+            <span class="toast-text">保存失败，请稍后重试</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="row-meta"><b>长文案</b></div>
+        <div class="stage">
+          <div class="toast toast--error">
+            <span class="toast-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg></span>
+            <span class="toast-text">删除技能「财务对账」失败：目录被占用，请关闭正在使用它的窗口后重试</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="notes">
+    落地要点：<code>useToast</code> 新增 <code>warning</code> 类型；现在 279 处用 <code>type: 'error'</code> + <code>icon: 'warning'</code> 的地方归到 warning；<code>ToastNotification.vue</code> 里按类型给底色/圆角/左竖条/图标色。位置、字号、悬停暂停、点击关闭、选字不关闭等行为都不变。
+  </div>
+</body>
+</html>

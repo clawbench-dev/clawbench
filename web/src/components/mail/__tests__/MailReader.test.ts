@@ -405,7 +405,7 @@ describe('MailReader', () => {
 
     expect(toastShow).toHaveBeenCalledWith(
       'No general helper model is configured yet. Set one up in Settings.',
-      { type: 'error', icon: 'warning' },
+      { type: 'warning' },
     )
     // Nothing was rendered: the body stays the original.
     expect(wrapper.find('.mail-reader__translate-bar').exists()).toBe(false)

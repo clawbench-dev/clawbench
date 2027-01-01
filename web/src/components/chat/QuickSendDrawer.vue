@@ -150,7 +150,7 @@ const importer = createJsonImporter({
       : reason === 'kindMismatch'
         ? 'chat.quickSend.importKindMismatch'
         : 'chat.quickSend.importInvalidFile'
-    toast.show(t(key), { icon: 'warning', type: 'error' })
+    toast.show(t(key), { type: 'warning' })
   },
   onSummary: ({ imported, skipped }) => {
     toast.show(t('chat.quickSend.importSuccess', { imported, skipped }), { icon: 'success', type: 'success' })

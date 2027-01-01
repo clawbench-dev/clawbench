@@ -291,7 +291,7 @@ describe('SessionDrawer', () => {
       await flushPromises()
       expect(mockToastShow).toHaveBeenCalledWith(
         '节点「执行」还没有选择智能体',
-        expect.objectContaining({ type: 'error' }),
+        expect.objectContaining({ type: 'warning' }),
       )
       expect(mockSwitchSession).not.toHaveBeenCalled()
       // 抽屉留在原地，用户能换一条流程。

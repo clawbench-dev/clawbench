@@ -567,10 +567,10 @@ async function doCheckout(name: string) {
             // Worktree became dirty after the upfront check — ask here instead.
             await askDirtyThenCheckout(name, result.untrackedCount || store.state.gitWorkingTreeChangeCount || 0)
         } else if (result.error) {
-            toast?.show(t('appHeader.switchBranchFailed', { error: result.errorDetail || result.error }), { icon: 'warning', type: 'error', duration: 3000 })
+            toast?.show(t('appHeader.switchBranchFailed', { error: result.errorDetail || result.error }), { type: 'warning', duration: 3000 })
         }
     } catch {
-        toast?.show(t('appHeader.switchBranchFailed', { error: t('appHeader.switchBranchNetworkError') }), { icon: 'warning', type: 'error', duration: 3000 })
+        toast?.show(t('appHeader.switchBranchFailed', { error: t('appHeader.switchBranchNetworkError') }), { type: 'warning', duration: 3000 })
     }
 }
 
@@ -591,7 +591,7 @@ async function askDirtyThenCheckout(name: string, count: number) {
         await store.loadGitBranch()
         await store.loadFiles(store.state.currentDir, false, 0, true)
     } catch {
-        toast?.show(t('appHeader.switchBranchFailed', { error: t('appHeader.switchBranchNetworkError') }), { icon: 'warning', type: 'error', duration: 3000 })
+        toast?.show(t('appHeader.switchBranchFailed', { error: t('appHeader.switchBranchNetworkError') }), { type: 'warning', duration: 3000 })
     }
 }
 
@@ -983,7 +983,7 @@ async function selectRecent(item: RecentItem) {
                 msgKey = parsed.msgKey || ''
             } catch {}
             if (msgKey === 'NotADirectory') {
-                toast?.show(t('appHeader.projectPathNotFound'), { icon: 'warning', type: 'error', duration: 3000 })
+                toast?.show(t('appHeader.projectPathNotFound'), { type: 'warning', duration: 3000 })
                 fetch('/api/recent-projects', {
                     method: 'DELETE',
                     headers: { 'Content-Type': 'application/json' },
@@ -991,11 +991,11 @@ async function selectRecent(item: RecentItem) {
                 }).catch(() => {})
                 dropRecentItem(item.path)
             } else {
-                toast?.show(t('appHeader.switchProjectFailed', { error: msg }), { icon: 'warning', type: 'error', duration: 3000 })
+                toast?.show(t('appHeader.switchProjectFailed', { error: msg }), { type: 'warning', duration: 3000 })
             }
         }
     } catch {
-        toast?.show(t('appHeader.switchProjectNetworkError'), { icon: 'warning', type: 'error', duration: 3000 })
+        toast?.show(t('appHeader.switchProjectNetworkError'), { type: 'warning', duration: 3000 })
     }
 }
 
@@ -1048,7 +1048,7 @@ async function removeRecent(item: RecentItem) {
         toast?.show(t('appHeader.projectRemoved'), { icon: 'success', type: 'success', duration: 2000 })
     } catch (error) {
         appLog.w('AppHeader', 'Failed to remove recent project', { path: item.path, error })
-        toast?.show(t('appHeader.removeProjectFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+        toast?.show(t('appHeader.removeProjectFailed'), { type: 'warning', duration: 3000 })
     }
 }
 

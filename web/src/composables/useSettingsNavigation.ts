@@ -223,7 +223,7 @@ export function useSettingsNavigation() {
       attempts++
       if (attempts >= MAX_POLL_ATTEMPTS) {
         finishPolling()
-        toast.show(t('settings.restartTimeout'), { icon: 'warning', type: 'error', duration: 5000 })
+        toast.show(t('settings.restartTimeout'), { type: 'warning', duration: 5000 })
         return
       }
 
@@ -237,7 +237,7 @@ export function useSettingsNavigation() {
           // instead of pretending the restart worked.
           if (!beforeId) {
             finishPolling()
-            toast.show(t('settings.restartNotApplied'), { icon: 'warning', type: 'error', duration: 8000 })
+            toast.show(t('settings.restartNotApplied'), { type: 'warning', duration: 8000 })
           }
           return
         }
@@ -264,7 +264,7 @@ export function useSettingsNavigation() {
         staleInstancePolls++
         if (staleInstancePolls >= STALE_INSTANCE_LIMIT) {
           finishPolling()
-          toast.show(t('settings.restartNotApplied'), { icon: 'warning', type: 'error', duration: 8000 })
+          toast.show(t('settings.restartNotApplied'), { type: 'warning', duration: 8000 })
         }
       } catch {
         // Server not up yet, keep polling
@@ -330,7 +330,7 @@ export function useSettingsNavigation() {
       const detail = err instanceof Error ? err.message.trim() : ''
       toast.show(
         detail || t('settings.restartFailed'),
-        { icon: 'warning', type: 'error', duration: 8000 },
+        { type: 'warning', duration: 8000 },
       )
     }
   }

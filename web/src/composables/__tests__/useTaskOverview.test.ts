@@ -104,7 +104,7 @@ describe('useTaskOverview', () => {
 
       await actions.triggerTask()
 
-      expect(mockToastShow).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ type: 'error' }))
+      expect(mockToastShow).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ type: 'warning' }))
       expect(mockLoadTasks).not.toHaveBeenCalled()
     })
   })
@@ -147,7 +147,7 @@ describe('useTaskOverview', () => {
 
       await actions.stopTask()
 
-      expect(mockToastShow).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ type: 'error' }))
+      expect(mockToastShow).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ type: 'warning' }))
       expect(mockLoadTasks).not.toHaveBeenCalled()
     })
   })
@@ -168,7 +168,7 @@ describe('useTaskOverview', () => {
 
       await actions.pauseTask()
 
-      expect(mockToastShow).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ type: 'error' }))
+      expect(mockToastShow).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ type: 'warning' }))
     })
   })
 
@@ -188,7 +188,7 @@ describe('useTaskOverview', () => {
 
       await actions.resumeTask()
 
-      expect(mockToastShow).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ type: 'error' }))
+      expect(mockToastShow).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ type: 'warning' }))
     })
   })
 
@@ -221,7 +221,7 @@ describe('useTaskOverview', () => {
 
       await actions.deleteTask()
 
-      expect(mockToastShow).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ type: 'error' }))
+      expect(mockToastShow).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ type: 'warning' }))
     })
 
     it('calls loadTasks on delete success', async () => {

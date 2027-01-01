@@ -61,7 +61,7 @@ describe('copyElementAsImage', () => {
     })
     await expect(copyElementAsImage(document.createElement('div'), 'message')).resolves.toBe('failed')
     expect(logSnapshotFailure).toHaveBeenCalled()
-    expect(show).toHaveBeenCalledWith('common.imageTooLarge', expect.objectContaining({ type: 'error' }))
+    expect(show).toHaveBeenCalledWith('common.imageTooLarge', expect.objectContaining({ type: 'warning' }))
   })
 
   it('shows generic failure for other capture errors', async () => {
@@ -75,6 +75,6 @@ describe('copyElementAsImage', () => {
       }
     })
     await copyElementAsImage(document.createElement('div'), 'message')
-    expect(show).toHaveBeenCalledWith('common.operationFailed', expect.objectContaining({ type: 'error' }))
+    expect(show).toHaveBeenCalledWith('common.operationFailed', expect.objectContaining({ type: 'warning' }))
   })
 })

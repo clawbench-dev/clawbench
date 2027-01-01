@@ -379,7 +379,7 @@ async function offerApplyToAgents(providerId: number, opts: { interactive?: bool
   // has no API key" — so it gets no offer.
   if (!provider.hasKey) {
     if (opts.interactive) {
-      toast.show(t('settings.items.accountApplyNoKey'), { icon: 'warning', type: 'error' })
+      toast.show(t('settings.items.accountApplyNoKey'), { type: 'warning' })
     }
     return
   }
@@ -421,8 +421,7 @@ async function offerApplyToAgents(providerId: number, opts: { interactive?: bool
     // The list-level error banner sits below the list, possibly off-screen on a
     // phone — the toast is the reliable place for this one.
     toast.show(t('settings.items.accountApplyFailed', { count: failures.length, reason: failures[0] }), {
-      icon: 'warning',
-      type: 'error',
+      type: 'warning',
       duration: 5000,
     })
     return

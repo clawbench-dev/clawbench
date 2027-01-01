@@ -817,7 +817,7 @@ async function collectPdfTranslation() {
     } catch (e) {
         if (seq !== pdfSeq || (props.file?.path ?? '') !== startPath) return
         appLog.w('FileViewer', 'pdf text extraction failed', e)
-        toast.show(e instanceof Error && e.message ? e.message : t('file.pdfTrans.failed'), { type: 'error', icon: 'warning' })
+        toast.show(e instanceof Error && e.message ? e.message : t('file.pdfTrans.failed'), { type: 'warning' })
     } finally {
         if (seq === pdfSeq) {
             pdfTransBusy.value = false
@@ -1168,7 +1168,7 @@ async function translateTo(lang = uiLang(), refresh = false) {
     } catch (e) {
         appLog.w('FileViewer', 'translate failed', e)
         const message = e instanceof Error && e.message ? e.message : t('file.translate.failed')
-        toast.show(message, { type: 'error', icon: 'warning' })
+        toast.show(message, { type: 'warning' })
     } finally {
         translating.value = false
     }

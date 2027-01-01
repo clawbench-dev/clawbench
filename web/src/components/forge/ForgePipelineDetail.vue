@@ -215,7 +215,7 @@ async function onRefresh() {
     return
   }
   const ok = await detail.refresh()
-  if (!ok) toast.show(t('forge.detail.refreshFailed'), { type: 'error', icon: 'warning' })
+  if (!ok) toast.show(t('forge.detail.refreshFailed'), { type: 'warning' })
 }
 
 onMounted(load)

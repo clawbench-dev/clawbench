@@ -559,7 +559,7 @@ async function handleSendByMail() {
     const name = props.file?.name || path.split('/').pop() || ''
     const res = await sendPathsByMail([path], name)
     if (res.outcome === 'no-mailbox') {
-        useToast().show(t('file.toast.mailNotConfigured'), { icon: 'warning', type: 'error', duration: 3000 })
+        useToast().show(t('file.toast.mailNotConfigured'), { type: 'warning', duration: 3000 })
     } else if (res.outcome === 'failed') {
         useToast().show(res.error || t('file.toast.mailSendFailed'), { icon: 'error', type: 'error', duration: 3000 })
     }

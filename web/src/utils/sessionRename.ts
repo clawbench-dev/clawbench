@@ -33,7 +33,7 @@ export function buildRenameGenerateOptions(sessionId: string, projectPath?: stri
     onGenerate: async () => {
       const title = await generateSessionTitle(sessionId, projectPath)
       if (!title) {
-        toast.show(gt('chat.sessionRename.generateFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+        toast.show(gt('chat.sessionRename.generateFailed'), { type: 'warning', duration: 3000 })
         return null
       }
       return title

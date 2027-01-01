@@ -105,7 +105,7 @@ describe('useAgentRefresh', () => {
     const { refresh } = useAgentRefresh(() => 'codebuddy')
     await refresh()
 
-    expect(mockToastShow).toHaveBeenCalledWith('chat.sessionSetting.cliNotFound', expect.objectContaining({ type: 'error' }))
+    expect(mockToastShow).toHaveBeenCalledWith('chat.sessionSetting.cliNotFound', expect.objectContaining({ type: 'warning' }))
   })
 
   it('names the reason for an unsupported agent', async () => {
@@ -113,7 +113,7 @@ describe('useAgentRefresh', () => {
     const { refresh } = useAgentRefresh(() => 'codebuddy')
     await refresh()
 
-    expect(mockToastShow).toHaveBeenCalledWith('chat.sessionSetting.discoveryNotSupported', expect.objectContaining({ type: 'error' }))
+    expect(mockToastShow).toHaveBeenCalledWith('chat.sessionSetting.discoveryNotSupported', expect.objectContaining({ type: 'warning' }))
   })
 
   it('shows the backend detail when discovery failed, so an install layout can be told apart from a transient error', async () => {
@@ -123,7 +123,7 @@ describe('useAgentRefresh', () => {
 
     expect(mockToastShow).toHaveBeenCalledWith(
       'chat.sessionSetting.discoveryFailedWithDetail:{"detail":"probed /opt/x, /usr/y"}',
-      expect.objectContaining({ type: 'error' }),
+      expect.objectContaining({ type: 'warning' }),
     )
   })
 
@@ -132,7 +132,7 @@ describe('useAgentRefresh', () => {
     const { refresh } = useAgentRefresh(() => 'codebuddy')
     await refresh()
 
-    expect(mockToastShow).toHaveBeenCalledWith('chat.sessionSetting.discoveryFailed', expect.objectContaining({ type: 'error' }))
+    expect(mockToastShow).toHaveBeenCalledWith('chat.sessionSetting.discoveryFailed', expect.objectContaining({ type: 'warning' }))
   })
 
   it('reports an unrecognized failure generically', async () => {
@@ -140,7 +140,7 @@ describe('useAgentRefresh', () => {
     const { refresh } = useAgentRefresh(() => 'codebuddy')
     await refresh()
 
-    expect(mockToastShow).toHaveBeenCalledWith('chat.sessionSetting.refreshFailed', expect.objectContaining({ type: 'error' }))
+    expect(mockToastShow).toHaveBeenCalledWith('chat.sessionSetting.refreshFailed', expect.objectContaining({ type: 'warning' }))
   })
 
   it('never sends a probe without an agent, and never runs two at once', async () => {

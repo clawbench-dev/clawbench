@@ -1569,7 +1569,7 @@ async function confirmClearData(): Promise<void> {
   if (done.includes('partition')) {
     toast.show(t('browser.clearDataDone'), { icon: 'success', type: 'success', duration: 2000 })
   } else if (clearPartition) {
-    toast.show(t('browser.clearDataFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('browser.clearDataFailed'), { type: 'warning', duration: 3000 })
   } else {
     toast.show(t('browser.clearDataLocalOnly'), { icon: 'info', type: 'info', duration: 2500 })
   }

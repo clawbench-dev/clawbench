@@ -452,7 +452,7 @@ describe('selectFile not-found handling', () => {
     mockFetchResponse({ error: 'Server exploded', msgKey: 'InternalError' }, false)
     const ok = await store.selectFile('/tmp/project/main.go')
     expect(ok).toBe(false)
-    expect(mockToastShow).toHaveBeenCalledWith('Server exploded', expect.objectContaining({ type: 'error' }))
+    expect(mockToastShow).toHaveBeenCalledWith('Server exploded', expect.objectContaining({ type: 'warning' }))
   })
 
   it('does not set fileLoading when noLoading=true', async () => {
