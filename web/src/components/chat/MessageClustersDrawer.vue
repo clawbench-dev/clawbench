@@ -13,7 +13,7 @@
         <SparklesIcon :size="16" class="bs-header-icon" />
         <span class="bs-header-title">{{ t('chat.messageClusters.title') }}</span>
         <span class="bs-header-actions">
-          <RefreshButton v-if="loaded && clusters.length > 0 && !computing && progress.status !== 'error'" :size="16" class="mc-header-btn" :loading="starting" :disabled="starting" :title="t('chat.messageClusters.reanalyze')" @click.stop="handleStartCompute" />
+          <RefreshButton v-if="loaded && clusters.length > 0 && !computing && progress.status !== 'error'" :size="16" class="icon-btn" :loading="starting" :disabled="starting" :title="t('chat.messageClusters.reanalyze')" @click.stop="handleStartCompute" />
         </span>
       </template>
       <!-- ═══ Drill-down view ═══
@@ -1042,23 +1042,4 @@ defineExpose({ open, openDrill, closeDrill, drillCluster, representativeShare })
   gap: var(--space-2);
 }
 
-.mc-header-btn {
-  width: calc(24 * var(--dp));
-  height: calc(24 * var(--dp));
-  border: none;
-  background: none;
-  color: var(--accent-color, #0066cc);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-xs);
-  transition: background var(--duration-base);
-}
-
-@media (hover: hover) {
-  .mc-header-btn:hover {
-    background: color-mix(in srgb, var(--accent-color) 12%, transparent);
-  }
-}
 </style>

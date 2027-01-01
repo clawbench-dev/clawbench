@@ -115,7 +115,7 @@
                 <span class="default-text">{{ t('chat.sessionSetting.defaultBadge') }}</span>
                 <span class="default-star"><Star :size="12" fill="currentColor" /></span>
               </span>
-              <button v-if="row.m.id !== defaultModelId" class="set-default-btn" @click.stop="setDefaultModel(row.m)" :title="t('chat.sessionSetting.setAsDefault')" :aria-label="t('chat.sessionSetting.setAsDefault')" :aria-pressed="false">
+              <button v-if="row.m.id !== defaultModelId" class="icon-btn set-default-btn" @click.stop="setDefaultModel(row.m)" :title="t('chat.sessionSetting.setAsDefault')" :aria-label="t('chat.sessionSetting.setAsDefault')" :aria-pressed="false">
                 <Star :size="12" />
               </button>
             </button>
@@ -173,7 +173,7 @@
               <span class="default-text">{{ t('chat.sessionSetting.defaultBadge') }}</span>
               <span class="default-star"><Star :size="12" fill="currentColor" /></span>
             </span>
-            <button v-if="level.id !== defaultThinkingEffort" class="set-default-btn" @click.stop="setDefaultThinkingEffort(level.id)" :title="t('chat.sessionSetting.setAsDefault')" :aria-label="t('chat.sessionSetting.setAsDefault')" :aria-pressed="false">
+            <button v-if="level.id !== defaultThinkingEffort" class="icon-btn set-default-btn" @click.stop="setDefaultThinkingEffort(level.id)" :title="t('chat.sessionSetting.setAsDefault')" :aria-label="t('chat.sessionSetting.setAsDefault')" :aria-pressed="false">
               <Star :size="12" />
             </button>
           </button>
@@ -211,7 +211,7 @@
                 <span class="default-text">{{ t('chat.sessionSetting.defaultBadge') }}</span>
                 <span class="default-star"><Star :size="12" fill="currentColor" /></span>
               </span>
-              <button v-if="row.m.id !== defaultModeId" class="set-default-btn" @click.stop="setDefaultMode(row.m)" :title="t('chat.sessionSetting.setAsDefault')" :aria-label="t('chat.sessionSetting.setAsDefault')" :aria-pressed="false">
+              <button v-if="row.m.id !== defaultModeId" class="icon-btn set-default-btn" @click.stop="setDefaultMode(row.m)" :title="t('chat.sessionSetting.setAsDefault')" :aria-label="t('chat.sessionSetting.setAsDefault')" :aria-pressed="false">
                 <Star :size="12" />
               </button>
             </button>
@@ -279,7 +279,7 @@
                 <span class="default-text">{{ t('chat.sessionSetting.defaultBadge') }}</span>
                 <span class="default-star"><Star :size="12" fill="currentColor" /></span>
               </span>
-              <button v-if="v.id !== defaultConfigOptionValue(opt.configId)" class="set-default-btn" @click.stop="setDefaultConfigOption(opt, v.id)" :title="t('chat.sessionSetting.setAsDefault')" :aria-label="t('chat.sessionSetting.setAsDefault')" :aria-pressed="false">
+              <button v-if="v.id !== defaultConfigOptionValue(opt.configId)" class="icon-btn set-default-btn" @click.stop="setDefaultConfigOption(opt, v.id)" :title="t('chat.sessionSetting.setAsDefault')" :aria-label="t('chat.sessionSetting.setAsDefault')" :aria-pressed="false">
                 <Star :size="12" />
               </button>
             </button>
@@ -303,7 +303,7 @@
                 <span class="default-text">{{ t('chat.sessionSetting.defaultBadge') }}</span>
                 <span class="default-star"><Star :size="12" fill="currentColor" /></span>
               </span>
-              <button v-if="v.id !== defaultConfigOptionValue(opt.configId)" class="set-default-btn" @click.stop="setDefaultConfigOption(opt, v.id)" :title="t('chat.sessionSetting.setAsDefault')" :aria-label="t('chat.sessionSetting.setAsDefault')" :aria-pressed="false">
+              <button v-if="v.id !== defaultConfigOptionValue(opt.configId)" class="icon-btn set-default-btn" @click.stop="setDefaultConfigOption(opt, v.id)" :title="t('chat.sessionSetting.setAsDefault')" :aria-label="t('chat.sessionSetting.setAsDefault')" :aria-pressed="false">
                 <Star :size="12" />
               </button>
             </button>
@@ -1411,22 +1411,14 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: calc(22 * var(--dp));
-  height: calc(22 * var(--dp));
+  width: calc(24 * var(--dp));
+  height: calc(24 * var(--dp));
   flex-shrink: 0;
 }
 
+/* Shape / colour / hover come from the shared `.icon-btn`; only the trailing
+   pin and the quiet resting state are this row's own. */
 .set-default-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(22 * var(--dp));
-  height: calc(22 * var(--dp));
-  border: none;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-muted, #999);
-  cursor: pointer;
   flex-shrink: 0;
   /* Same right-edge pin as .default-label, so a row keeps its trailing slot in
      the same place whether or not it is the default. */

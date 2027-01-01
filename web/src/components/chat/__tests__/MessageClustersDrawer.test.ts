@@ -204,7 +204,7 @@ describe('MessageClustersDrawer', () => {
     expect(wrapper.find('.mc-cluster-item').exists()).toBe(true)
     expect(wrapper.find('.mc-cluster-representative').text()).toContain('Fix the bug')
     // Reanalyze button is in header, icon-only
-    expect(wrapper.find('.mc-header-btn').exists()).toBe(true)
+    expect(wrapper.find('.bs-header-actions .icon-btn').exists()).toBe(true)
     // No reanalyze button in results area
     expect(wrapper.find('.mc-results-header .mc-btn').exists()).toBe(false)
   })
@@ -213,18 +213,18 @@ describe('MessageClustersDrawer', () => {
     mockComputing.value = true
     mockProgress.value = { status: 'computing', phase: 'extracting', msg_count: 10, elapsed_ms: 500, mode: 'auto', progress_pct: 10 }
     const wrapper = mountDrawer()
-    expect(wrapper.find('.mc-header-btn').exists()).toBe(false)
+    expect(wrapper.find('.bs-header-actions .icon-btn').exists()).toBe(false)
   })
 
   it('header reanalyze button is hidden in error state', () => {
     mockProgress.value = { status: 'error', phase: '', msg_count: 0, elapsed_ms: 0, mode: '', progress_pct: 0 }
     const wrapper = mountDrawer()
-    expect(wrapper.find('.mc-header-btn').exists()).toBe(false)
+    expect(wrapper.find('.bs-header-actions .icon-btn').exists()).toBe(false)
   })
 
   it('header reanalyze button is hidden when no cache', () => {
     const wrapper = mountDrawer()
-    expect(wrapper.find('.mc-header-btn').exists()).toBe(false)
+    expect(wrapper.find('.bs-header-actions .icon-btn').exists()).toBe(false)
   })
 
   it('clicking header reanalyze button calls startCompute', async () => {
@@ -234,7 +234,7 @@ describe('MessageClustersDrawer', () => {
     ]
     mockProgress.value = { status: 'done', phase: '', msg_count: 0, elapsed_ms: 0, mode: 'auto', progress_pct: 100 }
     const wrapper = mountDrawer()
-    await wrapper.find('.mc-header-btn').trigger('click')
+    await wrapper.find('.bs-header-actions .icon-btn').trigger('click')
     expect(mockStartCompute).toHaveBeenCalledOnce()
   })
 
@@ -446,7 +446,7 @@ describe('MessageClustersDrawer — variants drill-down', () => {
     await wrapper.find('.mc-cluster-item').trigger('click')
     expect(wrapper.find('.mc-back-btn').exists()).toBe(true)
     // The list's own header action (re-analyze) belongs to the list page only.
-    expect(wrapper.find('.mc-header-btn').exists()).toBe(false)
+    expect(wrapper.find('.bs-header-actions .icon-btn').exists()).toBe(false)
     expect(wrapper.find('.mc-detail-title').text()).toContain('Fix the bug')
   })
 

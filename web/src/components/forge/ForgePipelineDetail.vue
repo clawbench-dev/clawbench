@@ -11,7 +11,7 @@
       </div>
       <div class="forge-detail-actions">
         <button
-          class="forge-icon-btn refresh-spin"
+          class="icon-btn icon-btn--lg refresh-spin"
           :class="{ 'refresh-spin--active': refreshBusy }"
           :title="t('common.refresh')"
           :aria-label="t('common.refresh')"
@@ -22,7 +22,7 @@
         </button>
         <button
           v-if="detail.run.value"
-          class="forge-icon-btn"
+          class="icon-btn icon-btn--lg"
           :title="t('forge.pipeline.quote')"
           :aria-label="t('forge.pipeline.quote')"
           @mousedown.prevent
@@ -32,7 +32,7 @@
         </button>
         <a
           v-if="detail.run.value"
-          class="forge-icon-btn"
+          class="icon-btn icon-btn--lg"
           :href="detail.run.value.url"
           target="_blank"
           rel="noopener noreferrer"

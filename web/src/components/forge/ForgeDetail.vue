@@ -14,7 +14,7 @@
         <!-- Re-read the item and its comments in place. Visible even in the
              error state: there it retries the initial load instead. -->
         <button
-          class="forge-icon-btn refresh-spin"
+          class="icon-btn icon-btn--lg refresh-spin"
           :class="{ 'refresh-spin--active': refreshBusy }"
           :title="t('common.refresh')"
           :aria-label="t('common.refresh')"
@@ -29,7 +29,7 @@
         <button
           v-if="detail.item.value"
           ref="translateBtnRef"
-          class="forge-icon-btn"
+          class="icon-btn icon-btn--lg"
           :title="t('forge.detail.translate')"
           :aria-label="t('forge.detail.translate')"
           :disabled="bodyTranslating"
@@ -40,7 +40,7 @@
         </button>
         <button
           v-if="detail.item.value"
-          class="forge-icon-btn"
+          class="icon-btn icon-btn--lg"
           :title="t('forge.detail.quote')"
           :aria-label="t('forge.detail.quote')"
           @mousedown.prevent
@@ -50,7 +50,7 @@
         </button>
         <a
           v-if="detail.item.value"
-          class="forge-icon-btn"
+          class="icon-btn icon-btn--lg"
           :href="detail.item.value.url"
           target="_blank"
           rel="noopener noreferrer"

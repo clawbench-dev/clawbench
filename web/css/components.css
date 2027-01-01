@@ -365,33 +365,6 @@
     gap: var(--space-2);
 }
 
-/* Round icon button. `border: none` is required: this class is used by BOTH <a>
-   and <button>, and a bare <button> keeps the UA's default border, which shows
-   up as a stray ring around the round icon. (<a> has no default border, which is
-   why the gap only appeared once a <button> used this class.) */
-.forge-icon-btn {
-    width: calc(28 * var(--dp));
-    height: calc(28 * var(--dp));
-    border-radius: var(--radius-lg);
-    border: none;
-    background: var(--bg-secondary);
-    color: var(--text-secondary);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    cursor: pointer;
-    text-decoration: none;
-    transition: background var(--duration-slow) ease, color var(--duration-slow) ease;
-}
-
-@media (hover: hover) {
-    .forge-icon-btn:hover {
-        background: var(--bg-tertiary);
-        color: var(--accent-color);
-    }
-}
-
 .forge-loading {
     flex: 1;
     display: flex;
@@ -1254,7 +1227,7 @@
    Mail, model providers and dock plugins each carried their own copy at
    32 / 32 / 26dp: three sizes for the same control.
    `border: none` is load-bearing: some of these are <a> as well as <button>,
-   and a bare <button> keeps the UA border (see `.forge-icon-btn`). */
+   and a bare <button> keeps the UA border (see `.icon-btn--lg`). */
 .icon-btn {
   display: inline-flex;
   align-items: center;

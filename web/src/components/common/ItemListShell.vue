@@ -107,29 +107,6 @@ void props
   white-space: nowrap;
 }
 
-.item-list-shell__action {
-  background: none;
-  border: none;
-  color: var(--text-muted, #999);
-  cursor: pointer;
-  padding: var(--space-2);
-  display: flex;
-  align-items: center;
-  border-radius: var(--radius-xs);
-  transition: background var(--duration-base), color var(--duration-base);
-}
-
-@media (hover: hover) {
-  .item-list-shell__action:hover {
-    background: var(--bg-tertiary, #f0f0f0);
-    color: var(--text-primary);
-  }
-
-  .item-list-shell__action.danger:hover {
-    color: #e53e3e;
-  }
-}
-
 .item-list-shell__delete-confirm {
   display: flex;
   align-items: center;

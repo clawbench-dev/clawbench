@@ -71,7 +71,7 @@ describe('session settings drawer: default badge is right-aligned in every tab',
       /<ModelRow[^>]*\/>\s*<span v-if="row\.m\.id === defaultModelId" class="default-label">/,
     )
     expect(modelItem, 'set-default star must be a direct child of the row').toMatch(
-      /<button v-if="row\.m\.id !== defaultModelId" class="set-default-btn"/,
+      /<button v-if="row\.m\.id !== defaultModelId" class="icon-btn set-default-btn"/,
     )
   })
 })
