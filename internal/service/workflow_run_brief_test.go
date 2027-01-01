@@ -63,4 +63,13 @@ func TestGetWorkflowRunBriefs_OnlyCountsNodesPausedInTheLedger(t *testing.T) {
 	require.Equal(t, 1, b.PausedCount, "只有账本说 paused 的那一步算等你处理")
 	require.Len(t, b.Nodes, 1)
 	require.Equal(t, "b", b.Nodes[0].NodeID, "历史 paused 行不能进列表摘要")
+
+	// 已取消的运行停着但不再催你：节点行还是 paused，摘要里也不挂节点子行。
+	_, err = store.WriteExec(`UPDATE workflow_runs SET status = 'cancelled' WHERE id = 'wfr-1'`)
+	require.NoError(t, err)
+	briefs = GetWorkflowRunBriefsForSessions([]string{"run-session"})
+	b = briefs["run-session"]
+	require.NotNil(t, b)
+	require.Equal(t, 0, b.PausedCount, "已取消的运行不报已暂停")
+	require.Empty(t, b.Nodes, "已取消的运行不挂节点子行")
 }

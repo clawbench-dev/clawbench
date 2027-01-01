@@ -79,6 +79,18 @@ func EmitSessionEventWSOnly(sessionID, status string, hasNewMessages bool, cardI
 func emitSessionEvent(sessionID, status string, hasNewMessages bool, pushEnabled bool, wsBroadcastEnabled bool, cardInfo ...string) {
 	mgr := ws.GetManager()
 
+	// A hidden workflow NODE row (one node execution's conversation) is not a
+	// session the user sees — the user is looking at the RUN session. A node
+	// turn's running / completed / cancelled echoes must not be announced as a
+	// session_update: pausing a run or stopping one node cancels its node
+	// session, and that "cancelled" would land on a session the client is not
+	// viewing (a completion card + notification + IM push for a run that is
+	// only paused). Workflow run state travels on workflow_run_update instead.
+	if IsWorkflowNodeSession(sessionID) &&
+		(status == "running" || status == statusCompleted || status == statusCancelled) {
+		return
+	}
+
 	// The notification record must happen even with no manager to broadcast to
 	// (mirroring emitTaskEvent, where the record likewise sits above its
 	// mgr == nil early return). It does need the DB, though: the payload build

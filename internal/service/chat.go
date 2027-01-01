@@ -1726,6 +1726,10 @@ func GetWorkflowRunBriefsForSessions(sessionIDs []string) map[string]*model.Work
 				continue
 			}
 		}
+		// 已取消的运行不显示「等你处理」：它停着但不再催你（能点「继续」接着跑）。
+		if b.Status == "cancelled" {
+			continue
+		}
 		b.Nodes = append(b.Nodes, n)
 		if n.Status == "paused" {
 			b.PausedCount++

@@ -58,7 +58,7 @@ import {
   saveWorkflow,
   startRun,
   type CheckIssue,
-  type NodeStatus,
+  type WorkflowRun,
   type WorkflowScope,
   type WorkflowEdge,
   type WorkflowGraph,
@@ -75,6 +75,7 @@ import {
   type FlowNodeData,
 } from './graphAdapter'
 import { createEditHistory } from './editHistory'
+import { displayNodeStatus } from './runStages'
 import { useWorkflowRunUpdates } from './runUpdates'
 
 const props = defineProps<{
@@ -187,10 +188,12 @@ const snapshotRun = ref<{ startedAt: string; workflowName: string } | null>(null
  * 运行还没结束时跟着后端的 `workflow_run_update` 事件静默刷新状态（WS 重连
  * 后补拉一次）。
  */
-function applyRunStatuses(statuses?: Record<string, NodeStatus>) {
+function applyRunStatuses(run: WorkflowRun | null | undefined) {
+  const statuses = run?.nodeStatuses
   for (const n of nodes.value) {
     const data = n.data as FlowNodeData
-    const s = statuses?.[n.id]
+    const raw = statuses?.[n.id]
+    const s = raw ? displayNodeStatus(run, raw) : undefined
     if (s) data.runStatus = s
     else delete data.runStatus
   }
@@ -208,7 +211,7 @@ async function refreshSnapshotRun() {
     // 运行期间用户可能已经切去别的快照页 / 有更新的响应：核对一次再落状态。
     if (seq !== snapshotRefreshSeq) return
     if (!snapshotMode.value || props.snapshotRunId !== run.id) return
-    applyRunStatuses(run.nodeStatuses)
+    applyRunStatuses(run)
   } catch (err) {
     appLog.w(TAG, 'refresh snapshot run failed', err)
   }
@@ -367,7 +370,7 @@ async function load() {
   snapshotRefreshTimer = 0
   try {
     let graph: WorkflowGraph
-    let runStatuses: Record<string, NodeStatus> | undefined
+    let runStatuses: WorkflowRun | undefined
     if (snapshotMode.value) {
       // 快照页：图的来源就是那次运行冻结的快照（流程后来删了也还能看）。
       const run = await getRun(props.snapshotRunId || '')
@@ -377,7 +380,7 @@ async function load() {
       applyGraphSettings(graph)
       appOwned.value = false
       // 只认打开这次快照的那条运行的状态（同一张快照被多条运行用过，不混用）。
-      runStatuses = run.nodeStatuses
+      runStatuses = run
     } else {
       const detail = await getWorkflow(props.workflowId)
       name.value = detail.name

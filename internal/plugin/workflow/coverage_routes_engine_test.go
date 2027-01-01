@@ -170,7 +170,17 @@ func TestRoutes_RunActions(t *testing.T) {
 	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflow-runs/"+started.RunID, project, nil))
 	require.Equal(t, http.StatusOK, w.Code)
 
-	// 终态运行上的动作都报错。
+	// 已取消的运行停着能继续：再取消 / 再暂停是空操作，继续会把它接着跑完。
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/cancel", project, nil))
+	require.Equal(t, http.StatusOK, w.Code, "已取消再取消是空操作")
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/pause", project, nil))
+	require.Equal(t, http.StatusOK, w.Code, "已取消再暂停是空操作")
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/resume", project, nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	done = waitRunSettled(t, started.RunID)
+	require.Equal(t, RunSucceeded, done.Status, "已取消的运行继续后能跑完，error=%s", done.Error)
+
+	// 已完成的运行（唯一的终态）：动作都报错。
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/cancel", project, nil))
 	require.Equal(t, http.StatusConflict, w.Code)
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflow-runs/"+started.RunID+"/pause", project, nil))

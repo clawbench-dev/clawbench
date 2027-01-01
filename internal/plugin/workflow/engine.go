@@ -1175,7 +1175,7 @@ func hasOutbound(idx *graphIndex, nodeID string) bool {
 func finishEngineRun(run *Run, res runResult) {
 	status := res.status
 	up := runUpdate{Status: &status, State: &run.State, Error: &res.errMsg}
-	if status.IsTerminal() {
+	if status.IsClosed() {
 		fin := now()
 		up.FinishedAt = &fin
 	}

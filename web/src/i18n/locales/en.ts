@@ -8581,6 +8581,7 @@ export default {
       pause: 'Pause',
       pausedHint: 'This run was paused manually — press Resume to continue.',
       restartHint: 'This run was interrupted by a server restart — press Resume to continue.',
+      cancelledHint: 'This run was cancelled — press Resume to continue.',
       pausedNodesOverview: 'Needs attention: {list}',
       pausedNodeReasonSep: '; ',
       pausedCount: '{n} paused',

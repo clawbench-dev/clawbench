@@ -50,8 +50,8 @@ describe('workflow running motion', () => {
     // 用户要求：等待用户操作的那一行卡片要有显眼的闪烁动效，不能只是静态橙色文字。
     expect(css).toMatch(/\.wf-waiting-surface\s*\{[\s\S]*?animation:\s*wf-waiting-breathe/)
     expect(css).toMatch(/@keyframes wf-waiting-breathe/)
-    expect(structureSfc).toContain(`'wf-waiting-surface': isWaiting(row.status)`)
-    expect(structureSfc).toMatch(/function isWaiting\([\s\S]*?paused/)
+    expect(structureSfc).toContain(`'wf-waiting-surface': isWaiting(row)`)
+    expect(structureSfc).toMatch(/function isWaiting\(row[\s\S]*?row\.waiting/)
   })
 
   it('breathes the waiting node on the read-only snapshot canvas too', () => {

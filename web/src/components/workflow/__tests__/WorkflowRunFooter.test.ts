@@ -118,24 +118,25 @@ describe('WorkflowRunFooter (bottom bar)', () => {
     wrapper.unmount()
   })
 
-  it('disables the mode chip once the run is finished', () => {
-    for (const status of ['succeeded', 'cancelled']) {
-      const wrapper = mountFooter({ run: { ...runningRun, status } })
-      expect(wrapper.find('[data-action="workflow-unattended"]').attributes('disabled'), status).toBeDefined()
-      wrapper.unmount()
-    }
+  it('disables the mode chip only once the run is finished (succeeded)', () => {
+    const wrapper = mountFooter({ run: { ...runningRun, status: 'succeeded' } })
+    expect(wrapper.find('[data-action="workflow-unattended"]').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
   })
 
+  it('keeps the mode chip usable on a cancelled run (it can still be resumed)', () => {
+    const wrapper = mountFooter({ run: { ...runningRun, status: 'cancelled' } })
+    expect(wrapper.find('[data-action="workflow-unattended"]').attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
 
-  it('keeps the session-list entry, snapshot and mode chip once the run is terminal (no commands)', () => {
-    for (const status of ['succeeded', 'cancelled']) {
-      const wrapper = mountFooter({ run: { ...runningRun, status } })
-      expect(wrapper.find('[data-role="workflow-run-footer"]').exists(), status).toBe(true)
-      expect(wrapper.find('[data-action="session"]').exists(), status).toBe(true)
-      expect(wrapper.find('[data-action="workflow-run-pause"]').exists(), status).toBe(false)
-      expect(wrapper.find('[data-action="workflow-run-resume"]').exists(), status).toBe(false)
-      expect(wrapper.find('[data-action="workflow-run-cancel"]').exists(), status).toBe(false)
-      wrapper.unmount()
-    }
+  it('keeps the session-list entry, snapshot and mode chip once the run is finished (no commands)', () => {
+    const wrapper = mountFooter({ run: { ...runningRun, status: 'succeeded' } })
+    expect(wrapper.find('[data-role="workflow-run-footer"]').exists()).toBe(true)
+    expect(wrapper.find('[data-action="session"]').exists()).toBe(true)
+    expect(wrapper.find('[data-action="workflow-run-pause"]').exists()).toBe(false)
+    expect(wrapper.find('[data-action="workflow-run-resume"]').exists()).toBe(false)
+    expect(wrapper.find('[data-action="workflow-run-cancel"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 })

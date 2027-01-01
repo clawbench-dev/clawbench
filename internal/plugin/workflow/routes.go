@@ -671,13 +671,18 @@ func handleRunByID(w http.ResponseWriter, r *http.Request) {
 		if statuses == nil {
 			statuses = map[string]NodeStatus{}
 		}
+		// 已取消的运行不显示「等你处理」：它停着但不再催你（能点「继续」接着跑）。
+		pausedCount := countPausedNodes(statuses)
+		if run.Status == RunCancelled {
+			pausedCount = 0
+		}
 		httpx.WriteJSON(w, http.StatusOK, runDetail{
 			runSummary:   toRunSummary(run),
 			Input:        run.Input,
 			Nodes:        nodes,
 			Graph:        run.Snapshot,
 			NodeStatuses: statuses,
-			PausedCount:  countPausedNodes(statuses),
+			PausedCount:  pausedCount,
 		})
 		return
 	}

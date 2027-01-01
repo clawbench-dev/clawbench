@@ -122,7 +122,6 @@ const props = defineProps<{
  */
 const emit = defineEmits<{
   'refresh-history': []
-  'waiting-change': [boolean]
   'open-node': [payload: { nodeId: string; name: string; execId?: string }]
   'close-node': []
   'run-change': [run: WorkflowRun | null]
@@ -169,10 +168,6 @@ const pollEnabled = computed(() => props.active !== false && !!runId.value)
 const { run, loading, reload } = useRunPolling(runId, pollEnabled)
 /** 概览页首屏：运行详情还没到（查 id 或拉详情）时显示骨架屏，不显示一行文字。 */
 const overviewLoading = computed(() => !run.value && (resolving.value || loading.value))
-
-/** 运行已暂停（有节点等你处理）：宿主据此决定是否放出输入框。 */
-const pausedRun = computed(() => run.value?.status === 'paused')
-watch(pausedRun, (v) => emit('waiting-change', v), { immediate: true })
 
 // 把 run 详情里的节点记录交给发言人缓存：运行会话里所有消息的 speaker 都是
 // 节点会话 id，只有这张表能把它们翻成节点名 + 智能体（见 speakers.ts）。

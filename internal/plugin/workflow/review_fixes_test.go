@@ -152,8 +152,8 @@ func TestResumeRun_HandlesRunningNodeInState(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 // 暂停态取消后，运行落 cancelled，节点记录与账本都保持 paused 并写「已取消」；
-// 取消后不能再提交交接卡（运行已结束）。
-func TestCancelRun_PausedRunClearsOpenNodesAndRejectsHandoff(t *testing.T) {
+// 取消只是停着能继续：提交交接卡等于接着跑，不再被「运行已结束」拒。
+func TestCancelRun_PausedRunClearsOpenNodesAndAcceptsHandoff(t *testing.T) {
 	useWorkflowRunDB(t)
 	require.NoError(t, createCardSettlementsTable(t))
 	quietStreamsAll(t)
@@ -181,10 +181,11 @@ func TestCancelRun_PausedRunClearsOpenNodesAndRejectsHandoff(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, NodePaused, row.Status, "已 paused 的节点保持原样（原因不丢）")
 
-	// 运行已结束：再点交接卡被拒，不再被「运行正停在别的节点」这种旧文案拒。
+	// 取消的运行停着能继续：提交交接卡接着往下跑（不再是「运行已结束」）。
 	reason := SubmitHandoff("node_a", "card-a")
-	require.NotEmpty(t, reason)
-	require.NotContains(t, reason, "运行正停在别的节点")
+	require.Empty(t, reason, "取消后的交接卡可以提交并接着跑")
+	done := waitRunSettled(t, run.ID)
+	require.NotEqual(t, RunCancelled, done.Status, "提交交接卡后运行不再停在取消态")
 }
 
 // 定时运行暂停超时：运行落 cancelled，节点记录与账本都收尾。

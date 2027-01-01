@@ -352,17 +352,20 @@ const (
 	WaitReasonNode = "node"
 )
 
-// IsTerminal 报告运行是否已结束。
-func (s RunStatus) IsTerminal() bool {
-	switch s {
-	case RunSucceeded, RunCancelled:
-		return true
-	}
-	return false
-}
+// IsTerminal 报告运行是否已经结束（不能再继续）。只有 succeeded 是终态；
+// cancelled 只是「用户叫停、停着能继续」，与 paused 同一条续跑路径。
+func (s RunStatus) IsTerminal() bool { return s == RunSucceeded }
+
+// IsClosed 报告运行是否已经不在推进（成功或取消）。已取消的运行能继续，
+// 所以它不算终态，但它已经收尾了：写 finished_at、不再往节点会话投递定时消息。
+func (s RunStatus) IsClosed() bool { return s == RunSucceeded || s == RunCancelled }
 
 // IsPaused 报告运行是否已暂停（可继续）。
 func (s RunStatus) IsPaused() bool { return s == RunPaused }
+
+// IsResumable 报告运行是否停着、任何「接着跑」的动作都能走（暂停 / 取消
+// 同一条路，只差界面是否催你）。
+func (s RunStatus) IsResumable() bool { return s == RunPaused || s == RunCancelled }
 
 // NodeStatus 是 workflow_run_nodes.status 的取值。
 type NodeStatus string

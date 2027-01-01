@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildRunStages, isWaitingNode, latestExecOf, layerizeGraph } from '@/components/workflow/runStages'
+import { buildRunStages, displayNodeStatus, isWaitingNode, latestExecOf, layerizeGraph } from '@/components/workflow/runStages'
 import type { NodeStatus, RunNode, WorkflowGraph, WorkflowRun } from '@/components/workflow/api'
 
 function exec(over: Partial<RunNode> & { nodeId: string }): RunNode {
@@ -219,8 +219,41 @@ describe('isWaitingNode', () => {
     expect(isWaitingNode(r, 'a')).toBe(true)
     expect(isWaitingNode(r, 'b')).toBe(false)
   })
+
+  it('treats nothing as waiting once the run is cancelled (stopped, not asking)', () => {
+    const r = run({
+      status: 'cancelled',
+      nodeStatuses: { a: 'paused', b: 'pending' },
+      nodes: [exec({ nodeId: 'a', status: 'paused' })],
+    })
+    expect(isWaitingNode(r, 'a')).toBe(false, '已取消的运行不再催你处理')
+  })
+})
+
+describe('displayNodeStatus', () => {
+  it('shows a leftover paused node as cancelled while the run is cancelled', () => {
+    const cancelled = run({ status: 'cancelled' })
+    expect(displayNodeStatus(cancelled, 'paused')).toBe('cancelled')
+    expect(displayNodeStatus(cancelled, 'succeeded')).toBe('succeeded')
+    // 暂停的运行照旧显示已暂停。
+    expect(displayNodeStatus(run({ status: 'paused' }), 'paused')).toBe('paused')
+    // 运行还在跑、只有某一步 paused：那一步仍是「等你处理」。
+    expect(displayNodeStatus(run({ status: 'running' }), 'paused')).toBe('paused')
+  })
+
+  it('builds stage chips with the cancelled display status', () => {
+    const r = run({
+      status: 'cancelled',
+      nodeStatuses: { n1: 'succeeded', n2: 'paused' },
+      graph: { version: 1, nodes: [{ id: 'n1', type: 'agent', name: '起草', x: 0, y: 0 }, { id: 'n2', type: 'agent', name: '评审', x: 0, y: 0 }], edges: [{ id: 'e1', from: 'n1', to: 'n2', condition: { type: 'none' } }] },
+    })
+    const stages = buildRunStages(r)
+    const all = stages.columns.flatMap((c) => c.nodes)
+    expect(all.find((n) => n.nodeId === 'n1')?.status).toBe('succeeded')
+    expect(all.find((n) => n.nodeId === 'n2')?.status).toBe('cancelled')
+  })
 })
 
 // 类型守卫：这里用到的状态都落在 NodeStatus 里（编译期，不需运行）。
-const _statuses: NodeStatus[] = ['pending', 'running', 'paused', 'succeeded', 'skipped']
+const _statuses: NodeStatus[] = ['pending', 'running', 'paused', 'succeeded', 'skipped', 'cancelled']
 void _statuses

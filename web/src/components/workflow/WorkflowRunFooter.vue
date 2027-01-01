@@ -94,8 +94,9 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const TAG = 'WorkflowRunFooter'
 
+/** 已结束、不能再继续（只有 succeeded）。已取消还能继续，不算终态。 */
 function isTerminalStatus(s: string | undefined): boolean {
-  return s === 'succeeded' || s === 'cancelled'
+  return s === 'succeeded'
 }
 
 /** 「查看快照」：运行有冻结的图才给（老数据没有 graph 时没有可看的快照）。 */

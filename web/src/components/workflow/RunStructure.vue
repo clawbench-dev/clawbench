@@ -257,7 +257,7 @@ import { useTextSelectionActive } from '@/composables/useTextSelection.ts'
 import { flashElement } from '@/utils/domFlash'
 import { SCROLL_STOP_MS } from '@/utils/scrollState'
 import { buildRunTimeline, type TimelineLink } from './runTimeline'
-import { isWaitingNode } from './runStages'
+import { displayNodeStatus, isWaitingNode } from './runStages'
 import {
   runStatusKey,
   runStatusTone,
@@ -346,12 +346,14 @@ const rows = computed<Row[]>(() => {
     execId: n.id || '',
     name: n.nodeName || graphName.get(n.nodeId) || n.nodeId,
     agentId: n.agentId || graphAgent.get(n.nodeId) || '',
-    status: n.status,
+    status: displayNodeStatus(props.run, n.status),
     waiting: waitingExec.has(n.id),
     iteration: n.iteration,
     durationMs: n.startedAt && n.finishedAt ? new Date(n.finishedAt).getTime() - new Date(n.startedAt).getTime() : 0,
     output: n.output || '',
-    error: n.error || '',
+    // 已取消的运行：残留的 paused 行 error 是 "cancelled"，状态字已经是「已取消」，
+    // 再显示一遍同一句话是重复，清掉（其它原因原样保留）。
+    error: props.run.status === 'cancelled' && n.status === 'paused' ? '' : (n.error || ''),
     sessionId: n.sessionId || '',
     showRound: (runsPerNode.value.get(n.nodeId) ?? 0) > 1 && n.iteration > 0,
     link,

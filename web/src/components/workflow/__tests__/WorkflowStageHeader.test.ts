@@ -169,6 +169,17 @@ describe('WorkflowStageHeader', () => {
     w.unmount()
   })
 
+  // 横幅缩进只给节点视图（那里有返回圆钮，要跟阶段条起头对齐）；
+  // 概览视图没有返回钮，横幅直接顶到最左，不白占 34dp。
+  it('indents the hint banner only in the node view, not in the overview', () => {
+    const overview = mount(WorkflowStageHeader, { props: { run: makeRun({ status: 'paused' }), viewed: null } })
+    expect(overview.find('[data-role="workflow-stage-hint"]').classes()).not.toContain('is-indented')
+    overview.unmount()
+    const nodeView = mountHeader(makeRun({ status: 'paused' }), { nodeId: 'n3', name: '评审·文风', execId: 'x3', sessionId: 's-n3' })
+    expect(nodeView.find('[data-role="workflow-stage-hint"]').classes()).toContain('is-indented')
+    nodeView.unmount()
+  })
+
   // 节点视图只讲这一步：没有整条运行的状态行，也没有整条运行的命令（暂停/继续/取消运行）。
   it('keeps the node view to this step only: no run status line, no run-level commands', () => {
     const w = mountHeader(makeRun())
@@ -242,6 +253,58 @@ describe('WorkflowStageHeader', () => {
     const done = mount(WorkflowStageHeader, { props: { run: makeRun({ status: 'succeeded' }), viewed: null } })
     expect(done.find('[data-role="workflow-run-commands"]').exists()).toBe(false)
     done.unmount()
+  })
+
+  // 取消只是「停着能继续」：命令组给「继续」，不给「取消」（已经取消了）。
+  it('offers resume on a cancelled run too, and no cancel button', () => {
+    const w = mount(WorkflowStageHeader, { props: { run: makeRun({ status: 'cancelled' }), viewed: null } })
+    expect(w.find('[data-action="workflow-run-resume"]').exists()).toBe(true)
+    expect(w.find('[data-action="workflow-run-cancel"]').exists()).toBe(false)
+    expect(w.find('[data-action="workflow-run-pause"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  // 取消后的展示口径：提示横幅、进度明细不把残留 paused 算成「已暂停」、阶段格显示「已取消」、
+  // 概览不高亮任何一格（引擎没停在任何一步）。
+  it('presents a cancelled run as stopped-not-asking', () => {
+    const w = mount(WorkflowStageHeader, {
+      props: {
+        run: makeRun({
+          status: 'cancelled',
+          nodeStatuses: { n1: 'succeeded', n2: 'paused', n3: 'pending', n4: 'pending' },
+          nodes: [
+            { id: 'x2', runId: 'r1', nodeId: 'n2', nodeName: '评审·论据', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'paused', sessionId: 's-n2', messageId: 0, inputPrompt: '', output: '', error: 'cancelled', startedAt: '', finishedAt: '' },
+          ],
+          pausedCount: 0,
+        }),
+        viewed: null,
+      },
+    })
+    expect(w.find('[data-role="workflow-stage-hint"]').text()).toBe('workflow.run.cancelledHint')
+    const breakdown = w.find('.wf-run-breakdown').text()
+    expect(breakdown).not.toContain('已暂停 1')
+    expect(w.find('.wf-stage-chip[data-node-id="n2"]').attributes('data-status')).toBe('cancelled')
+    expect(w.find('.wf-stage-chip.is-viewed').exists()).toBe(false)
+    w.unmount()
+  })
+
+  // 窄栏胶囊（手机 / 窄窗格）：已取消的运行没有「现在停在哪一步」，胶囊写整条
+  // 运行的状态「已取消」，不能退回第一格写成「还没轮到」。
+  it('does not show the first stage as not-reached on a cancelled overview (narrow bar)', () => {
+    const w = mount(WorkflowStageHeader, { props: { run: makeRun({ status: 'cancelled' }), viewed: null } })
+    const btn = w.find('[data-action="workflow-stage-toggle"]')
+    expect(btn.attributes('data-status')).toBe('cancelled')
+    expect(btn.attributes('title')).toBe('workflow.status.cancelled')
+    expect(btn.find('.wf-stage-msub').text()).toBe('')
+    w.unmount()
+  })
+
+  // 节点视图里的取消运行也给一句提示（命令组不在节点视图给「继续」）。
+  it('shows the cancelled hint in the node view too', () => {
+    const w = mountHeader(makeRun({ status: 'cancelled' }), { nodeId: 'n3', name: '评审·文风', execId: 'x3', sessionId: 's-n3' })
+    expect(w.find('[data-role="workflow-stage-hint"]').text()).toBe('workflow.run.cancelledHint')
+    expect(w.find('[data-action="workflow-start-handoff"]').exists()).toBe(false)
+    w.unmount()
   })
 
   // 概览视图的提示（暂停原因 / 待开始提示）与节点视图的提示共用同一条横幅。

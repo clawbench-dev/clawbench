@@ -129,9 +129,21 @@ export function latestExecOf(run: WorkflowRun | null | undefined, nodeId: string
  * 没有账本（老数据）时才退回看执行记录自己的状态。
  */
 export function isWaitingNode(run: WorkflowRun | null | undefined, nodeId: string): boolean {
+  // 已取消的运行停着但不再催你：里面的节点不算「等你处理」（能点「继续」接着跑）。
+  if (run?.status === 'cancelled') return false
   const ledger = run?.nodeStatuses
   if (ledger && Object.prototype.hasOwnProperty.call(ledger, nodeId)) return ledger[nodeId] === 'paused'
   return (run?.nodes ?? []).some((n) => n.nodeId === nodeId && n.status === 'paused')
+}
+
+/**
+ * 节点状态的**显示值**：已取消的运行里残留的 paused 节点显示成「已取消」，
+ * 不再是「已暂停 / 等你处理」。数据（账本）里仍是 paused —— 那是「停在这一步」
+ * 的事实，点「继续」就从这里接着跑。
+ */
+export function displayNodeStatus(run: WorkflowRun | null | undefined, raw: NodeStatus): NodeStatus {
+  if (run?.status === 'cancelled' && raw === 'paused') return 'cancelled'
+  return raw
 }
 
 /**
@@ -169,7 +181,7 @@ export function buildRunStages(run: WorkflowRun | null | undefined): RunStages {
     index,
     nodes: col.map((gn): StageNode => {
       const exec = latestExecOf(run, gn.id)
-      const status: NodeStatus = statuses[gn.id] ?? exec?.status ?? 'pending'
+      const status: NodeStatus = displayNodeStatus(run, statuses[gn.id] ?? exec?.status ?? 'pending')
       const round = maxIteration.get(gn.id) ?? 0
       return {
         nodeId: gn.id,

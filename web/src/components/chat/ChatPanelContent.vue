@@ -24,7 +24,6 @@
       :node-chat="workflowNode"
       :read-only="isReadOnlySession"
       @refresh-history="onWorkflowRunStatusChanged"
-      @waiting-change="workflowWaiting = $event"
       @open-node="openWorkflowNode"
       @close-node="closeWorkflowNode"
       @run-change="workflowRun = $event"
@@ -1008,8 +1007,6 @@ async function destroyArchivedSession() {
     destroyingArchived.value = false
   }
 }
-// 工作流运行是否停在「等你回答」（提问卡片）。
-const workflowWaiting = ref(false)
 // 当前查看的运行详情与选中的节点会话（为空 = 看整条运行）。
 const workflowRun = ref(null)
 const workflowNode = ref(null)

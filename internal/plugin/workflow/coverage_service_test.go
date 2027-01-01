@@ -120,7 +120,7 @@ func waitRunSettled(t *testing.T, runID string) *Run {
 		engineRegistry.Unlock()
 		run, err := getRun(runID)
 		require.NoError(t, err)
-		if !running && run != nil && (run.Status.IsTerminal() || run.Status.IsPaused()) {
+		if !running && run != nil && (run.Status.IsTerminal() || run.Status.IsPaused() || run.Status.IsClosed()) {
 			return run
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -363,6 +363,7 @@ func TestService_CancelRun_Paths(t *testing.T) {
 		got, err := getRun(id)
 		require.NoError(t, err)
 		require.Equal(t, RunCancelled, got.Status)
+		require.NotEmpty(t, got.FinishedAt, "取消是已收尾的停着态，要写 finished_at")
 	}
 
 	// 有调度句柄：先 cancel 再等 done。
@@ -404,12 +405,19 @@ func TestService_PauseRun_Paths(t *testing.T) {
 
 	require.ErrorIs(t, PauseRun("missing"), errNotFound)
 
-	term := &Run{ID: "r_term", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunCancelled, ProjectID: projectID}
+	term := &Run{ID: "r_term", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunSucceeded, ProjectID: projectID}
 	require.NoError(t, insertRun(term))
 	err = PauseRun(term.ID)
 	var ge *GraphError
 	require.ErrorAs(t, err, &ge)
 	require.Equal(t, http.StatusConflict, ge.Status)
+
+	// 已取消：停着，再点暂停是空操作（状态不变）。
+	cancelledRun := &Run{ID: "r_cancelled", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunCancelled, ProjectID: projectID}
+	require.NoError(t, insertRun(cancelledRun))
+	require.NoError(t, PauseRun(cancelledRun.ID))
+	cancelledGot, _ := getRun(cancelledRun.ID)
+	require.Equal(t, RunCancelled, cancelledGot.Status, "已取消的运行再点暂停不改状态")
 
 	// 已暂停：只尝试打断节点会话，状态不变。
 	paused := &Run{ID: "r_paused", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunPaused, ProjectID: projectID}
@@ -521,12 +529,24 @@ func TestService_ResumeRun_Paths(t *testing.T) {
 	_, err = ResumeRun("missing")
 	require.ErrorIs(t, err, errNotFound)
 
-	term := &Run{ID: "r_term", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunCancelled, ProjectID: projectID}
+	term := &Run{ID: "r_term", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunSucceeded, ProjectID: projectID}
 	require.NoError(t, insertRun(term))
 	_, err = ResumeRun(term.ID)
 	var ge *GraphError
 	require.ErrorAs(t, err, &ge)
 	require.Equal(t, http.StatusConflict, ge.Status)
+
+	// 已取消也能继续（取消只是不显示等待样式的停着态）。
+	cancelledRun := &Run{
+		ID: "r_cancelled", WorkflowID: "wf", Snapshot: agentGraph("a", "b"), Status: RunCancelled,
+		ProjectID: projectID, SessionID: "sess_cancelled", TotalNodes: 2, Unattended: true,
+	}
+	cancelledRun.State.NodeStatuses = map[string]NodeStatus{"a": NodePaused, "b": NodePending}
+	require.NoError(t, insertRun(cancelledRun))
+	_, err = ResumeRun(cancelledRun.ID)
+	require.NoError(t, err)
+	resumedDone := waitRunSettled(t, cancelledRun.ID)
+	require.Equal(t, RunSucceeded, resumedDone.Status, "error=%s", resumedDone.Error)
 
 	// 暂停的节点（a 已暂停）→ 继续后按暂停原因选提示词、重新调度、跑完。
 	waiting := &Run{

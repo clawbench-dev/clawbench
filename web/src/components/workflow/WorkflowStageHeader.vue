@@ -204,7 +204,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { pauseReasonText } from '@/utils/workflowPauseReason'
 import { ArrowLeft, ChevronDown, Info } from 'lucide-vue-next'
-import { buildRunStages, latestExecOf, waitingNodes, type StageLoop, type StageNode } from './runStages'
+import { buildRunStages, displayNodeStatus, latestExecOf, waitingNodes, type StageLoop, type StageNode } from './runStages'
 import {
   cancelRun,
   computeProgress,
@@ -245,6 +245,8 @@ const stages = computed(() => buildRunStages(props.run))
 
 /** 引擎现在停在哪一步（运行中 / 等你回答）。并行时优先正在跑的，其次已暂停的。 */
 const currentNowId = computed(() => {
+  // 已取消的运行：没有「引擎现在停在哪一步」（它停着但不推进），不高亮任何一格。
+  if (props.run.status === 'cancelled') return ''
   const statuses = props.run.nodeStatuses ?? {}
   let paused = ''
   for (const [id, s] of Object.entries(statuses)) {
@@ -264,6 +266,8 @@ const currentNowName = computed(() => {
 const viewedNode = computed(() => {
   if (props.viewed) return props.viewed
   if (currentNowId.value) return { nodeId: currentNowId.value, name: currentNowName.value }
+  // 已取消的运行：引擎没停在任何一步，不高亮任何一格（返回空 nodeId）。
+  if (props.run.status === 'cancelled') return { nodeId: '', name: '' }
   const first = stages.value.columns[0]?.nodes[0]
   return { nodeId: first?.nodeId ?? '', name: first?.name ?? '' }
 })
@@ -288,9 +292,12 @@ const viewedStatus = computed<NodeStatus>(() => {
   // 记录会让历史轮次显示成「已暂停」并给出「现在交接」（点了必被后端拒绝）。
   const ledger = props.run.nodeStatuses
   if (ledger && Object.prototype.hasOwnProperty.call(ledger, viewedNode.value.nodeId)) {
-    return ledger[viewedNode.value.nodeId]
+    return displayNodeStatus(props.run, ledger[viewedNode.value.nodeId])
   }
-  return viewedExec.value?.status ?? 'pending'
+  // 已取消的运行里没有「引擎现在停在哪一步」（viewedNode 为空）：别退回 'pending'
+  // 让窄栏胶囊写成「还没轮到」，直接显示整条运行的状态。
+  if (props.run.status === 'cancelled' && !viewedNode.value.nodeId) return 'cancelled'
+  return displayNodeStatus(props.run, viewedExec.value?.status ?? 'pending')
 })
 
 const badgeText = computed(() => {
@@ -311,6 +318,8 @@ const badgeText = computed(() => {
 })
 
 const compactSub = computed(() => {
+  // 已取消的运行：窄栏胶囊只写整条运行的状态，不写节点名（没有「现在停在哪一步」）。
+  if (!viewedNode.value.nodeId) return ''
   const parts = [viewedNode.value.name]
   if (parallelCount.value > 1) parts.push(t('workflow.run.stageParallelShort', { n: parallelCount.value }))
   return parts.join(' · ')
@@ -326,14 +335,17 @@ function loopText(l: StageLoop): string {
 
 const statusLabel = computed(() => t(`workflow.status.${runStatusKey(props.run.status)}`))
 const progress = computed(() => computeProgress(props.run))
-const breakdownText = computed(() =>
-  t('workflow.run.breakdown', {
+const breakdownText = computed(() => {
+  // 已取消的运行不把残留的 paused 节点算成「已暂停」（它不再催你），并进「待执行」。
+  const cancelled = props.run.status === 'cancelled'
+  const paused = cancelled ? 0 : progress.value.paused
+  return t('workflow.run.breakdown', {
     ok: Math.max(0, progress.value.done - progress.value.skipped),
     skipped: progress.value.skipped,
-    paused: progress.value.paused,
-    pending: progress.value.pending,
-  }),
-)
+    paused,
+    pending: progress.value.pending + (cancelled ? progress.value.paused : 0),
+  })
+})
 const isWaiting = computed(() => props.run.status === 'paused' || (props.run.pausedCount ?? 0) > 0)
 
 /** 「已暂停 · 等你处理：X：原因」那一串。 */
@@ -355,6 +367,7 @@ const overviewHint = computed(() => {
     if (r.waitReason === 'restart') return t('workflow.run.restartHint')
     return t('workflow.run.pausedHint')
   }
+  if (r.status === 'cancelled') return t('workflow.run.cancelledHint')
   if (r.status === 'pending') return t('workflow.run.pendingHint')
   if ((r.pausedCount ?? 0) > 0 && waitingNodes(r).length > 0) {
     return t('workflow.run.pausedNodesOverview', { list: pausedNodeList(r) })
@@ -364,6 +377,7 @@ const overviewHint = computed(() => {
 
 const hint = computed(() => {
   if (isOverview.value) return overviewHint.value
+  if (props.run.status === 'cancelled') return t('workflow.run.cancelledHint')
   if (viewedStatus.value === 'paused') {
     const err = pauseReasonText(viewedExec.value?.error, t).text.replace(/\s+/g, ' ').trim()
     return err ? t('workflow.run.stageStoppedHint', { reason: err }) : t('workflow.run.stageWaitingHint')
@@ -377,12 +391,10 @@ const hintTone = computed(() => (viewedStatus.value === 'paused' || isWaiting.va
 
 // ── 命令组：整条运行的动作（两种视图都在头部） ──
 
-function isTerminalStatus(s: string): boolean {
-  return s === 'succeeded' || s === 'cancelled'
-}
 const showPause = computed(() => props.run.status === 'running')
-const showResume = computed(() => props.run.status === 'paused')
-const showCancel = computed(() => !isTerminalStatus(props.run.status))
+/** 停着能继续：暂停 / 取消都给「继续」（取消只是不显示等待样式）。 */
+const showResume = computed(() => props.run.status === 'paused' || props.run.status === 'cancelled')
+const showCancel = computed(() => props.run.status === 'running' || props.run.status === 'pending' || props.run.status === 'paused')
 /** 节点视图、正在看的那一步已暂停且运行没在跑：给「现在交接」。 */
 const canStartHandoff = computed(
   () => !isOverview.value && viewedStatus.value === 'paused' && props.run.status !== 'running' && !!viewedExec.value,
@@ -645,6 +657,12 @@ button.wf-stage-chip:hover {
 .wf-stage-chip[data-status='paused'] .wf-stage-dot {
   background: var(--color-warning, #e08a00);
 }
+.wf-stage-chip[data-status='cancelled'] {
+  color: var(--text-muted);
+}
+.wf-stage-chip[data-status='cancelled'] .wf-stage-dot {
+  background: var(--text-muted);
+}
 .wf-stage-chip[data-status='pending'] {
   opacity: 0.55;
 }
@@ -829,6 +847,9 @@ button.wf-stage-chip:hover {
 .wf-stage-mdot[data-status='succeeded'] {
   background: var(--color-success, #2f9e44);
 }
+.wf-stage-mdot[data-status='cancelled'] {
+  background: var(--text-muted);
+}
 .wf-stage-mdot[data-status='pending'],
 .wf-stage-mdot[data-status='skipped'] {
   background: transparent;
@@ -981,6 +1002,9 @@ button.wf-stage-chip:hover {
 }
 .wf-stage-mprogress[data-status='succeeded'] .wf-stage-msub {
   color: var(--text-primary);
+}
+.wf-stage-mprogress[data-status='cancelled'] .wf-stage-msub {
+  color: var(--text-muted);
 }
 .wf-stage-mprogress[data-status='pending'] .wf-stage-msub,
 .wf-stage-mprogress[data-status='skipped'] .wf-stage-msub {

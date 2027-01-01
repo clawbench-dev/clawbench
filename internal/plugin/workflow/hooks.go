@@ -62,7 +62,7 @@ func deliverScheduledToNodeSession(sessionID, content string, files []model.File
 	}
 	// 那次执行已经结束（成功 / 跳过）就不再复活它；整条运行已终态时同理
 	// （节点行可能残留 running）。已暂停（paused）的那一步还能聊，所以放行。
-	if NodeStatus(status).IsFinished() || RunStatus(runStatus).IsTerminal() {
+	if NodeStatus(status).IsFinished() || RunStatus(runStatus).IsClosed() {
 		return service.ScheduledReasonNodeExecutionEnded
 	}
 	// 真正跑那一轮 AI 是阻塞的（节点超时默认 1800s）：异步做，别卡住调度
@@ -148,7 +148,7 @@ func findWaitingNodeForSession(sessionID string) (runID, nodeID string, ok bool)
 		   JOIN workflow_runs r ON r.id = n.run_id
 		  WHERE n.session_id = ?
 		    AND n.status = 'paused'
-		    AND r.status = 'paused'
+		    AND r.status IN ('paused','cancelled')
 		  ORDER BY n.started_at DESC LIMIT 1`,
 		sessionID,
 	).Scan(&runID, &nodeID)

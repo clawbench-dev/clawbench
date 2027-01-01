@@ -79,7 +79,9 @@ function isBackEdgeDrawn(
 }
 
 function edgeTone(status: string | undefined): TimelineLinkTone {
-  if (status === 'paused') return 'warning'
+  // 已取消的运行里残留的 paused 节点显示成 cancelled（见 runStages.displayNodeStatus），
+  // 链路色跟着变 muted，不再亮「等你处理」的琥珀。
+  if (status === 'paused' || status === 'cancelled') return 'warning'
   return 'ok'
 }
 
@@ -99,7 +101,9 @@ export function linkBetween(
   next: RunNode,
   graph: WorkflowGraph | undefined,
   revisit = false,
+  runStatus?: string,
 ): TimelineLink {
+  const prevStatus = runStatus === 'cancelled' && prev.status === 'paused' ? 'cancelled' : prev.status
   const edge = (graph?.edges ?? []).find((e) => e.from === prev.nodeId && e.to === next.nodeId)
   if (edge) {
     const label = (edge.label ?? '').trim()
@@ -109,11 +113,13 @@ export function linkBetween(
     }
     return { kind: 'edge', tone: 'ok', label, edgeId: edge.id }
   }
-  return { kind: 'next', tone: edgeTone(prev.status as NodeStatus | undefined), label: '', edgeId: '' }
+  return { kind: 'next', tone: edgeTone(prevStatus as NodeStatus | undefined), label: '', edgeId: '' }
 }
 
 /** 把一次运行的全部执行记录排成时间轴（第一步的 link 为 null）。 */
-export function buildRunTimeline(run: { nodes?: RunNode[]; graph?: WorkflowGraph } | null | undefined): TimelineEntry[] {
+export function buildRunTimeline(
+  run: { nodes?: RunNode[]; graph?: WorkflowGraph; status?: string } | null | undefined,
+): TimelineEntry[] {
   const ordered = orderExecutions(run?.nodes ?? [])
   const seen = new Set<string>()
   return ordered.map((exec, i) => {
@@ -121,7 +127,7 @@ export function buildRunTimeline(run: { nodes?: RunNode[]; graph?: WorkflowGraph
     seen.add(exec.nodeId)
     return {
       exec,
-      link: i === 0 ? null : linkBetween(ordered[i - 1], exec, run?.graph, revisit),
+      link: i === 0 ? null : linkBetween(ordered[i - 1], exec, run?.graph, revisit, run?.status),
     }
   })
 }

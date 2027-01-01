@@ -93,6 +93,8 @@ export type NodeStatus =
   | 'paused'
   | 'succeeded'
   | 'skipped'
+  /** 只在显示层出现：已取消的运行里残留的 paused 节点按「已取消」显示（不催你继续）。 */
+  | 'cancelled'
 
 export interface RunNode {
   id: string

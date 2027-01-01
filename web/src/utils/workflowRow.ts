@@ -66,7 +66,8 @@ export function workflowRowStatusText(
   t: (key: string, params?: Record<string, unknown>) => string,
 ): string {
   if (!run) return ''
-  const paused = (run.nodes || []).filter((n) => n.status === 'paused')
+  // 已取消的运行停着但不再催你：不拼「N 个已暂停」。
+  const paused = run.status === 'cancelled' ? [] : (run.nodes || []).filter((n) => n.status === 'paused')
   const base = t(`workflow.status.${run.status === 'paused' ? 'paused' : run.status === 'running' ? 'running' : run.status}`)
   if (paused.length === 0) return base
   const first = paused[0]

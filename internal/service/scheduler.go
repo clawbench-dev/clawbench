@@ -3009,8 +3009,21 @@ func SettleWorkflowTaskRun(runID, status, errMsg string) {
 		slog.Warn("workflow task: execution row not found", slog.String("run_id", runID), slog.String("err", err.Error()))
 		return
 	}
-	if _, err := store.WriteExec(`UPDATE task_executions SET status = ? WHERE id = ?`, status, execID); err != nil {
+	// Only the execution row that is still 'running' gets settled: a run that
+	// was cancelled (e.g. a timed wait_timeout) settles its row to failed and
+	// can later be resumed to completion — that second settle must not rewrite
+	// an already-finished verdict. The same guard keeps a resumed run from
+	// re-notifying a verdict that was already reported.
+	res, err := store.WriteExec(`UPDATE task_executions SET status = ? WHERE id = ? AND status = 'running'`, status, execID)
+	if err != nil {
 		slog.Warn("workflow task: failed to settle execution", slog.Int64("execution_id", execID), slog.String("err", err.Error()))
+	}
+	if n, rerr := res.RowsAffected(); rerr == nil && n == 0 {
+		// Already settled: leave the verdict and do not re-notify.
+		if GlobalScheduler != nil {
+			GlobalScheduler.runningExecutions.Delete(fmt.Sprintf("%d", execID))
+		}
+		return
 	}
 	// Pin the execution to the run's LAST assistant reply so the execution
 	// detail page has something to show. A workflow run writes many replies

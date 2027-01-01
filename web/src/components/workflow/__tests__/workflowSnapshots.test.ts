@@ -199,7 +199,9 @@ describe('snapshot page paints the state of the run that was opened (source cont
 
   it('writes nodeStatuses of the opened run onto the nodes (not of other runs on the same snapshot)', () => {
     // 状态来源只能是 props.snapshotRunId 这一次运行的 nodeStatuses
-    expect(canvas).toMatch(/runStatuses = run\.nodeStatuses/)
+    expect(canvas).toMatch(/runStatuses = run\n/)
+    // 状态经 displayNodeStatus 映射后再落到节点上（已取消的运行里残留 paused 显示成 cancelled）。
+    expect(canvas).toMatch(/function applyRunStatuses\(run[\s\S]*?displayNodeStatus/)
     expect(canvas).toMatch(/if \(snapshotMode\.value\) applyRunStatuses\(runStatuses\)/)
     expect(canvas).toMatch(/function applyRunStatuses[\s\S]*?data\.runStatus = s[\s\S]*?delete data\.runStatus/)
     // 同一张快照被多条运行用过：不按快照去拉别人的状态，也不合并

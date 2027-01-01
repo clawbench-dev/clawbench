@@ -236,9 +236,11 @@ func TestFirstRunInput(t *testing.T) {
 
 func TestTypesAndDBIO(t *testing.T) {
 	require.True(t, RunSucceeded.IsTerminal())
-	require.True(t, RunCancelled.IsTerminal())
+	require.False(t, RunCancelled.IsTerminal(), "已取消能继续，不算终态")
+	require.True(t, RunCancelled.IsClosed(), "已取消已收尾")
 	require.False(t, RunPaused.IsTerminal(), "已暂停不是终态")
 	require.False(t, RunRunning.IsTerminal())
+	require.False(t, RunPaused.IsClosed())
 	require.True(t, RunPaused.IsPaused())
 	require.False(t, RunRunning.IsPaused())
 

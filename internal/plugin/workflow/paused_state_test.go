@@ -100,6 +100,14 @@ func TestRunDetail_PausedCountField(t *testing.T) {
 	w := r.serve(t, newReq(t, http.MethodGet, "/api/workflow-runs/"+run.ID, project, nil))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), `"pausedCount":1`)
+
+	// 已取消的运行停着但不再催你：节点还是 paused（能继续接着跑），但详情不报
+	// pausedCount，界面就不会画「已暂停 · 等你处理」。
+	run.Status = RunCancelled
+	require.NoError(t, updateRun(run.ID, runUpdate{Status: statusPtr(RunCancelled)}))
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflow-runs/"+run.ID, project, nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `"pausedCount":0`)
 }
 
 // 服务重启：running 的节点变 paused（写原因「服务重启打断」）、运行标 paused +

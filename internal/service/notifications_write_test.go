@@ -1,6 +1,7 @@
 package service
 
 import (
+	"sync"
 	"testing"
 
 	"clawbench/internal/store"
@@ -566,4 +567,83 @@ func TestResolveTimelineSessionID_MapsWorkflowNodeToRun(t *testing.T) {
 	// The group resolver keeps its group-only semantics (background-turn
 	// routing and history sync depend on it not following workflow rows).
 	assert.Equal(t, "node-1", ResolveGroupTimelineID("node-1"))
+}
+
+// Cancelling a workflow node session (CancelSession on the hidden node row)
+// used to broadcast session_update with the NODE id. The client compares that
+// against the run session on screen, misses, and pops a "session cancelled"
+// card while the user is watching the run. A node session is not a session
+// the user sees: its running / completed / cancelled echoes must not be
+// announced at all (the run's own state travels on workflow_run_update).
+func TestEmitSessionEvent_SkipsWorkflowNodeSessionEchoes(t *testing.T) {
+	cleanup := notificationWriteTestDB(t)
+	defer cleanup()
+
+	pid := store.ProjectIDForTest(t, "/proj")
+	for _, row := range []struct{ id, typ string }{
+		{"run-sess", "workflow"},
+		{"node-sess", "workflow_node"},
+	} {
+		_, err := store.WriteExec(
+			`INSERT INTO chat_sessions (id, project_id, backend, title, session_type) VALUES (?, ?, 'claude', ?, ?)`,
+			row.id, pid, row.id, row.typ,
+		)
+		require.NoError(t, err)
+	}
+	_, err := store.WriteExec(`CREATE TABLE IF NOT EXISTS workflow_runs (
+		id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, workflow_name TEXT NOT NULL DEFAULT '',
+		project_id INTEGER NOT NULL DEFAULT 0, snapshot_json TEXT NOT NULL DEFAULT '{}',
+		state_json TEXT NOT NULL DEFAULT '{}', input TEXT NOT NULL DEFAULT '',
+		status TEXT NOT NULL DEFAULT 'running', wait_reason TEXT NOT NULL DEFAULT '',
+		trigger TEXT NOT NULL DEFAULT 'manual', trigger_ref TEXT NOT NULL DEFAULT '',
+		session_id TEXT NOT NULL DEFAULT '', total_nodes INTEGER NOT NULL DEFAULT 0,
+		done_nodes INTEGER NOT NULL DEFAULT 0, skipped_nodes INTEGER NOT NULL DEFAULT 0,
+		current_node TEXT NOT NULL DEFAULT '', round INTEGER NOT NULL DEFAULT 0,
+		error TEXT NOT NULL DEFAULT '', started_at DATETIME, finished_at TEXT NOT NULL DEFAULT '',
+		updated_at DATETIME)`)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`CREATE TABLE IF NOT EXISTS workflow_run_nodes (
+		id TEXT PRIMARY KEY, run_id TEXT NOT NULL, node_id TEXT NOT NULL,
+		node_name TEXT NOT NULL DEFAULT '', node_type TEXT NOT NULL DEFAULT 'agent',
+		agent_id TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
+		iteration INTEGER NOT NULL DEFAULT 0, attempt INTEGER NOT NULL DEFAULT 0,
+		exec_seq INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'running',
+		session_id TEXT NOT NULL DEFAULT '', message_id INTEGER NOT NULL DEFAULT 0,
+		input_prompt TEXT NOT NULL DEFAULT '', output TEXT NOT NULL DEFAULT '',
+		error TEXT NOT NULL DEFAULT '', started_at DATETIME, finished_at TEXT)`)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO workflow_runs (id, workflow_id, session_id) VALUES ('wfr-c', 'wf-c', 'run-sess')`)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO workflow_run_nodes (id, run_id, node_id, session_id) VALUES ('wfn-c', 'wfr-c', 'n1', 'node-sess')`)
+	require.NoError(t, err)
+
+	mgr := ws.NewManagerForTest()
+	ws.SetManagerForTest(mgr)
+	defer ws.SetManagerForTest(nil)
+	var writeMu sync.Mutex
+	sub := mgr.Subscribe(nil, &writeMu, "wf-node-cancel-client", "")
+
+	EmitSessionEvent("node-sess", "cancelled", false)
+
+	EmitSessionEvent("node-sess", "running", false)
+	EmitSessionEvent("node-sess", "completed", false)
+	EmitSessionEvent("node-sess", "cancelled", false)
+
+	for _, ev := range sub.GetBufferedEvents() {
+		if d, ok := ev.Data.(*ws.SessionUpdateData); ok {
+			assert.NotEqual(t, "node-sess", d.SessionID, "node session echoes must not be broadcast")
+		}
+	}
+	assert.Empty(t, storedNotifications(t), "node session echoes must not be logged as notifications")
+
+	// The RUN session's own terminal event still goes out.
+	EmitSessionEvent("run-sess", "cancelled", false)
+	var got *ws.SessionUpdateData
+	for _, ev := range sub.GetBufferedEvents() {
+		if d, ok := ev.Data.(*ws.SessionUpdateData); ok && d.Status == "cancelled" {
+			got = d
+		}
+	}
+	require.NotNil(t, got, "the run session's own cancelled event must still be broadcast")
+	assert.Equal(t, "run-sess", got.SessionID)
 }

@@ -8596,6 +8596,7 @@ export default {
       pause: '暂停',
       pausedHint: '本次运行已手动暂停，点「继续」可继续运行。',
       restartHint: '服务重启时本次运行被中断，点「继续」可继续运行。',
+      cancelledHint: '本次运行已取消，点「继续」可以接着跑。',
       pausedNodesOverview: '需要处理：{list}',
       pausedNodeReasonSep: '；',
       pausedCount: '{n} 个已暂停',
