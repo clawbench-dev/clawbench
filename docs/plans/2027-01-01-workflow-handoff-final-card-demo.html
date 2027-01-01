@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>工作流交接卡：最后一步的收尾样式（示意）</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --bg-soft: #f6f7f9;
+    --border: #e4e6eb;
+    --text: #1f2329;
+    --text-muted: #8a9099;
+    --accent: #d9730d;
+    --green: #16a34a;
+    --radius: 8px;
+    font-size: 14px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1d2021;
+      --bg-soft: #282828;
+      --border: #3c3836;
+      --text: #ebdbb2;
+      --text-muted: #a89984;
+      --accent: #fe8019;
+      --green: #b8bb26;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 28px 20px 56px;
+    background: var(--bg-soft);
+    color: var(--text);
+    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  .sub { color: var(--text-muted); font-size: 13px; margin: 0 0 24px; }
+  h2 { font-size: 14px; margin: 28px 0 10px; color: var(--text-muted); font-weight: 600; }
+  .note { font-size: 12px; color: var(--text-muted); margin: 8px 0 0; padding-left: 2px; }
+  .note b { color: var(--text); }
+
+  .handoff-card {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid color-mix(in srgb, var(--card-accent) 30%, var(--border));
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--card-accent) 5%, var(--bg));
+    overflow: hidden;
+    margin: 0 0 6px;
+    --card-accent: var(--accent);
+  }
+  .handoff-card.is-final { --card-accent: var(--green); }
+  .handoff-card.is-settled { --card-accent: var(--text-muted); }
+  .handoff-card.is-settled.is-final { --card-accent: var(--green); }
+
+  .handoff-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    background: color-mix(in srgb, var(--card-accent) 12%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--card-accent) 15%, var(--border));
+    color: color-mix(in srgb, var(--card-accent) 88%, var(--text));
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .handoff-head .ic { flex: none; opacity: .85; }
+  .handoff-head .done { margin-left: auto; color: var(--green); }
+  .handoff-body { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+  .handoff-content h3 { font-size: 14px; margin: 0 0 4px; }
+  .handoff-content p { margin: 0 0 4px; }
+
+  .handoff-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 8px;
+    background: color-mix(in srgb, var(--card-accent) 10%, var(--bg));
+    border-top: 1px solid color-mix(in srgb, var(--card-accent) 22%, var(--border));
+  }
+  .foot-next { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+  .foot-next-label {
+    font-size: 12px; font-weight: 600;
+    color: color-mix(in srgb, var(--card-accent) 70%, var(--text-muted));
+    white-space: nowrap;
+  }
+  .next-btn {
+    display: inline-flex; align-items: center; gap: 2px;
+    padding: 0; border: none; border-radius: 0; background: transparent;
+    color: color-mix(in srgb, var(--card-accent) 88%, var(--text));
+    font-size: 13px; font-weight: 600; line-height: 20px;
+    text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px;
+    text-decoration-color: color-mix(in srgb, var(--card-accent) 45%, transparent);
+    cursor: pointer; font-family: inherit;
+  }
+  .foot-submit {
+    display: inline-flex; align-items: center; justify-content: center;
+    height: 28px; padding: 0 16px; border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--card-accent) 55%, transparent);
+    background: var(--bg); color: color-mix(in srgb, var(--card-accent) 88%, var(--text));
+    font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; font-family: inherit;
+    flex: none;
+  }
+  .foot-state { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+  .foot-state.is-final {
+    display: inline-flex; align-items: center; gap: 4px;
+    color: color-mix(in srgb, var(--green) 85%, var(--text));
+    font-size: 12.5px; font-weight: 600;
+  }
+  .foot-state.is-final .ic { flex: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>交接卡：最后一步的「收尾」样式</h1>
+  <p class="sub">
+    最后一步（没有下一步）的交接卡，现在跟中间步骤长得一模一样——灰掉的「交接 / 已提交」，
+    看不出这是最后一步。下面三个方案让它一眼就是收尾。
+  </p>
+
+  <h2>现在（最后一步 · 已提交）</h2>
+  <div class="handoff-card is-settled">
+    <div class="handoff-head">
+      <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+      <span>交接</span>
+      <svg class="done" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
+    </div>
+    <div class="handoff-body">
+      <div class="handoff-content">
+        <h3>终稿</h3>
+        <p>全文已定稿，三处数据已核对，可直接发布。</p>
+      </div>
+    </div>
+    <div class="handoff-foot">
+      <span class="foot-state">已提交</span>
+    </div>
+  </div>
+  <p class="note">问题：跟中间步骤的卡一样是「交接 / 已提交」，<b>看不出这是最后一步</b>；中间步骤卡还有一排「下一步」，这张什么都没有，反而像漏了。</p>
+
+  <h2>方案 A（推荐）· 绿色收尾卡</h2>
+  <div class="handoff-card is-final">
+    <div class="handoff-head">
+      <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 22V4"/><path d="M4 4h13l-2 4 2 4H4"/></svg>
+      <span>最后一步</span>
+      <svg class="done" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
+    </div>
+    <div class="handoff-body">
+      <div class="handoff-content">
+        <h3>终稿</h3>
+        <p>全文已定稿，三处数据已核对，可直接发布。</p>
+      </div>
+    </div>
+    <div class="handoff-foot">
+      <span class="foot-state is-final">
+        <svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
+        流程到此结束
+      </span>
+    </div>
+  </div>
+  <p class="note"><b>整卡换绿色（成功色）+ 小旗子图标 + 标题写「最后一步」+ 底部写「流程到此结束」</b>，没有「下一步」也没有「提交到下一步」。颜色一变就跟橙色待交接的卡完全分开了。</p>
+
+  <h2>方案 B · 保留橙色，只改文字</h2>
+  <div class="handoff-card is-final" style="--card-accent: var(--accent)">
+    <div class="handoff-head">
+      <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 22V4"/><path d="M4 4h13l-2 4 2 4H4"/></svg>
+      <span>最后一步</span>
+      <svg class="done" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
+    </div>
+    <div class="handoff-body">
+      <div class="handoff-content">
+        <h3>终稿</h3>
+        <p>全文已定稿，三处数据已核对，可直接发布。</p>
+      </div>
+    </div>
+    <div class="handoff-foot">
+      <span class="foot-state">流程到此结束</span>
+    </div>
+  </div>
+  <p class="note">只改图标与文字，颜色不动——改动最小，但和中间步骤卡的区别主要靠文字。</p>
+
+  <h2>方案 C · 橙色收尾 + 绿色底栏</h2>
+  <div class="handoff-card">
+    <div class="handoff-head">
+      <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 22V4"/><path d="M4 4h13l-2 4 2 4H4"/></svg>
+      <span>最后一步</span>
+    </div>
+    <div class="handoff-body">
+      <div class="handoff-content">
+        <h3>终稿</h3>
+        <p>全文已定稿，三处数据已核对，可直接发布。</p>
+      </div>
+    </div>
+    <div class="handoff-foot" style="background: color-mix(in srgb, var(--green) 10%, var(--bg)); border-top-color: color-mix(in srgb, var(--green) 25%, var(--border));">
+      <span class="foot-state is-final">
+        <svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
+        流程到此结束
+      </span>
+    </div>
+  </div>
+  <p class="note">卡片主体还是橙色，只有底栏变绿——比 A 轻，但颜色两套拼在一起有点杂。</p>
+</main>
+</body>
+</html>

@@ -8304,6 +8304,8 @@ export default {
       sending: '提交中…',
       failed: '提交失败，请重试',
       nextStep: '下一步',
+      finalTitle: '最后一步',
+      finalEnd: '流程到此结束',
       expired: '已过期',
       cancelled: '已作废',
     },

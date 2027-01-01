@@ -8289,6 +8289,8 @@ export default {
       sending: 'Submitting…',
       failed: 'Could not submit, please retry',
       nextStep: 'Next step',
+      finalTitle: 'Last step',
+      finalEnd: 'End of flow',
       expired: 'Expired',
       cancelled: 'Cancelled',
     },

@@ -58,6 +58,8 @@ const i18n = createI18n({
           sending: '提交中…',
           failed: '提交失败，请重试',
           nextStep: '下一步',
+          finalTitle: '最后一步',
+          finalEnd: '流程到此结束',
           expired: '已过期',
           cancelled: '已作废',
         },
@@ -249,5 +251,29 @@ describe('HandoffCard', () => {
     const w = mountCard({ sessionId: 's2', onOpenSession })
     expect(w.find('.handoff-next-link').exists()).toBe(false)
     expect(w.find('[data-action="workflow-handoff-open-session"]').exists()).toBe(false)
+  })
+
+  it('styles the terminal step as the end of the flow (green, 最后一步, 流程到此结束)', () => {
+    seedNextStep()
+    const w = mountCard({ sessionId: 's2', state: 'settled' })
+    expect(w.classes()).toContain('is-final')
+    expect(w.find('.handoff-head-title').text()).toBe('最后一步')
+    expect(w.find('[data-role="workflow-handoff-final"]').text()).toBe('流程到此结束')
+    // 不再写「交接 / 已提交」，跟中间步骤的卡一眼分开。
+    expect(w.text()).not.toContain('已提交')
+    // 中间步骤的卡不是收尾样式。
+    const mid = mountCard({ sessionId: 's1', routes: ['e1'], state: 'settled' })
+    expect(mid.classes()).not.toContain('is-final')
+    expect(mid.find('.handoff-head-title').text()).toBe('交接')
+    expect(mid.find('[data-role="workflow-handoff-final"]').exists()).toBe(false)
+  })
+
+  it('does not claim the flow ended when the run detail is unknown (read-only / share page)', () => {
+    setWorkflowHandoffTargets(null)
+    const w = mountCard({ sessionId: 's2', state: 'settled' })
+    expect(w.classes()).not.toContain('is-final')
+    expect(w.find('[data-role="workflow-handoff-final"]').exists()).toBe(false)
+    expect(w.find('.handoff-head-title').text()).toBe('交接')
+    expect(w.text()).toContain('已提交')
   })
 })
