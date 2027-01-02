@@ -893,6 +893,7 @@ UNIQUE：`idx_project_forges_path(project_id)`、索引 `idx_project_forges_repo
 | detail | TEXT | NOT NULL | `''` | 说明（Markdown，≤ 4000 字） |
 | status | TEXT | NOT NULL | `'open'` | `open` / `done` |
 | due_date | TEXT | NOT NULL | `''` | 截止日期 `YYYY-MM-DD`，空 = 没设 |
+| created_by | TEXT | NOT NULL | `'manual'` | 创建类型：`manual`（用户手动）/ `ai_auto`（AI 主动）/ `ai_assisted`（AI 协助）；创建时定下，不可改 |
 | created_at | TEXT | NOT NULL | — | 创建时间（RFC3339） |
 | updated_at | TEXT | NOT NULL | — | 更新时间 |
 | done_at | TEXT | NOT NULL | `''` | 完成时间（未完成时为空） |

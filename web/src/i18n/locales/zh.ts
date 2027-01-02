@@ -73,6 +73,7 @@ export default {
     saving: '保存中…',
     // 作用域统一口径：所有「项目级 / 全局级」的展示与切换都走这两个词
     // （ScopeBadge.vue）。项目级＝只有当前项目可见；全局级＝所有项目可见。
+    scopeFilterLabel: '归属',
     scopeProject: '项目级',
     scopeGlobal: '全局级',
     scopeProjectHint: '项目级：只有当前项目能看到和使用',
@@ -452,6 +453,7 @@ export default {
     filterClear: '清除筛选',
     filterEmpty: '没有符合筛选的文件',
     filterType: '按类型筛选',
+    filterAll: '全部',
     filterCollections: '筛选知识库',
     filterCollectionsEmpty: '没有匹配的知识库',
     typeAll: '全部类型',
@@ -1527,6 +1529,8 @@ export default {
       deleteItem: '删除',
       deleteConfirm: '确认删除此项目？',
       emptyHint: '暂无快捷发送，点击 + 添加',
+      filterAll: '全部',
+      filterEmptyScope: '这个归属下没有快捷发送。',
       scopeLabel: '归属',
       scopeProjectHint: '项目级：只有当前项目能看到。点一下改成全局级',
       scopeGlobalHint: '全局级：所有项目都能看到。点一下改回项目级',
@@ -2246,6 +2250,7 @@ export default {
     // 列表排序方式（记忆与技能两个页签共用）：默认 = 服务端给的顺序；
     // 最近添加 = 新建的排到最上面；技能那边按 SKILL.md 的改动时间，所以
     // 叫「最近改动」（新建、被整理改过、手改过都会往前排）。
+    filterAll: '全部',
     sort: {
       label: '排序方式',
       default: '默认顺序',
@@ -2509,6 +2514,17 @@ export default {
     dueTitleToday: '截止日期 {date}（今天到期）',
     created: '{date} 创建',
     createdTitle: '创建于 {time}',
+    createdByManual: '手动',
+    createdByAIAuto: 'AI 主动',
+    createdByAIAssisted: 'AI 协助',
+    createdByManualHint: '由你在待办面板里手动新建',
+    createdByAIAutoHint: 'AI 判断需要记下来，主动记的待办',
+    createdByAIAssistedHint: '你要求 AI 建的待办',
+    filterCreatedBy: '来源',
+    filterAll: '全部',
+    sortLabel: '排序',
+    sortCreatedDesc: '最新在前',
+    sortDueAsc: '截止日期近→远',
     quote: '引用到对话',
     fieldTitle: '要做的事（必填）',
     titlePlaceholder: '一句话说清要做什么',
@@ -7247,6 +7263,8 @@ export default {
     commandAutoExecute: '打开终端时自动运行',
     autoExecuteWarning: '将取消同项目其他命令的自动执行标记',
     commandScopeLabel: '归属',
+    filterAll: '全部',
+    filterEmptyScope: '这个归属下没有快捷命令。',
     commandScopeProjectHint: '项目级：只有当前项目能看到。点一下改成全局级',
     commandScopeGlobalHint: '全局级：所有项目都能看到。点一下改回项目级',
     commandRequired: '名称和命令不能为空',
@@ -8385,6 +8403,7 @@ export default {
       title: '流程',
       new: '新建流程',
       searchPlaceholder: '搜索流程标题或描述…',
+      filterAll: '全部',
       searchNoMatch: '没有匹配的流程',
       searchNoMatchDesc: '没有标题或描述包含「{query}」的流程，换个关键词试试。',
       empty: '还没有流程',

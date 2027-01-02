@@ -29,6 +29,36 @@
           {{ t('todo.statusDone') }}
         </button>
       </div>
+      <FilterSelect
+        class="todo-filter-select"
+        data-role="todo-filter-created-by"
+        :model-value="filterCreatedBy"
+        :options="createdByOptions"
+        :caption="t('todo.filterCreatedBy')"
+        :all-label="t('todo.filterAll')"
+        all-value=""
+        @update:model-value="(v) => setCreatedBy(v as '' | TodoCreatedBy)"
+      />
+      <FilterSelect
+        class="todo-filter-select"
+        data-role="todo-filter-scope"
+        :model-value="filterScope"
+        :options="scopeOptions"
+        :caption="t('todo.scopeLabel')"
+        :all-label="t('todo.filterAll')"
+        all-value=""
+        @update:model-value="(v) => setScope(v as TodoScopeFilter)"
+      />
+      <FilterSelect
+        class="todo-filter-select"
+        data-role="todo-sort"
+        :model-value="sortBy"
+        :options="sortOptions"
+        :caption="t('todo.sortLabel')"
+        :all-label="t('todo.sortCreatedDesc')"
+        all-value="created_desc"
+        @update:model-value="(v) => setSort(v as TodoSort)"
+      />
       <span v-if="query.trim()" class="todo-search-hint">{{ t('todo.searchHint') }}</span>
     </div>
 
@@ -111,6 +141,9 @@
             :disabled="scopeBusy === todo.id"
             @click.stop="toggleScope(todo)"
           />
+          <span class="todo-created-by" :class="`is-${todo.createdBy}`" :title="createdByHint(todo.createdBy)">
+            {{ createdByLabel(todo.createdBy) }}
+          </span>
           <span
             class="todo-created"
             :title="t('todo.createdTitle', { time: formatDateTimeWithYear(todo.createdAt) })"
@@ -178,12 +211,13 @@ import RefreshButton from '@/components/common/RefreshButton.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import ScopeBadge from '@/components/common/ScopeBadge.vue'
+import FilterSelect from '@/components/common/FilterSelect.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import DateTimeField from '@/components/common/DateTimeField.vue'
 import TaskScriptEditor from '@/components/task/TaskScriptEditor.vue'
 import { useDataRefresh } from '@/composables/useDataRevision'
-import { useTodos, takeTodoFocus, todoPanelMounted, todoPanelUnmounted, type TodoItem } from '@/composables/useTodos'
+import { useTodos, takeTodoFocus, todoPanelMounted, todoPanelUnmounted, type TodoItem, type TodoCreatedBy, type TodoScopeFilter, type TodoSort } from '@/composables/useTodos'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
 import { useQuoteQuestion } from '@/composables/useQuoteQuestion'
 import { useDialog } from '@/composables/useDialog'
@@ -201,9 +235,34 @@ const toast = useToast()
 const dialog = useDialog()
 const { isWideScreen } = useWideScreenLayout()
 const {
-  items, loading, error, filterStatus, searchQuery,
+  items, loading, error, filterStatus, searchQuery, filterCreatedBy, filterScope, sortBy,
   loadTodos, loadOpenCount, createTodo, patchTodo, deleteTodo, setStatus, setSearch,
+  setCreatedBy, setScope, setSort,
 } = useTodos()
+
+const createdByOptions = computed(() => [
+  { value: 'manual', label: t('todo.createdByManual') },
+  { value: 'ai_auto', label: t('todo.createdByAIAuto') },
+  { value: 'ai_assisted', label: t('todo.createdByAIAssisted') },
+])
+const scopeOptions = computed(() => [
+  { value: 'project', label: t('common.scopeProject') },
+  { value: 'global', label: t('common.scopeGlobal') },
+])
+// 「全部」那一行就是默认排序（created_desc），不再单列一条同名选项。
+const sortOptions = computed(() => [
+  { value: 'due_asc', label: t('todo.sortDueAsc') },
+])
+function createdByLabel(v: TodoCreatedBy): string {
+  if (v === 'ai_auto') return t('todo.createdByAIAuto')
+  if (v === 'ai_assisted') return t('todo.createdByAIAssisted')
+  return t('todo.createdByManual')
+}
+function createdByHint(v: TodoCreatedBy): string {
+  if (v === 'ai_auto') return t('todo.createdByAIAutoHint')
+  if (v === 'ai_assisted') return t('todo.createdByAIAssistedHint')
+  return t('todo.createdByManualHint')
+}
 
 const expanded = ref(new Set<number>())
 const searchInput = ref(searchQuery.value)
@@ -535,6 +594,21 @@ onUnmounted(() => {
   min-width: 0; font-size: var(--font-size-xs); color: var(--text-muted);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+/* 创建类型小标签：手动低调灰，AI 主动 / AI 协助用主题色淡底区分。 */
+.todo-created-by {
+  flex: none; display: inline-flex; align-items: center;
+  padding: 1px 7px; border-radius: 999px;
+  border: 1px solid var(--border-color); background: var(--bg-primary);
+  font-size: var(--font-size-xs); line-height: calc(18 * var(--dp));
+  color: var(--text-secondary); white-space: nowrap;
+}
+.todo-created-by.is-ai_auto,
+.todo-created-by.is-ai_assisted {
+  border-color: color-mix(in srgb, var(--accent-color) 40%, var(--border-color));
+  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+  color: var(--accent-color);
+}
+.todo-filter-select { flex: none; }
 .todo-actions { display: flex; gap: 2px; margin-left: auto; }
 .todo-actions .icon-btn { width: 26px; height: 26px; }
 .todo-actions .icon-btn.danger:hover { color: var(--color-danger); }

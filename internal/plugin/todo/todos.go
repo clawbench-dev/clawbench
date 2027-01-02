@@ -20,6 +20,9 @@ type Todo struct {
 	Detail      string `json:"detail"`
 	Status      string `json:"status"`
 	DueDate     string `json:"dueDate"`
+	// CreatedBy 是创建类型：manual（用户手动）、ai_auto（AI 主动记下）、
+	// ai_assisted（用户要求 AI 建）。创建时定下，之后不可改。
+	CreatedBy string `json:"createdBy"`
 	// Scope 是作用域：project（只属于当前项目）或 global（所有项目都能看到，
 	// 落库是 project_id = 0）。跟工作流 / 知识库同一套口径。
 	Scope     string `json:"scope"`
@@ -34,6 +37,13 @@ const (
 
 	scopeProject = "project"
 	scopeGlobal  = "global"
+
+	createdByManual     = "manual"
+	createdByAIAuto     = "ai_auto"
+	createdByAIAssisted = "ai_assisted"
+
+	sortCreatedDesc = "created_desc"
+	sortDueAsc      = "due_asc"
 
 	maxTitleRunes  = 200
 	maxDetailRunes = 4000
@@ -75,13 +85,46 @@ func validDueDate(d string) bool {
 	return err == nil
 }
 
+// todoListQuery 是列表筛选/排序条件。零值 = 不筛、默认排序（创建时间新→旧）。
+type todoListQuery struct {
+	Status    string
+	Q         string
+	Scope     string // "" = 不筛；project / global
+	CreatedBy string // "" = 不筛；manual / ai_auto / ai_assisted
+	Sort      string // "" / created_desc（默认）/ due_asc
+}
+
+// validateTodoListQuery 校验筛选值：未知取值报错（别静默当成不筛）。
+func validateTodoListQuery(q todoListQuery) error {
+	switch strings.ToLower(strings.TrimSpace(q.Scope)) {
+	case "", scopeProject, scopeGlobal:
+	default:
+		return fmt.Errorf("%w: scope must be project or global", errTodoInvalid)
+	}
+	switch strings.ToLower(strings.TrimSpace(q.CreatedBy)) {
+	case "", createdByManual, createdByAIAuto, createdByAIAssisted:
+	default:
+		return fmt.Errorf("%w: createdBy must be manual, ai_auto or ai_assisted", errTodoInvalid)
+	}
+	switch strings.ToLower(strings.TrimSpace(q.Sort)) {
+	case "", sortCreatedDesc, sortDueAsc:
+	default:
+		return fmt.Errorf("%w: sort must be created_desc or due_asc", errTodoInvalid)
+	}
+	return nil
+}
+
 // listTodos reads the list. projectID = 0 means all projects; status "" or
 // "all" means every status; q matches title or detail (case-insensitive) and
 // ignores status when present.
-func listTodos(projectID int64, status, q string) ([]Todo, error) {
+func listTodos(projectID int64, query todoListQuery) ([]Todo, error) {
 	if !store.ReadDBReady() {
 		return []Todo{}, nil
 	}
+	if err := validateTodoListQuery(query); err != nil {
+		return nil, err
+	}
+	status, q := query.Status, strings.TrimSpace(query.Q)
 	var conds []string
 	var args []any
 	if projectID > 0 {
@@ -89,7 +132,21 @@ func listTodos(projectID int64, status, q string) ([]Todo, error) {
 		conds = append(conds, "(t.project_id = ? OR t.project_id = 0)")
 		args = append(args, projectID)
 	}
-	q = strings.TrimSpace(q)
+	switch strings.ToLower(strings.TrimSpace(query.Scope)) {
+	case scopeProject:
+		if projectID > 0 {
+			conds = append(conds, "t.project_id = ?")
+			args = append(args, projectID)
+		} else {
+			conds = append(conds, "t.project_id != 0")
+		}
+	case scopeGlobal:
+		conds = append(conds, "t.project_id = 0")
+	}
+	if cb := strings.ToLower(strings.TrimSpace(query.CreatedBy)); cb != "" {
+		conds = append(conds, "t.created_by = ?")
+		args = append(args, cb)
+	}
 	if q != "" {
 		conds = append(conds, `(LOWER(t.title) LIKE ? ESCAPE '\' OR LOWER(t.detail) LIKE ? ESCAPE '\')`)
 		pat := "%" + strings.ToLower(escapeLike(q)) + "%"
@@ -98,15 +155,20 @@ func listTodos(projectID int64, status, q string) ([]Todo, error) {
 		conds = append(conds, "t.status = ?")
 		args = append(args, s)
 	}
-	query := `SELECT t.id, t.project_id, COALESCE(p.path, ''), t.title, t.detail, t.status,
-			t.due_date, t.created_at, t.updated_at, t.done_at
+	querySQL := `SELECT t.id, t.project_id, COALESCE(p.path, ''), t.title, t.detail, t.status,
+			t.due_date, t.created_by, t.created_at, t.updated_at, t.done_at
 		FROM todos t
 		LEFT JOIN projects p ON p.id = t.project_id`
 	if len(conds) > 0 {
-		query += " WHERE " + strings.Join(conds, " AND ")
+		querySQL += " WHERE " + strings.Join(conds, " AND ")
 	}
-	query += " ORDER BY t.created_at DESC, t.id DESC"
-	rows, err := store.ReadDB().Query(query, args...)
+	if strings.ToLower(strings.TrimSpace(query.Sort)) == sortDueAsc {
+		// 有截止日期的按日期近→远，没设的排最后；同一天里新建的在前。
+		querySQL += " ORDER BY CASE WHEN t.due_date = '' THEN 1 ELSE 0 END, t.due_date ASC, t.created_at DESC, t.id DESC"
+	} else {
+		querySQL += " ORDER BY t.created_at DESC, t.id DESC"
+	}
+	rows, err := store.ReadDB().Query(querySQL, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list todos: %w", err)
 	}
@@ -115,7 +177,7 @@ func listTodos(projectID int64, status, q string) ([]Todo, error) {
 	for rows.Next() {
 		var t Todo
 		if err := rows.Scan(&t.ID, &t.ProjectID, &t.ProjectPath, &t.Title, &t.Detail, &t.Status,
-			&t.DueDate, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt); err != nil {
+			&t.DueDate, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt); err != nil {
 			return nil, fmt.Errorf("scan todo: %w", err)
 		}
 		t.ProjectName = projectBaseName(t.ProjectPath)
@@ -156,13 +218,13 @@ func getTodo(id int64) (*Todo, error) {
 		return nil, errTodoNotFound
 	}
 	row := store.ReadDB().QueryRow(`SELECT t.id, t.project_id, COALESCE(p.path, ''), t.title, t.detail, t.status,
-			t.due_date, t.created_at, t.updated_at, t.done_at
+			t.due_date, t.created_by, t.created_at, t.updated_at, t.done_at
 		FROM todos t
 		LEFT JOIN projects p ON p.id = t.project_id
 		WHERE t.id = ?`, id)
 	var t Todo
 	err := row.Scan(&t.ID, &t.ProjectID, &t.ProjectPath, &t.Title, &t.Detail, &t.Status,
-		&t.DueDate, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt)
+		&t.DueDate, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errTodoNotFound
 	}
@@ -179,6 +241,19 @@ type todoCreate struct {
 	Title     string
 	Detail    string
 	DueDate   string
+	// CreatedBy 是创建类型。空串按用户手动（manual）处理；调用方（浏览器 /
+	// MCP）该不该传、能传什么，由 handler 按请求来源判定。
+	CreatedBy string
+}
+
+// validateCreatedBy 校验创建类型只能是三种之一。
+func validateCreatedBy(raw string) (string, error) {
+	cb := strings.ToLower(strings.TrimSpace(raw))
+	switch cb {
+	case createdByManual, createdByAIAuto, createdByAIAssisted:
+		return cb, nil
+	}
+	return "", fmt.Errorf("%w: createdBy must be manual, ai_auto or ai_assisted", errTodoInvalid)
 }
 
 func createTodo(c todoCreate) (*Todo, error) {
@@ -194,11 +269,18 @@ func createTodo(c todoCreate) (*Todo, error) {
 	if !validDueDate(due) {
 		return nil, fmt.Errorf("%w: dueDate must be YYYY-MM-DD or empty", errTodoInvalid)
 	}
+	createdBy := createdByManual
+	if strings.TrimSpace(c.CreatedBy) != "" {
+		createdBy, err = validateCreatedBy(c.CreatedBy)
+		if err != nil {
+			return nil, err
+		}
+	}
 	now := todoTimestamp(time.Now())
 	res, err := store.WriteExec(`INSERT INTO todos
-			(project_id, title, detail, status, due_date, created_at, updated_at, done_at)
-		VALUES (?, ?, ?, 'open', ?, ?, ?, '')`,
-		c.ProjectID, title, detail, due, now, now)
+			(project_id, title, detail, status, due_date, created_by, created_at, updated_at, done_at)
+		VALUES (?, ?, ?, 'open', ?, ?, ?, ?, '')`,
+		c.ProjectID, title, detail, due, createdBy, now, now)
 	if err != nil {
 		return nil, fmt.Errorf("create todo: %w", err)
 	}

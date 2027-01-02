@@ -438,6 +438,7 @@ CREATE TABLE IF NOT EXISTS todos (
 	detail            TEXT NOT NULL DEFAULT '',
 	status            TEXT NOT NULL DEFAULT 'open',
 	due_date          TEXT NOT NULL DEFAULT '',
+	created_by        TEXT NOT NULL DEFAULT 'manual',
 	created_at        TEXT NOT NULL,
 	updated_at        TEXT NOT NULL,
 	done_at           TEXT NOT NULL DEFAULT ''

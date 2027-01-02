@@ -37,6 +37,16 @@
         class="wf-search"
         :placeholder="t('workflow.list.searchPlaceholder')"
       />
+      <FilterSelect
+        class="wf-scope-filter"
+        data-role="workflow-filter-scope"
+        :model-value="scopeFilter"
+        :options="scopeFilterOptions"
+        :caption="t('common.scopeFilterLabel')"
+        :all-label="t('workflow.list.filterAll')"
+        all-value=""
+        @update:model-value="(v) => (scopeFilter = String(v) as '' | 'project' | 'global')"
+      />
     </div>
 
     <!-- 只有这一块滚动：头部固定，卡片在它下面滚。 -->
@@ -223,6 +233,7 @@ import RefreshButton from '@/components/common/RefreshButton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
+import FilterSelect from '@/components/common/FilterSelect.vue'
 import { filterWorkflows } from './filterWorkflows'
 import WorkflowShape from '@/components/workflow/WorkflowShape.vue'
 import AvatarStack, { type StackMember } from '@/components/common/AvatarStack.vue'
@@ -267,7 +278,17 @@ const busy = ref(false)
 
 /** 标题 / 描述关键词过滤（不区分大小写，输入即生效）。 */
 const query = ref('')
-const filtered = computed(() => filterWorkflows(items.value, query.value))
+/** 作用域筛选：'' = 不限，project / global。 */
+const scopeFilter = ref<'' | 'project' | 'global'>('')
+const scopeFilterOptions = computed(() => [
+  { value: 'project', label: t('common.scopeProject') },
+  { value: 'global', label: t('common.scopeGlobal') },
+])
+const filtered = computed(() => {
+  const matched = filterWorkflows(items.value, query.value)
+  if (!scopeFilter.value) return matched
+  return matched.filter((wf) => (wf.scope === 'global' ? 'global' : 'project') === scopeFilter.value)
+})
 
 const pickerOpen = ref(false)
 
@@ -523,8 +544,12 @@ defineExpose({ reload: load })
 /* 搜索行固定不滚，左右内缩和卡片区对齐（见 .workflow-list-body padding）。 */
 .wf-search-row {
   flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
   padding: var(--space-3) var(--space-4) 0;
 }
+.wf-scope-filter { flex: none; }
 
 .wf-search-row :deep(.search-pill input) {
   font-size: var(--font-size-sm);

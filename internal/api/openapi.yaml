@@ -11965,7 +11965,9 @@ paths:
       description: |
         列出待办（`project` 给项目路径时返回「该项目的 + 全局的」，缺省 = 全部项目）。`status` 筛状态（open / done / all）；
         `q` 是搜索词，匹配标题或说明（不区分大小写，`%`/`_`/`\` 已转义），传了 `q` 就忽略 `status`。
-        未知项目返回空列表而不是错误。`openCount` 是未完成条数（页签角标用）。
+        `scope` 筛作用域（project / global），`createdBy` 筛创建类型（manual / ai_auto / ai_assisted），
+        `sort` 选排序（`created_desc` 默认创建时间新→旧 / `due_asc` 截止日期近→远，没设的排最后）。
+        筛选值非法返回 400。未知项目返回空列表而不是错误。`openCount` 是未完成条数（页签角标用）。
       operationId: todosList
       parameters:
         - name: project
@@ -11984,9 +11986,29 @@ paths:
           description: 搜索词（匹配标题或说明，不区分大小写）；传了就忽略 status
           schema:
             type: string
+        - name: scope
+          in: query
+          description: 作用域筛选（project 只留本项目自己的 / global 只留全局级）
+          schema:
+            type: string
+            enum: [project, global]
+        - name: createdBy
+          in: query
+          description: 创建类型筛选（manual 用户手动 / ai_auto AI 主动 / ai_assisted AI 协助）
+          schema:
+            type: string
+            enum: [manual, ai_auto, ai_assisted]
+        - name: sort
+          in: query
+          description: 排序：created_desc（默认，创建时间新→旧）/ due_asc（截止日期近→远，没设的排最后）
+          schema:
+            type: string
+            enum: [created_desc, due_asc]
       responses:
         "200":
           description: 待办列表
+        "400":
+          description: 筛选值非法（scope / createdBy / sort 不在枚举内）
         "409":
           description: 待办功能已关闭（`msgKey=TodoDisabled`）
     post:
@@ -11996,6 +12018,9 @@ paths:
         新建一条待办（记在当前项目下）。`title` 必填（≤ 200 字），`detail` 可空（≤ 4000 字，Markdown），
         `dueDate` 可空、必须是 `YYYY-MM-DD` 或空串。`scope` 可空，缺省 `project`（当前项目）；
         `global` → project_id 置 0（所有项目可见），非法值 400。
+        `createdBy` 是创建类型，规则在服务端：浏览器新建一律记 `manual`（传什么都忽略）；
+        AI（带合法 MCP 令牌）新建必须显式传 `ai_auto`（AI 主动记下）或 `ai_assisted`（用户要求 AI 建），
+        漏传或传 `manual` 返回 400。创建后不可改（PATCH 不收这个字段）。
       operationId: todosCreate
       requestBody:
         required: true
@@ -12014,11 +12039,15 @@ paths:
                 scope:
                   type: string
                   enum: [project, global]
+                createdBy:
+                  type: string
+                  enum: [manual, ai_auto, ai_assisted]
+                  description: 创建类型。浏览器调用忽略此值（一律 manual）；AI 调用必填且只能是 ai_auto / ai_assisted
       responses:
         "200":
           description: 新建成功
         "400":
-          description: 标题缺失/超长，或 dueDate 格式不对，或 scope 非法
+          description: 标题缺失/超长，或 dueDate 格式不对，或 scope 非法，或 AI 调用时 createdBy 缺失/不是 ai_auto / ai_assisted
         "409":
           description: 待办功能已关闭（`msgKey=TodoDisabled`）
 

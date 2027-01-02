@@ -122,6 +122,16 @@
                   <option value="recent">{{ t('kb.sortRecent') }}</option>
                   <option value="name">{{ t('kb.sortName') }}</option>
                 </select>
+                <FilterSelect
+                  class="kb-col-scope-filter"
+                  data-role="kb-filter-scope"
+                  :model-value="collectionScopeFilter"
+                  :options="collectionScopeOptions"
+                  :caption="t('common.scopeFilterLabel')"
+                  :all-label="t('kb.filterAll')"
+                  all-value=""
+                  @update:model-value="(v) => (collectionScopeFilter = String(v) as '' | 'project' | 'global')"
+                />
               </div>
 
               <div v-if="filteredCollections.length === 0" class="kb-hint">
@@ -634,6 +644,7 @@ import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ScopeBadge from '@/components/common/ScopeBadge.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
+import FilterSelect from '@/components/common/FilterSelect.vue'
 import DropOverlay from '@/components/common/DropOverlay.vue'
 import UploadProgressBar from '@/components/common/UploadProgressBar.vue'
 import AttachmentPicker from '@/components/attach/AttachmentPicker.vue'
@@ -1100,10 +1111,19 @@ watch(split, (on) => {
 
 const collectionQuery = ref('')
 const collectionSort = ref<'recent' | 'name'>('recent')
+/** 作用域筛选：'' = 不限，project / global。 */
+const collectionScopeFilter = ref<'' | 'project' | 'global'>('')
+const collectionScopeOptions = computed(() => [
+  { value: 'project', label: t('common.scopeProject') },
+  { value: 'global', label: t('common.scopeGlobal') },
+])
 
 const filteredCollections = computed(() => {
   const q = collectionQuery.value.trim().toLowerCase()
   let out = q ? collections.value.filter((c) => c.name.toLowerCase().includes(q)) : collections.value
+  if (collectionScopeFilter.value) {
+    out = out.filter((c) => c.scope === collectionScopeFilter.value)
+  }
   if (collectionSort.value === 'name') {
     out = [...out].sort((a, b) =>
       a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),

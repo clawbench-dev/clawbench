@@ -108,6 +108,16 @@
             </div>
             <!-- 排序方式：默认顺序（服务端给的写入顺序）⇄ 最近添加（新建的在最上面）。
                  共享分段控件 .seg，和页签那条同一副样子。 -->
+            <FilterSelect
+              class="si-scope-filter"
+              data-role="selfimprove-memory-filter-scope"
+              :model-value="memoryScopeFilter"
+              :options="scopeFilterOptions"
+              :caption="t('common.scopeFilterLabel')"
+              :all-label="t('selfImprove.filterAll')"
+              all-value=""
+              @update:model-value="(v) => (memoryScopeFilter = String(v) as '' | 'project' | 'global')"
+            />
             <div class="seg si-sort" role="group" :aria-label="t('selfImprove.sort.label')">
               <button
                 v-for="opt in memorySortOptions"
@@ -354,6 +364,16 @@
               <span class="si-membar__count">{{ t('selfImprove.skill.count', { n: skillGroups.length }) }}</span>
               <span class="si-membar__hint">{{ t('selfImprove.skill.hint') }}</span>
             </div>
+            <FilterSelect
+              class="si-scope-filter"
+              data-role="selfimprove-skill-filter-scope"
+              :model-value="skillScopeFilter"
+              :options="scopeFilterOptions"
+              :caption="t('common.scopeFilterLabel')"
+              :all-label="t('selfImprove.filterAll')"
+              all-value=""
+              @update:model-value="(v) => (skillScopeFilter = String(v) as '' | 'project' | 'global')"
+            />
             <div class="seg si-sort" role="group" :aria-label="t('selfImprove.sort.label')">
               <button
                 v-for="opt in skillSortOptions"
@@ -639,6 +659,7 @@ import ActionBar from '@/components/common/ActionBar.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ScopeBadge from '@/components/common/ScopeBadge.vue'
+import FilterSelect from '@/components/common/FilterSelect.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 // 卡片行里的按钮用共享的 .fbtn 药丸（不只弹窗页脚用），样式表要自己导入。
@@ -838,6 +859,13 @@ const clearingDeleted = ref(false)
  */
 const memorySort = ref<SortMode>('default')
 const skillSort = ref<SortMode>('default')
+/** 作用域筛选：'' = 不限，project / global。两个页签各记各的。 */
+const memoryScopeFilter = ref<'' | 'project' | 'global'>('')
+const skillScopeFilter = ref<'' | 'project' | 'global'>('')
+const scopeFilterOptions = computed(() => [
+  { value: 'project', label: t('common.scopeProject') },
+  { value: 'global', label: t('common.scopeGlobal') },
+])
 // 记忆按新建时间排（「最近添加」），技能只有文件改动时间（「最近改动」）——
 // 一个技能新建、被整理改过、被手改过都会往前排，所以那一侧叫「最近改动」。
 const memorySortOptions = computed(() => [
@@ -861,8 +889,8 @@ const deletedMemories = computed(() =>
 const memoryGroups = computed(() => {
   const g = groupMemories(sortMemories(liveMemories.value, memorySort.value))
   return [
-    ...(g.global.length ? [{ scope: 'global' as const, items: g.global }] : []),
-    ...(g.project.length ? [{ scope: 'project' as const, items: g.project }] : []),
+    ...(g.global.length && memoryScopeFilter.value !== 'project' ? [{ scope: 'global' as const, items: g.global }] : []),
+    ...(g.project.length && memoryScopeFilter.value !== 'global' ? [{ scope: 'project' as const, items: g.project }] : []),
   ]
 })
 const memoryList = computed(() => liveMemories.value)
@@ -920,8 +948,8 @@ const skillScopeGroups = computed(() => {
     project: ordered.filter((s) => s.scope !== 'global'),
   }
   return [
-    ...(g.global.length ? [{ scope: 'global' as const, items: g.global }] : []),
-    ...(g.project.length ? [{ scope: 'project' as const, items: g.project }] : []),
+    ...(g.global.length && skillScopeFilter.value !== 'project' ? [{ scope: 'global' as const, items: g.global }] : []),
+    ...(g.project.length && skillScopeFilter.value !== 'global' ? [{ scope: 'project' as const, items: g.project }] : []),
   ]
 })
 

@@ -67,7 +67,7 @@ func TestAddTodoForwardsFields(t *testing.T) {
 	cs := newTaskToolClient(t, main)
 
 	text, isErr := callTaskTool(t, cs, "add_todo", map[string]any{
-		"title": "做件事", "detail": "说明", "due_date": "2026-12-28",
+		"title": "做件事", "detail": "说明", "due_date": "2026-12-28", "created_by": "ai_assisted",
 	})
 	require.False(t, isErr, text)
 
@@ -77,6 +77,7 @@ func TestAddTodoForwardsFields(t *testing.T) {
 	require.Equal(t, "做件事", req.Body["title"])
 	require.Equal(t, "说明", req.Body["detail"])
 	require.Equal(t, "2026-12-28", req.Body["dueDate"])
+	require.Equal(t, "ai_assisted", req.Body["createdBy"], "创建类型必须原样转给服务端")
 	require.Contains(t, text, `"id":5`)
 }
 
@@ -123,4 +124,25 @@ func TestDeleteTodoCallsDelete(t *testing.T) {
 	require.Equal(t, http.MethodDelete, req.Method)
 	require.Equal(t, "/api/todos/5", req.Path)
 	require.Contains(t, text, `"ok":true`)
+}
+
+func TestAddTodoForwardsCreatedByAndListFilters(t *testing.T) {
+	main := &taskFakeMain{route: func(_, _ string, _ map[string]any) (int, string) {
+		return 0, `{"ok":true,"todo":{"id":5,"title":"x","status":"open","createdBy":"ai_auto"}}`
+	}}
+	cs := newTaskToolClient(t, main)
+
+	_, isErr := callTaskTool(t, cs, "add_todo", map[string]any{"title": "x", "created_by": "ai_auto"})
+	require.False(t, isErr)
+	require.Equal(t, "ai_auto", main.last(t).Body["createdBy"])
+
+	_, isErr = callTaskTool(t, cs, "list_todos", map[string]any{
+		"created_by": "ai_auto", "scope": "global", "sort": "due_asc",
+	})
+	require.False(t, isErr)
+	q, err := url.ParseQuery(main.last(t).Path[len("/api/todos?"):])
+	require.NoError(t, err)
+	require.Equal(t, "ai_auto", q.Get("createdBy"))
+	require.Equal(t, "global", q.Get("scope"))
+	require.Equal(t, "due_asc", q.Get("sort"))
 }

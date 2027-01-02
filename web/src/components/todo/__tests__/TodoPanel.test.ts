@@ -10,7 +10,7 @@ import zh from '@/i18n/locales/zh'
 
 vi.mock('lucide-vue-next', () => {
   const stub = (name: string) => ({ name, render: () => h('span', { class: `icon-${name}` }) })
-  const names = ['ListTodo', 'Plus', 'Search', 'X', 'Check', 'CircleCheck', 'MessageSquare', 'Pencil', 'Trash2', 'Folder', 'Globe', 'Calendar']
+  const names = ['ListTodo', 'Plus', 'Search', 'X', 'Check', 'CircleCheck', 'MessageSquare', 'Pencil', 'Trash2', 'Folder', 'Globe', 'Calendar', 'ChevronDown']
   return Object.fromEntries(names.map((n) => [n, stub(n)]))
 })
 
@@ -19,6 +19,9 @@ const loading = ref(false)
 const error = ref('')
 const filterStatus = ref<'open' | 'done'>('open')
 const searchQuery = ref('')
+const filterCreatedBy = ref<'' | 'manual' | 'ai_auto' | 'ai_assisted'>('')
+const filterScope = ref<'' | 'project' | 'global'>('')
+const sortBy = ref<'created_desc' | 'due_asc'>('created_desc')
 const mockLoadTodos = vi.fn()
 const mockLoadOpenCount = vi.fn()
 const mockCreate = vi.fn().mockResolvedValue(undefined)
@@ -26,16 +29,20 @@ const mockPatch = vi.fn().mockResolvedValue(undefined)
 const mockDelete = vi.fn().mockResolvedValue(undefined)
 const mockSetStatus = vi.fn()
 const mockSetSearch = vi.fn()
+const mockSetCreatedBy = vi.fn()
+const mockSetScope = vi.fn()
+const mockSetSort = vi.fn()
 const mockToastShow = vi.fn()
 const mockConfirm = vi.fn().mockResolvedValue(true)
 const mockOpenComposer = vi.fn()
 
 vi.mock('@/composables/useTodos', () => ({
   useTodos: () => ({
-    items, loading, error, filterStatus, searchQuery,
+    items, loading, error, filterStatus, searchQuery, filterCreatedBy, filterScope, sortBy,
     loadTodos: mockLoadTodos,
     loadOpenCount: mockLoadOpenCount, createTodo: mockCreate, patchTodo: mockPatch,
     deleteTodo: mockDelete, setStatus: mockSetStatus, setSearch: mockSetSearch,
+    setCreatedBy: mockSetCreatedBy, setScope: mockSetScope, setSort: mockSetSort,
   }),
   takeTodoFocus: () => null,
   todoPanelMounted: () => {},
@@ -102,6 +109,7 @@ const todo = (over: Record<string, unknown> = {}) => ({
   detail: '## 步骤\n\n- 先确认引用',
   status: 'open',
   dueDate: '',
+  createdBy: 'manual',
   scope: 'project',
   createdAt: '2026-12-25T10:00:00Z',
   updatedAt: '2026-12-25T10:00:00Z',
@@ -128,6 +136,9 @@ describe('TodoPanel', () => {
     error.value = ''
     filterStatus.value = 'open'
     searchQuery.value = ''
+    filterCreatedBy.value = ''
+    filterScope.value = ''
+    sortBy.value = 'created_desc'
   })
 
   it('collapses the detail to a one-line ellipsis preview until the row is expanded', async () => {
@@ -390,6 +401,28 @@ describe('TodoPanel', () => {
     await save.trigger('click')
     await flushPromises()
     expect(mockPatch).toHaveBeenCalledWith(1, expect.objectContaining({ dueDate: day.dataset.date }))
+  })
+
+  it('shows the created-by tag on each card and wires the three filter selects', async () => {
+    items.value = [todo({ id: 1, createdBy: 'manual' }), todo({ id: 2, createdBy: 'ai_auto' }), todo({ id: 3, createdBy: 'ai_assisted' })]
+    const w = mountPanel()
+    await flushPromises()
+    const tags = w.findAll('.todo-footer .todo-created-by')
+    expect(tags.map((t) => t.classes().find((c) => c.startsWith('is-')))).toEqual(['is-manual', 'is-ai_auto', 'is-ai_assisted'])
+    expect(tags[1].text()).toBe('AI 主动')
+
+    // 三枚下拉：来源 / 归属 / 排序；选中后走对应的 setter。
+    const createdBy = w.find('[data-role="todo-filter-created-by"]')
+    const scope = w.find('[data-role="todo-filter-scope"]')
+    const sort = w.find('[data-role="todo-sort"]')
+    expect(createdBy.exists() && scope.exists() && sort.exists()).toBe(true)
+    await w.find('[data-role="todo-filter-created-by"] .menu-select').trigger('click')
+    await flushPromises()
+    const pick = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.includes('AI 协助')) as HTMLButtonElement
+    expect(pick).toBeTruthy()
+    pick.click()
+    await flushPromises()
+    expect(mockSetCreatedBy).toHaveBeenCalledWith('ai_assisted')
   })
 
   it('edits the detail in a Markdown-highlighted editor instead of a plain textarea', async () => {

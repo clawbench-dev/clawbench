@@ -73,6 +73,7 @@ export default {
     // has exactly one consumer.
     saving: 'Saving…',
     // One wording for every "project / global" scope in the app (ScopeBadge.vue).
+    scopeFilterLabel: 'Scope',
     scopeProject: 'Project-level',
     scopeGlobal: 'Global-level',
     scopeProjectHint: 'Project-level: only the current project can see and use it',
@@ -453,6 +454,7 @@ export default {
     filterClear: 'Clear filter',
     filterEmpty: 'No files match this filter',
     filterType: 'Filter by type',
+    filterAll: 'All',
     filterCollections: 'Filter knowledge bases',
     filterCollectionsEmpty: 'No matching knowledge bases',
     typeAll: 'All types',
@@ -1510,6 +1512,8 @@ export default {
       deleteItem: 'Delete',
       deleteConfirm: 'Delete this item?',
       emptyHint: 'No quick sends yet, tap + to add',
+      filterAll: 'All',
+      filterEmptyScope: 'No quick send items in this scope.',
       scopeLabel: 'Scope',
       scopeProjectHint: 'Project-level: only the current project can see it. Click to make it global',
       scopeGlobalHint: 'Global-level: every project can see it. Click to make it project-level',
@@ -2223,6 +2227,7 @@ export default {
     // 列表排序方式（记忆与技能两个页签共用）：默认 = 服务端给的顺序；
     // 最近添加 = 新建的排到最上面；技能那边按 SKILL.md 的改动时间，所以
     // 叫「最近改动」（新建、被整理改过、手改过都会往前排）。
+    filterAll: 'All',
     sort: {
       label: 'Sort by',
       default: 'Default order',
@@ -2487,6 +2492,17 @@ export default {
     dueTitleToday: 'Due {date} (today)',
     created: 'Created {date}',
     createdTitle: 'Created {time}',
+    createdByManual: 'Manual',
+    createdByAIAuto: 'AI auto',
+    createdByAIAssisted: 'AI assisted',
+    createdByManualHint: 'Created by you in the todo panel',
+    createdByAIAutoHint: 'Recorded by the AI on its own initiative',
+    createdByAIAssistedHint: 'Created by the AI at your request',
+    filterCreatedBy: 'Origin',
+    filterAll: 'All',
+    sortLabel: 'Sort',
+    sortCreatedDesc: 'Newest first',
+    sortDueAsc: 'Due date (soonest)',
     quote: 'Quote into chat',
     fieldTitle: 'What to do (required)',
     titlePlaceholder: 'One line saying what needs doing',
@@ -7221,6 +7237,8 @@ export default {
     commandAutoExecute: 'Run when terminal opens',
     autoExecuteWarning: 'This will disable auto-execute on other commands in this project',
     commandScopeLabel: 'Scope',
+    filterAll: 'All',
+    filterEmptyScope: 'No quick commands in this scope.',
     commandScopeProjectHint: 'Project-level: only the current project can see it. Click to make it global',
     commandScopeGlobalHint: 'Global-level: every project can see it. Click to make it project-level',
     commandRequired: 'Label and command are required',
@@ -8369,6 +8387,7 @@ export default {
       title: 'Flows',
       new: 'New flow',
       searchPlaceholder: 'Search flow title or description…',
+      filterAll: 'All',
       searchNoMatch: 'No matching flows',
       searchNoMatchDesc: 'No flow title or description contains "{query}". Try another keyword.',
       empty: 'No flows yet',

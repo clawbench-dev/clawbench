@@ -5,6 +5,11 @@ import { appLog } from '@/utils/appLog'
 
 const TAG = 'UseTodos'
 
+export type TodoCreatedBy = 'manual' | 'ai_auto' | 'ai_assisted'
+export type TodoSort = 'created_desc' | 'due_asc'
+/** 作用域筛选：'' = 不限，project / global。 */
+export type TodoScopeFilter = '' | 'project' | 'global'
+
 export interface TodoItem {
   id: number
   projectId: number
@@ -14,6 +19,8 @@ export interface TodoItem {
   detail: string
   status: 'open' | 'done'
   dueDate: string
+  /** 创建类型：manual（用户手动）/ ai_auto（AI 主动）/ ai_assisted（AI 协助）。 */
+  createdBy: TodoCreatedBy
   /** 作用域：project（只属于当前项目）/ global（所有项目都能看到）。 */
   scope: 'project' | 'global'
   createdAt: string
@@ -29,6 +36,12 @@ const error = ref('')
 /** 状态筛选与搜索词（项目范围跟着当前项目走，没有项目筛选）。 */
 const filterStatus = ref<'open' | 'done'>('open')
 const searchQuery = ref('')
+/** 创建类型筛选：'' = 不限。 */
+const filterCreatedBy = ref<'' | TodoCreatedBy>('')
+/** 作用域筛选：'' = 不限。 */
+const filterScope = ref<TodoScopeFilter>('')
+/** 排序：默认创建时间新→旧；可选截止日期近→远。 */
+const sortBy = ref<TodoSort>('created_desc')
 
 let loadSeq = 0
 
@@ -70,6 +83,9 @@ export function _resetTodosForTest(): void {
   error.value = ''
   filterStatus.value = 'open'
   searchQuery.value = ''
+  filterCreatedBy.value = ''
+  filterScope.value = ''
+  sortBy.value = 'created_desc'
   loadSeq = 0
   pendingFocusId = null
   mountedPanels = 0
@@ -90,6 +106,9 @@ export function useTodos() {
       } else {
         params.set('status', filterStatus.value)
       }
+      if (filterCreatedBy.value) params.set('createdBy', filterCreatedBy.value)
+      if (filterScope.value) params.set('scope', filterScope.value)
+      if (sortBy.value !== 'created_desc') params.set('sort', sortBy.value)
       const qs = params.toString()
       const data = await apiGet<TodosResponse>(`/api/todos${qs ? '?' + qs : ''}`)
       if (seq !== loadSeq) return
@@ -149,6 +168,21 @@ export function useTodos() {
     void load()
   }
 
+  function setCreatedBy(v: '' | TodoCreatedBy) {
+    filterCreatedBy.value = v
+    void load()
+  }
+
+  function setScope(v: TodoScopeFilter) {
+    filterScope.value = v
+    void load()
+  }
+
+  function setSort(v: TodoSort) {
+    sortBy.value = v
+    void load()
+  }
+
   return {
     items,
     openCount,
@@ -156,6 +190,9 @@ export function useTodos() {
     error,
     filterStatus,
     searchQuery,
+    filterCreatedBy,
+    filterScope,
+    sortBy,
     loadTodos: load,
     loadOpenCount,
     createTodo,
@@ -163,5 +200,8 @@ export function useTodos() {
     deleteTodo,
     setStatus,
     setSearch,
+    setCreatedBy,
+    setScope,
+    setSort,
   }
 }
