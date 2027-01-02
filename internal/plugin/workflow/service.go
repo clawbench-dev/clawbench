@@ -371,7 +371,7 @@ func emitInputOnce(run *Run) bool {
 }
 
 // executeRun 是调度协程主体。
-func executeRun(ctx context.Context, run *Run, cmds chan runCommand) {
+func executeRun(ctx context.Context, run *Run, cmds chan runCommand) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
 	projectPath := runProjectPath(run)
 	e := newEngine(run, projectPath, run.SessionID)
 	e.cmds = cmds
