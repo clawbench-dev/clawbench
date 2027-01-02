@@ -11,3 +11,4 @@
 - 接口：`GET/POST /api/usage/monitors`、`GET/PUT/DELETE /api/usage/monitors/{id}`、`POST /api/usage/monitors/{id}/refresh`、`POST /api/usage/monitors/test`、`GET /api/usage/monitors/providers`。
 - 实现：`internal/providerusage/`（存储、命令执行、内置适配器、缓存与通知）、`internal/plugin/stats/usage_monitors.go`（HTTP 入口）、前端 `UsageMonitorPanel.vue` / `UsageMeterPopover.vue` / `UsageMonitorsSetting.vue`。
 - 完整设计见 [`docs/plans/2027-01-02-provider-usage-monitor-design.md`](../../plans/2027-01-02-provider-usage-monitor-design.md)。
+- 出厂技能 `usage-monitor-authoring`（`internal/skill/shipped/usage-monitor-authoring/SKILL.md`）给模型/开发者提供自定义命令契约、配置调试与新增内置提供商的说明；改契约时同步它。

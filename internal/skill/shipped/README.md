@@ -13,6 +13,8 @@
 - `workflow-authoring/`：仓库里直接维护的工作流编写技能。
 - `hosted-app-authoring/`：仓库里直接维护的托管应用开发技能（清单、能力、页面 SDK、
   后端约定、卡片、常见坑；细读的源文档在 `hosted-apps-dev/`）。
+- `usage-monitor-authoring/`：用量监控接数据技能（自定义命令输出 JSON 契约、配置与调试、
+  新增内置提供商的改法与常见坑）。
 
 用户手册的**唯一标准是 `docs/user-guide/`**（官网 `web/docs/build.mjs` 也用它
 生成在线手册）。仓库里不放第二份手册副本，只在编译时把它变成出厂技能。
