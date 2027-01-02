@@ -8615,7 +8615,6 @@ export default {
       labelPlaceholder: 'e.g. Needs changes',
       maxLoops: 'Loop limit',
       maxLoopsHint: 'This edge leads back upstream; it can be taken at most this many times.',
-      notBackEdge: 'This edge is a loop only when it points upstream; otherwise it does not count.',
       delete: 'Delete connection',
       deleteTitle: 'Delete connection',
       deleteConfirm: 'Delete this connection?',

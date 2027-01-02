@@ -656,7 +656,7 @@ function onAgentChange(v: unknown) {
 </script>
 
 <style scoped>
-/* .wf-inspector / -head / -title / -delete / .wf-hint / .wf-switch-row live in
+/* .wf-inspector / -head / -title / -delete / .wf-switch-row live in
    assets/workflow-inspector.css (global) — shared by all three right-hand panels. */
 
 .wf-inspector-tabs {

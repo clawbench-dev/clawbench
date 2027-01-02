@@ -90,7 +90,8 @@ describe('EdgeInspector', () => {
     const help = row.find('.field-help')
     expect(help.exists()).toBe(true)
     expect(help.attributes('data-tip')).toBe('workflow.edge.unconditionalHint')
-    expect(wrapper.findAll('p.wf-hint').map((x) => x.text())).not.toContain('workflow.edge.unconditionalHint')
+    expect(wrapper.findAll('p').map((x) => x.text())).not.toContain('workflow.edge.unconditionalHint')
+    expect(wrapper.find('p').exists()).toBe(false)
   })
 
   it('renders the name field at the very top', () => {

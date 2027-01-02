@@ -57,7 +57,6 @@
         @input="onMaxLoopsInput(($event.target as HTMLInputElement).value)"
       />
     </div>
-    <p v-else class="wf-hint wf-hint-warn">{{ t('workflow.edge.notBackEdge') }}</p>
   </aside>
 </template>
 
@@ -119,7 +118,7 @@ function onConditionPromptInput(v: string) {
 </script>
 
 <style scoped>
-/* .wf-inspector / -head / -title / -delete / .wf-hint / .wf-switch-row / .wf-field /
+/* .wf-inspector / -head / -title / -delete / .wf-switch-row / .wf-field /
    .wf-label live in assets/workflow-inspector.css (global). */
 
 /* 分段控件按文字宽收紧，不被 .wf-field 的 column 布局拉满整行. */

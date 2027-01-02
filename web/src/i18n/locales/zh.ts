@@ -8631,7 +8631,6 @@ export default {
       labelPlaceholder: '比如：需修改',
       maxLoops: '循环上限',
       maxLoopsHint: '这条线把流程带回上游，最多走这么多次。',
-      notBackEdge: '这条线指向上游时才是回边；否则不参与循环。',
       delete: '删除连线',
       deleteTitle: '删除连线',
       deleteConfirm: '确定删除这条连线？',
