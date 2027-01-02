@@ -267,9 +267,6 @@ func readLocalRawConfig() (map[string]any, error) {
 // before writing config.yaml.
 func buildConfigCenterWritePatch(patch map[string]any) map[string]any {
 	writePatch := patch
-	if _, ok := patch["usage_meter"].(map[string]any); ok {
-		writePatch = mergeUsageMeterStateIntoPatch(writePatch)
-	}
 	writePatch = mergeGeneratedWebDAVPasswordIntoPatch(writePatch)
 	writePatch = mergeWebDAVAutoFlagIntoPatch(writePatch)
 	writePatch = mergeSkillReposIntoPatch(writePatch)

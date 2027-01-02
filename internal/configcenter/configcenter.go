@@ -278,7 +278,6 @@ func Validate(merged map[string]any) error {
 // fractional number is rejected here.
 var fractionalAllowed = map[string]bool{
 	"tts.speed":                 true,
-	"usage_meter.quota":         true,
 	"summarize.auto_junk_ratio": true,
 }
 
