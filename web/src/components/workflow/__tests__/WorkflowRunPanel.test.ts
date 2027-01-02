@@ -246,4 +246,18 @@ describe('WorkflowRunPanel', () => {
     expect(hint.text()).not.toContain('需要处理')
     wrapper.unmount()
   })
+
+  // 概览视图不渲染消息列表，滑动切换会话的触摸监听就挂在概览容器上：
+  // 事件转发给宿主（useSwipeSession 的判定在 ChatPanelContent 里）。
+  it('forwards touch events from the overview container so swipe-to-switch works there', async () => {
+    const wrapper = mountPanel({ run: makeRun() })
+    await flushPromises()
+    const overview = wrapper.find('.wf-run-overview')
+    expect(overview.exists()).toBe(true)
+    await overview.trigger('touchstart')
+    await overview.trigger('touchend')
+    expect(wrapper.emitted('swipe-touchstart')?.length).toBe(1)
+    expect(wrapper.emitted('swipe-touchend')?.length).toBe(1)
+    wrapper.unmount()
+  })
 })

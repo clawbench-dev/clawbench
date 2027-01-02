@@ -21,8 +21,15 @@
       <span v-if="runLoading" class="wf-run-meta">· {{ t('common.loading') }}</span>
     </div>
 
-    <!-- 默认视图：节点图全景；点节点后才进入该节点的会话（下面 v-else 的插槽）。 -->
-    <template v-if="enabled && !nodeChat">
+    <!-- 默认视图：节点图全景；点节点后才进入该节点的会话（下面 v-else 的插槽）。
+         概览视图不渲染消息列表，滑动切换会话的触摸监听就挂在这层容器上
+         （节点视图的监听仍在消息列表上，两处不重叠，不会触发两次）。 -->
+    <div
+      v-if="enabled && !nodeChat"
+      class="wf-run-overview"
+      @touchstart.passive="(e) => $emit('swipe-touchstart', e)"
+      @touchend="(e) => $emit('swipe-touchend', e)"
+    >
       <RunStructure
         v-if="run"
         class="wf-run-structure"
@@ -33,7 +40,7 @@
         <PanelSkeleton variant="list" :leading="false" :rows="4" :meta="true" :label="t('workflow.run.loading')" />
       </div>
       <div v-else class="wf-run-overview-empty">{{ resolveError ? t('workflow.run.loadFailed') : t('workflow.run.loading') }}</div>
-    </template>
+    </div>
     <div v-else class="wf-run-main">
       <slot />
     </div>
@@ -104,6 +111,9 @@ const emit = defineEmits<{
   'refresh-run': []
   /** 头部点了「流程快照」：宿主在聊天栏里展示这次运行的只读快照。 */
   'open-snapshot': [payload: { runId: string; workflowId: string }]
+  /** 概览视图的触摸事件：滑动切换会话的判定在宿主（useSwipeSession），这里只转发。 */
+  'swipe-touchstart': [event: TouchEvent]
+  'swipe-touchend': [event: TouchEvent]
 }>()
 
 const { t } = useI18n()
@@ -122,6 +132,14 @@ function onOpenNode(payload: { nodeId: string; name: string; execId?: string }) 
   flex-direction: column;
   min-height: 0;
   flex: 1;
+}
+
+/* 概览视图的容器：撑满面板，让时间轴 / 骨架屏 / 空态继续按原样占位。 */
+.wf-run-overview {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 
 /* 节点视图但运行详情还没到时的回退条：只有「返回 + 节点名」。 */

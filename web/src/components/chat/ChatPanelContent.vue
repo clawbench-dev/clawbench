@@ -40,6 +40,8 @@
       @close-node="closeWorkflowNode"
       @refresh-run="onWorkflowFooterRefresh"
       @open-snapshot="openWorkflowSnapshot"
+      @swipe-touchstart="swipeSession.onTouchStart"
+      @swipe-touchend="swipeSession.onTouchEnd"
     >
     <ChatMessageList
       ref="messageListRef"
