@@ -3490,7 +3490,7 @@ paths:
 
             `messages[].injected`（仅用户消息，`true` 时出现）：该消息是运行中
             插话（mid-turn steering）并入上一回复的，且该后端**不切分**回复
-            （claude/codex）——前端据此在气泡上标注「回复已并入上一轮」。切分型后端
+            （claude/codex/antigravity）——前端据此在气泡上标注「回复已并入上一轮」。切分型后端
             （CodeBuddy）不置此位。
 
             `cruise`：该会话的无人值守开关（`chat_sessions.context_state` 的 `cruise`
