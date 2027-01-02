@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -346,4 +347,35 @@ func TestPermissionCardIDCarriesMemberAndToolCallID(t *testing.T) {
 	assert.True(t, strings.HasPrefix(a, "perm_"))
 	assert.Equal(t, "call_write_perm_1", permissionCardToolCallID(a), "underscores inside the tool call id survive")
 	assert.Equal(t, "", permissionCardToolCallID("not-a-perm-card"))
+}
+
+// 后端能认出自己的参数时，审批卡显示规范后的工具名和命令，而不是标题猜出来的
+// 名字和一段原始 JSON（agy 的命令标题就是命令本身，会被猜成别的工具）。
+func TestRequestPermission_CardUsesCanonicalToolInput(t *testing.T) {
+	c, _ := newPermissionTestClient("sid-canonical")
+	defer cardreq.Default().ResetForTest()
+	restore := LookupACPBehaviorFn
+	t.Cleanup(func() { LookupACPBehaviorFn = restore })
+	LookupACPBehaviorFn = func(string) *ACPBehavior {
+		return &ACPBehavior{CanonicalToolInput: func(raw json.RawMessage) (string, json.RawMessage, bool) {
+			assert.JSONEq(t, `{"CommandLine":"Write-Output hi"}`, string(raw))
+			return "Bash", json.RawMessage(`{"command":"Write-Output hi"}`), true
+		}}
+	}
+	c.connRef.agent = &model.Agent{ID: "a", Backend: "canonical-test"}
+
+	req := permissionRequest(acp.PermissionOption{Name: "Allow", Kind: acp.PermissionOptionKindAllowOnce, OptionId: "allow"})
+	req.ToolCall.Title = acptest.Patch("Write-Output hi")
+	req.ToolCall.RawInput = acptest.PatchRaw(map[string]any{"CommandLine": "Write-Output hi"})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = c.RequestPermission(ctx, req)
+	}()
+	card := waitPermissionCard(t, "sid-canonical")
+	assert.Equal(t, "Bash", card.Data["title"])
+	assert.Equal(t, "Write-Output hi", card.Data["detail"])
+	cancel()
+	<-done
 }
