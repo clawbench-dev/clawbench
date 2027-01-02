@@ -152,7 +152,7 @@ import { WINDOW_KINDS, formatPercent, windowStatus, worstStatus } from '@/utils/
 const { t } = useI18n()
 const { resources, startPolling, stopPolling } = useSystemResources()
 const { selected: monitorSelected, loaded: monitorsLoaded, load: loadMonitors } = useUsageMonitors()
-const { isWideScreen } = useWideScreenLayout()
+const { hasHeaderUsageSpace } = useWideScreenLayout()
 
 onMounted(() => {
     void loadMonitors()
@@ -163,10 +163,11 @@ const props = defineProps({
     wsStatus: { type: String, default: 'connected' },
 })
 
-// Wide screens have the header capsule, so repeating the monitor here would show
-// the same numbers twice on one screen. Phones have no capsule.
+// When the header has room for the standalone usage capsule, repeating the
+// monitor here would show the same numbers twice. Only the narrow layout (where
+// the header cannot fit it) keeps the monitor in this panel.
 const showUsageMonitor = computed(
-    () => !isWideScreen.value && monitorsLoaded.value,
+    () => !hasHeaderUsageSpace.value && monitorsLoaded.value,
 )
 
 const monitorState = computed(() => {

@@ -17,7 +17,9 @@ import {
   setLeftCollapsed,
   setChatCollapsed,
   computeIsWideScreen,
+  computeHasHeaderUsageSpace,
   WIDE_SCREEN_MIN_WIDTH,
+  HEADER_USAGE_MIN_WIDTH,
   isChatPanelVisible,
 } from '@/composables/useWideScreenLayout'
 import { dockTabIdsInDefaultOrder, isDockTabId, type DockTabId } from '@/composables/dockTabs'
@@ -816,5 +818,23 @@ describe('useWideScreenLayout — layout memory scope', () => {
     setLayoutScopeMode('global')
     await nextTick()
     expect(localStorage.getItem(PANEL_KEY_PREFIX + 'left-tab')).toBeNull()
+  })
+})
+
+describe('computeHasHeaderUsageSpace', () => {
+  it('shows the header capsule on tablets even when two columns do not fit', () => {
+    expect(computeHasHeaderUsageSpace(744, 1)).toBe(true)
+    expect(computeIsWideScreen(744, 1)).toBe(false)
+    expect(computeHasHeaderUsageSpace(HEADER_USAGE_MIN_WIDTH, 1)).toBe(true)
+  })
+
+  it('collapses into the resources panel when the header is too narrow', () => {
+    expect(computeHasHeaderUsageSpace(HEADER_USAGE_MIN_WIDTH - 1, 1)).toBe(false)
+    expect(computeHasHeaderUsageSpace(430, 1)).toBe(false)
+  })
+
+  it('accounts for UI scale', () => {
+    expect(computeHasHeaderUsageSpace(660, 1.25)).toBe(false)
+    expect(computeHasHeaderUsageSpace(800, 1.25)).toBe(true)
   })
 })

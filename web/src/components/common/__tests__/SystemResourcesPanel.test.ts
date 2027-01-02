@@ -23,10 +23,11 @@ vi.mock('@/composables/useSystemResources', () => ({
   }),
 }))
 
-const mockIsWideScreen = ref(false)
+const mockHasHeaderUsageSpace = ref(false)
 vi.mock('@/composables/useWideScreenLayout', () => ({
   useWideScreenLayout: () => ({
-    isWideScreen: mockIsWideScreen,
+    isWideScreen: ref(false),
+    hasHeaderUsageSpace: mockHasHeaderUsageSpace,
     leftTab: ref('chat'),
     activePane: ref('chat'),
   }),
@@ -74,7 +75,7 @@ describe('SystemResourcesPanel', () => {
       load: { load1: 1.5, load5: 1.2, load15: 1.0 },
       errors: null,
     }
-    mockIsWideScreen.value = false
+    mockHasHeaderUsageSpace.value = false
     mockLoaded.value = true
     mockSelected.value = null
   })
@@ -86,14 +87,14 @@ describe('SystemResourcesPanel', () => {
     expect(wrapper.text()).toContain('45.2%')
   })
 
-  it('hides the usage row on wide screens (the header capsule owns it)', () => {
-    mockIsWideScreen.value = true
+  it('hides the usage row when the header can show the capsule', () => {
+    mockHasHeaderUsageSpace.value = true
     mockSelected.value = { id: 1, name: 'Claude Code', provider: 'claude', snapshot: null }
     const wrapper = mountPanel()
     expect(wrapper.find('.usage-row').exists()).toBe(false)
   })
 
-  it('shows all three usage windows on narrow screens', () => {
+  it('shows all three usage windows when the header has no room', () => {
     mockSelected.value = {
       id: 1, name: 'Claude Code', provider: 'claude',
       snapshot: {

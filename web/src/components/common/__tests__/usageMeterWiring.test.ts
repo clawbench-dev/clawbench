@@ -20,8 +20,8 @@ describe('usage monitor — first-paint dependency guard', () => {
 })
 
 describe('usage monitor — capsule wiring', () => {
-  it('the capsule is gated on isWideScreen and loaded monitors', () => {
-    expect(header).toMatch(/const showUsageMeter = computed\(\(\) => isWideScreen\.value && usageMonitors\.loaded\.value\)/)
+  it('the capsule is gated on header space and loaded monitors', () => {
+    expect(header).toMatch(/const showUsageMeter = computed\(\(\) => hasHeaderUsageSpace\.value && usageMonitors\.loaded\.value\)/)
     expect(header).toMatch(/v-if="showUsageMeter"/)
     expect(header).toMatch(/'header--has-meter': showUsageMeter/)
   })

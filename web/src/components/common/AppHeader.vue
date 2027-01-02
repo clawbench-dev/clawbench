@@ -64,9 +64,9 @@
     />
     <ShortcutTipsDialog :open="shortcutTipsOpen" @close="shortcutTipsOpen = false" />
 
-    <!-- Usage meter capsule. Wide screens only: the header is a desktop
-         surface, and on a phone the same numbers live at the end of the
-         system-resources popover (SystemResourcesPanel).
+    <!-- Usage meter capsule. Shown in the header whenever it has room (tablets
+         and desktop); only when the viewport is too narrow does the same data
+         move into the system-resources popover (SystemResourcesPanel).
          Sits after the tips ticker so it lands in the right-hand control
          cluster, immediately left of the theme button. It carries the
          margin-left:auto that used to sit on the theme button — with both set,
@@ -371,13 +371,13 @@ const {
 const { resources, startBackgroundPolling, stopBackgroundPolling } = useSystemResources()
 const usageMonitors = useUsageMonitors()
 const switchTab = inject<(tab: string) => void>('switchTab')
-const { isWideScreen, leftTab, activePane } = useWideScreenLayout()
+const { isWideScreen, hasHeaderUsageSpace, leftTab, activePane } = useWideScreenLayout()
 // Single source for "is the capsule in the header" — the template gate and the
 // `header--has-meter` class (which moves the auto margin onto the capsule, see
 // the style block) must never disagree: a class without the element leaves the
 // theme button unpushed, and an element without the class leaves the capsule
 // stranded next to the project badge.
-const showUsageMeter = computed(() => isWideScreen.value && usageMonitors.loaded.value)
+const showUsageMeter = computed(() => hasHeaderUsageSpace.value && usageMonitors.loaded.value)
 const activeTab = inject<Ref<string>>('activeTab', ref('chat'))
 const shortcutContext = computed<ShortcutContext>(() =>
   resolveShortcutContext({
