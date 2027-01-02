@@ -4,12 +4,12 @@
   <div class="wf-node" :class="[`is-${status || 'idle'}`, { 'is-selected': selected, 'has-error': hasError, 'wf-running-surface': status === 'running', 'wf-waiting-surface': isWaiting }]">
     <i v-if="status === 'running'" class="wf-running-sheen" aria-hidden="true"></i>
     <div class="wf-node-head">
-      <AgentIcon v-if="data.agentId" class="wf-node-agent-icon" :backend="backendOf(data.agentId)" :name="agentNameOf(data.agentId)" :avatar="avatarOf(data.agentId)" size="sm" />
       <span class="wf-node-name">{{ data.name || t('workflow.node.untitled') }}</span>
       <span v-if="hasError" class="wf-node-error" :title="errorMessage">!</span>
     </div>
     <div class="wf-node-meta">
       <span class="wf-node-agent">
+        <AgentIcon v-if="data.agentId" class="wf-node-agent-icon" :backend="backendOf(data.agentId)" :name="agentNameOf(data.agentId)" :avatar="avatarOf(data.agentId)" size="sm" />
         <span class="wf-node-agent-name">{{ data.agentId ? agentNameOf(data.agentId) : t('workflow.node.noAgent') }}</span>
       </span>
       <span v-if="status && status !== 'pending'" class="wf-node-status" :data-tone="runStatusTone(status)">
@@ -124,19 +124,13 @@ function avatarOf(id: string) {
   min-width: 0;
 }
 
-.wf-node-head .wf-node-agent-icon {
-  /* 专家图标跟节点名同字号（1em），不再比标题大一号。
-     选择器写成两级，压过 AgentIcon 自己的 .agent-icon--sm 尺寸档。 */
-  --ai-size: 1em;
-  flex: none;
-}
-
 .wf-node-name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
 }
 
@@ -167,13 +161,20 @@ function avatarOf(id: string) {
   align-items: center;
   gap: 4px;
   min-width: 0;
+  font-size: var(--font-size-2xs);
+}
+
+.wf-node-agent .wf-node-agent-icon {
+  /* 专家图标与专家名同字号（1em），整行比节点名小一档。
+     选择器写成两级，压过 AgentIcon 自己的 .agent-icon--sm 尺寸档。 */
+  --ai-size: 1em;
+  flex: none;
 }
 
 .wf-node-agent-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--font-size-2xs);
   color: var(--text-hint);
 }
 
