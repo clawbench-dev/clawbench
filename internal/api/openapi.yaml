@@ -11144,11 +11144,44 @@ paths:
                 platform:
                   type: string
                   description: 平台（electron / android / harmonyos / web），可选
+                mode:
+                  type: string
+                  enum: [client, server]
+                  description: 浏览器网络模式（client 请求从设备发出 / server 经隧道从服务端发出），可选
       responses:
         "200":
           description: 已认领
         "400":
           description: 缺少 client_id
+
+  /api/browser/mode:
+    post:
+      tags: [Browser]
+      summary: 报告浏览器网络模式
+      description: |
+        浏览器页签的网络模式变了（用户在「更多」菜单里切换开关）。只记下来
+        给 `browser_clients` 清单与自动切模式的判断用，不推送任何东西。
+      operationId: browserMode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_id, mode]
+              properties:
+                client_id:
+                  type: string
+                  description: 设备 client_id
+                mode:
+                  type: string
+                  enum: [client, server]
+                  description: 网络模式
+      responses:
+        "200":
+          description: 已记录
+        "400":
+          description: 缺少 client_id 或 mode 不合法
 
   /api/browser/release:
     post:
@@ -11208,6 +11241,9 @@ paths:
                           type: string
                         tab_open:
                           type: boolean
+                        mode:
+                          type: string
+                          description: 网络模式（client / server；老壳没报过时为空）
 
   /api/browser/clients:
     get:

@@ -320,6 +320,9 @@ contextBridge.exposeInMainWorld('ClawBenchNative', {
   // 「清除浏览数据」：清掉浏览器分区自己的 Cookie / 存储 / 缓存（主进程做，
   // 渲染层拿不到 session）。只清那个分区，不碰应用自己的登录态。
   browserClearData: () => ipcRenderer.invoke('native:browser-clear-data') as Promise<boolean>,
+  // 浏览器的网络模式：'client' 直连 / 'server' 经服务端转发（主进程设分区代理）。
+  browserNetworkMode: (mode: 'client' | 'server') =>
+    ipcRenderer.invoke('native:browser-network-mode', { mode }) as Promise<boolean>,
   // The desktop shell DOES have a splash overlay (a native WebContentsView
   // floating above the app while it connects and boots — see main/splash.ts).
   // App.vue already calls this on every initialization exit path, so wiring it

@@ -79,6 +79,31 @@ func TestServeClaim_SecondClientDoesNotTakeOver(t *testing.T) {
 	require.Len(t, clients, 2, "多台设备可以同时开着浏览器页签")
 }
 
+// TestServeMode：/api/browser/mode 记下这台设备的网络模式；非法值 400。
+func TestServeMode(t *testing.T) {
+	b, _ := withBroker(t)
+	b.Claim("dev-1", "laptop", "electron")
+
+	rec := httptest.NewRecorder()
+	serveMode(rec, postJSON("/api/browser/mode", `{"client_id":"dev-1","mode":"server"}`))
+	require.Equal(t, http.StatusOK, rec.Code)
+	clients := b.Clients()
+	require.Len(t, clients, 1)
+	assert.Equal(t, ModeServer, clients[0].Mode)
+
+	// 认领时带的 mode 也生效（老壳不带就保留上次记下的）。
+	rec = httptest.NewRecorder()
+	serveClaim(rec, postJSON("/api/browser/claim", `{"client_id":"dev-1","mode":"client"}`))
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, ModeClient, b.Clients()[0].Mode)
+
+	for _, body := range []string{`{"client_id":"dev-1","mode":"sideways"}`, `{"client_id":"dev-1"}`, `{"mode":"server"}`} {
+		rec = httptest.NewRecorder()
+		serveMode(rec, postJSON("/api/browser/mode", body))
+		assert.Equal(t, http.StatusBadRequest, rec.Code, body)
+	}
+}
+
 func TestServeClaim_RejectsMissingClientID(t *testing.T) {
 	withBroker(t)
 	rec := httptest.NewRecorder()
@@ -271,7 +296,7 @@ func TestServeExec_RejectsGet(t *testing.T) {
 	assert.Equal(t, http.StatusMethodNotAllowed, rec.Code)
 }
 
-// MountRoutes 必须把 7 条接口都挂上（少挂一条就等于「功能开着但那条 404」）。
+// MountRoutes 必须把 8 条接口都挂上（少挂一条就等于「功能开着但那条 404」）。
 func TestMountRoutes_DeclaresEveryEndpoint(t *testing.T) {
 	var paths []string
 	MountRoutes(plugins.Mount{Auth: func(pattern string, _ http.HandlerFunc) {
@@ -279,6 +304,7 @@ func TestMountRoutes_DeclaresEveryEndpoint(t *testing.T) {
 	}})
 	assert.Equal(t, []string{
 		"/api/browser/claim",
+		"/api/browser/mode",
 		"/api/browser/release",
 		"/api/browser/state",
 		"/api/browser/clients",

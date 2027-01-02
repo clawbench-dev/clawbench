@@ -29,6 +29,8 @@ import {
 import { contextMenuLabels } from './contextMenu'
 import { resolveNativeLanguage } from './labels'
 import { record } from './clientLog'
+import { getStore } from './store'
+import { setBrowserNetworkMode } from './browserProxy'
 
 const TAG = 'Browser'
 
@@ -75,6 +77,16 @@ export function installBrowserPartitionRules(): void {
       record('W', TAG, `clear data failed: ${String(err)}`)
       return false
     }
+  })
+
+  // 「服务端模式」：把浏览器分区切到服务端转发 / 客户端直连。渲染层拿不到
+  // session，代理只能由主进程设（见 browserProxy.ts）。
+  ipcMain.handle('native:browser-network-mode', async (_e, req: { mode?: string }) => {
+    // 只认这两个值：非法值不能静默当成 client 把用户切回直连。
+    const mode = req?.mode
+    if (mode !== 'server' && mode !== 'client') return false
+    const serverUrl = String(getStore().get('serverUrl') || '')
+    return setBrowserNetworkMode(mode, serverUrl)
   })
 
   // Only http/https. This runs for every request in the partition, including

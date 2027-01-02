@@ -136,6 +136,11 @@ export interface ClawBenchNative {
    * 可选：老壳没有它时前端只清本机的历史。
    */
   browserClearData?(): Promise<boolean>
+  /**
+   * 浏览器的网络模式：'client' 直连 / 'server' 经服务端转发（主进程设浏览器
+   * 分区的代理）。可选：老壳没有它时前端把模式开关禁用。
+   */
+  browserNetworkMode?(mode: 'client' | 'server'): Promise<boolean>
   /** Whether this client can inject input at all. */
   remoteControlSupported?(): Promise<boolean> | boolean
   /**

@@ -350,6 +350,8 @@ var toolMetas = map[string]toolMeta{
 	// 处理：它不导航也不点击。
 	"browser_clients":    {Label: "列出能跑浏览器的客户端", Group: GroupBrowser, ReadOnly: true},
 	"browser_use_client": {Label: "选定浏览器用哪个客户端", Group: GroupBrowser},
+	// 切网络模式：会改主进程的代理设置并刷新页面，不是只读。
+	"browser_set_mode":   {Label: "切换浏览器网络模式（客户端/服务端）", Group: GroupBrowser},
 	"browser_navigate":   {Label: "在浏览器里打开网址", Group: GroupBrowser},
 	"browser_back":       {Label: "浏览器后退一页", Group: GroupBrowser},
 	"browser_snapshot":   {Label: "查看浏览器当前页面", Group: GroupBrowser, ReadOnly: true},

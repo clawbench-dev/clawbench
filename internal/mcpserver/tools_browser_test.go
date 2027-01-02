@@ -145,6 +145,7 @@ func TestBrowserToolsForwardCommandAndArgs(t *testing.T) {
 		{tool: "browser_cookies", params: map[string]any{"domain": "example.com"}, wantName: "cookies", wantArgs: map[string]any{"domain": "example.com"}},
 		{tool: "browser_network_requests", wantName: "network_requests", wantNoArg: true},
 		{tool: "browser_network_request", params: map[string]any{"index": float64(2)}, wantName: "network_request", wantArgs: map[string]any{"index": float64(2)}},
+		{tool: "browser_set_mode", params: map[string]any{"mode": "server"}, wantName: "set_mode", wantArgs: map[string]any{"mode": "server"}},
 	}
 
 	for _, tc := range cases {
@@ -210,8 +211,8 @@ func TestBrowserNavigateLoopbackFailureExplainsClientMachine(t *testing.T) {
 		require.True(t, res.IsError, u)
 		body, _ := json.Marshal(res.Content)
 		require.Contains(t, string(body), "ERR_CONNECTION_REFUSED", u)
-		require.Contains(t, string(body), "用户客户端", u)
-		require.Contains(t, string(body), "Playwright", u)
+		require.Contains(t, string(body), "服务端模式", u)
+		require.Contains(t, string(body), "端口映射", u)
 	}
 
 	// 非回环地址不补提示：那与「浏览器在客户端」无关，原样转达。
@@ -223,7 +224,7 @@ func TestBrowserNavigateLoopbackFailureExplainsClientMachine(t *testing.T) {
 	require.True(t, res.IsError)
 	body, _ := json.Marshal(res.Content)
 	require.Contains(t, string(body), "ERR_CONNECTION_REFUSED")
-	require.NotContains(t, string(body), "用户客户端")
+	require.NotContains(t, string(body), "服务端模式")
 }
 
 // TestBrowserNavigateDescriptionSteersVerificationAway 钉住 browser_navigate
@@ -237,7 +238,7 @@ func TestBrowserNavigateDescriptionSteersVerificationAway(t *testing.T) {
 	}
 	require.Contains(t, desc, "SHOW a page to the user")
 	require.Contains(t, desc, "Playwright")
-	require.Contains(t, desc, "port mapping")
+	require.Contains(t, desc, "server mode")
 }
 
 // TestBrowserClientToolsHitTheirOwnEndpoints 两个多客户端工具走的是各自的

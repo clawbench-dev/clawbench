@@ -32,6 +32,7 @@ import (
 	_ "clawbench/internal/ai/backends/all"
 	"clawbench/internal/apphost"
 	"clawbench/internal/bootmigrate"
+	"clawbench/internal/browserproxy"
 	"clawbench/internal/cardreq"
 	"clawbench/internal/cfgmigrate"
 	"clawbench/internal/cfgwrite"
@@ -2348,6 +2349,10 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		// not at the HTTP drain timeout: a shutdown must not leave a request
 		// hanging on a device channel that is about to die with the process.
 		deviceaccess.DefaultBroker().Close()
+		// Same for the browser tunnel hub: close every live tunnel so a
+		// shutdown does not leave target sockets (and their pump goroutines)
+		// hanging while the process is going away.
+		browserproxy.Default().Close()
 		// Release the embedded meeting TCP relay listener as well: it is
 		// normally bound only while a meeting is in progress, but a restart
 		// while one is running must not leave the port held by the outgoing

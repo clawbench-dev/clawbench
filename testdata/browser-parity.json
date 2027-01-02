@@ -39,11 +39,11 @@
     { "id": "menu-tabs", "name": "菜单：标签切换器入口", "desktop": "data-action=\"menu-tabs\"", "android": "android:id=\"@+id/miSwitcher\"" },
     { "id": "menu-find", "name": "菜单：页内查找", "desktop": "data-action=\"menu-find\"", "android": "android:id=\"@+id/miFind\"" },
     { "id": "menu-clear-data", "name": "菜单：清除浏览数据", "desktop": "data-action=\"menu-clear-data\"", "android": "android:id=\"@+id/miClear\"" },
-    { "id": "copy-link", "name": "复制当前页链接", "desktop": "data-action=\"menu-copy-link\"", "android": "android:id=\"@+id/btnOverlayCopy\"" },
-    { "id": "loopback-offer", "name": "本机地址提示横幅（要不要建端口映射）", "desktop": "data-role=\"browser-loopback-offer\"", "android": "android:id=\"@+id/loopbackOfferBanner\"" }
+    { "id": "copy-link", "name": "复制当前页链接", "desktop": "data-action=\"menu-copy-link\"", "android": "android:id=\"@+id/btnOverlayCopy\"" }
   ],
   "desktopOnly": [
     { "id": "find-shortcut", "name": "Ctrl+F 打开页内查找", "anchor": "onPanelKeydown", "reason": "桌面有键盘；安卓从菜单里的「页内查找」进（两端都有该功能）" },
+    { "id": "network-mode", "name": "网络模式切换（客户端 / 服务端）", "anchor": "data-action=\"menu-network-mode\"", "reason": "服务端模式靠给浏览器分区设代理实现，安卓 WebView 没有单页签代理接口（ProxyController 是全 App 生效的），第一版只桌面端支持" },
     { "id": "tab-strip-search", "name": "搜索标签页（菜单项）", "anchor": "data-action=\"menu-tab-search\"", "reason": "桌面的入口在「更多」菜单里（标签条上不放第二个按钮）；安卓的标签搜索在标签切换器里（switcher-search）" }
   ],
   "androidOnly": [
@@ -54,6 +54,7 @@
     { "id": "back-to-app", "name": "底部「返回主应用」", "anchor": "android:id=\"@+id/btnBackToApp\"", "reason": "安卓独立页面回主应用的入口；桌面端切左栏页签即可" },
     { "id": "tab-count", "name": "工具条标签数方框", "anchor": "android:id=\"@+id/btnTabs\"", "reason": "安卓工具条上的标签切换器入口（与菜单里那项同功能）；桌面端标签条常驻，不需要数字入口" },
     { "id": "pull-to-refresh", "name": "下拉刷新", "anchor": "android:id=\"@+id/swipeRefreshLayout\"", "reason": "触屏手势刷新；桌面端用工具条刷新键" },
-    { "id": "tunnel-wait-overlay", "name": "本机映射端口等隧道", "anchor": "android:id=\"@+id/tunnelWaitingOverlay\"", "reason": "安卓本机端口要等手机上的隧道监听起来；只有端口在映射表里才会出现，判据见 BrowserTunnelGateTest" }
+    { "id": "tunnel-wait-overlay", "name": "本机映射端口等隧道", "anchor": "android:id=\"@+id/tunnelWaitingOverlay\"", "reason": "安卓本机端口要等手机上的隧道监听起来；只有端口在映射表里才会出现，判据见 BrowserTunnelGateTest" },
+    { "id": "loopback-offer", "name": "本机地址提示横幅（要不要建端口映射）", "anchor": "android:id=\"@+id/loopbackOfferBanner\"", "reason": "安卓没有服务端模式，这条横幅是它唯一能看服务端 localhost 的路；桌面端已有服务端模式，横幅与自动改写已整块删除" }
   ]
 }

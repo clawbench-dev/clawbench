@@ -132,13 +132,16 @@ func browserExec(ctx context.Context, gw *Gateway, name string, args any) (brows
 // （127.0.0.1 / localhost），可浏览器在用户客户端里跑，那个地址是用户这台
 // 机器的，打不开。原始报错只有 ERR_CONNECTION_REFUSED，模型看不出是这么
 // 回事，会反复重试。这里只在回环地址失败时补一句，别的情况原样返回。
+//
+// 注意：回环 / 内网地址在客户端模式下会由服务端自动切到服务端模式（见
+// internal/plugin/browser 的 Exec），所以这条提示只在切换失败（比如安卓端
+// 没有服务端模式）时才会出现。
 func browserNavigateError(rawURL string, err error) error {
 	if err == nil || !isLoopbackURL(rawURL) {
 		return err
 	}
-	return fmt.Errorf("%w（提示：%s 是用户客户端那台机器的本机地址，不是服务端。"+
-		"要验证服务端上的页面，请改用 Playwright 这类跑在服务端的无头浏览器 MCP；"+
-		"若确实要让用户看到这个页面，先在端口映射面板建一条映射再用映射后的端口）", err, rawURL)
+	return fmt.Errorf("%w（提示：%s 是回环地址。桌面客户端可以在「更多」菜单里切到服务端模式，"+
+		"让请求从服务端发出；安卓端没有服务端模式，只能在端口映射面板建一条映射后再打开）", err, rawURL)
 }
 
 // isLoopbackURL 报告网址的主机是不是回环地址（127.0.0.0/8、::1、localhost）。
@@ -173,15 +176,29 @@ type browserUseClientArgs struct {
 	Client string `json:"client" jsonschema:"客户端编号（browser_clients 里列出的短编号）或名字"`
 }
 
+type browserSetModeArgs struct {
+	Mode string `json:"mode" jsonschema:"网络模式：client（请求从用户设备发出）或 server（请求经隧道从服务端发出，能访问服务端的 127.0.0.1 与内网）"`
+}
+
+// browserSetMode 切换浏览器页签的网络模式（client / server）。
+func browserSetMode(ctx context.Context, gw *Gateway, mode string) (browserExecResponse, error) {
+	var out browserExecResponse
+	err := gw.Post(ctx, "/api/browser/exec", map[string]any{
+		keyName: "set_mode",
+		keyArgs: map[string]any{"mode": mode},
+	}, &out)
+	return out, err
+}
+
 func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 	addTool(srv, &mcp.Tool{
 		Name: "browser_clients",
 		Description: "List the clients that can run the browser: short id, name (the machine's hostname / " +
-			"phone model), platform, and whether the Browser tab is open. The browser lives in the user's " +
-			"client, and several clients can be connected at once. Call this first when you need to know " +
-			"which client to drive, or to offer the user a choice (write an ask card whose options are " +
-			"these clients' names). With exactly one client connected there is nothing to choose — the " +
-			"other browser tools already go to it. Read-only.",
+			"phone model), platform, whether the Browser tab is open, and its network mode (client / " +
+			"server). The browser lives in the user's client, and several clients can be connected at " +
+			"once. Call this first when you need to know which client to drive, or to offer the user a " +
+			"choice (write an ask card whose options are these clients' names). With exactly one client " +
+			"connected there is nothing to choose — the other browser tools already go to it. Read-only.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ browserEmptyArgs) (*mcp.CallToolResult, any, error) {
 		out, err := browserClients(ctx, gw)
 		if err != nil {
@@ -208,20 +225,39 @@ func toolsBrowser(srv *mcp.Server, gw *Gateway) {
 	})
 
 	addTool(srv, &mcp.Tool{
+		Name: "browser_set_mode",
+		Description: "Switch the browser tab's network mode. 'client': requests leave from the user's device " +
+			"(127.0.0.1 is that device). 'server': requests leave from the server through a tunnel " +
+			"(127.0.0.1 and the server's private network are reachable; all traffic goes over the " +
+			"server's bandwidth). The page reloads when the mode changes. Only the desktop client " +
+			"supports server mode. browser_navigate already switches to server mode automatically " +
+			"for loopback / private-network addresses — call this only when you want to switch for " +
+			"some other reason (e.g. an internal hostname the user asks you to open).",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserSetModeArgs) (*mcp.CallToolResult, any, error) {
+		out, err := browserSetMode(ctx, gw, args.Mode)
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := textResult(map[string]any{keyText: out.Text})
+		return res, nil, err
+	})
+
+	addTool(srv, &mcp.Tool{
 		Name: "browser_navigate",
 		Description: "Open a URL in the user's browser tab and return the page snapshot. " +
-			"Use this to SHOW a page to the user in their own browser, not to verify a page you are " +
-			"developing: the browser runs in the user's client, so a page served on the server is not " +
-			"reachable from here without a port mapping — to check layout, click through a flow or take a " +
-			"screenshot of a page you are building, use a headless browser MCP (Playwright, agent-browser) " +
-			"which runs on the server and reaches 127.0.0.1 directly. " +
+			"Use this to SHOW a page to the user in their own browser. " +
+			"The browser has two network modes: client mode (requests leave from the user's device; " +
+			"127.0.0.1 is that device) and server mode (requests leave from the server through a tunnel; " +
+			"127.0.0.1 and the server's private network are reachable). Navigating to a loopback or " +
+			"private-network address while the client is in client mode switches it to server mode " +
+			"automatically (the page reloads, the returned text says so). Public addresses never " +
+			"change the user's mode. To check layout / click through a flow of a page you are building, " +
+			"a headless browser MCP (Playwright, agent-browser) running on the server is still the " +
+			"better fit — it does not disturb the user's tab. " +
 			"If the target client has no Browser tab open the server " +
 			"asks it to open one automatically (so the user sees the page). Which client is the target: " +
 			"the one browser_use_client picked for this conversation, or the only connected one. It only " +
-			"fails when no client is connected at all. Only http and https are allowed. " +
-			"The URL is opened as-is in the client: 127.0.0.1 / localhost refers to the user's own machine, " +
-			"so a service that only listens on the server is not reachable this way until the user adds a " +
-			"port mapping for it in the port mapping panel (there is no automatic mapping).",
+			"fails when no client is connected at all. Only http and https are allowed.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args browserNavigateArgs) (*mcp.CallToolResult, any, error) {
 		out, err := browserExec(ctx, gw, "navigate", map[string]any{"url": args.URL})
 		if err != nil {

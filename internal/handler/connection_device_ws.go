@@ -1,17 +1,21 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"clawbench/internal/browserproxy"
 	"clawbench/internal/deviceaccess"
 	"clawbench/internal/middleware"
+	"clawbench/internal/model"
 	"clawbench/internal/portregistry"
 
 	"github.com/coder/websocket"
@@ -91,6 +95,10 @@ func handleDeviceInboundOpen(deviceID string, frame deviceWSStreamFrame, write f
 // letting a stale connection answer them.
 func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,gocyclo // many independent branches; splitting would obscure the flow
 	var device deviceaccess.Device
+	// viaLogin 表示这条连接是用登录会话 + local_id 认证的（原生客户端）。
+	// 独立桥接器是用配对码换的 Bearer 凭据，而且 Kind 是配对时自报的——不能
+	// 靠 device.Kind 判断，否则自报 kind:"native" 就能拿到服务端出口。
+	viaLogin := false
 	parts := strings.Fields(r.Header.Get("Authorization"))
 	bearer := len(parts) == 2 && strings.EqualFold(parts[0], "Bearer")
 	switch {
@@ -128,6 +136,7 @@ func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) { //nolint:
 				}
 			}
 		}
+		viaLogin = true
 		d, err := deviceaccess.EnsureNativeDevice(strings.TrimSpace(q.Get("local_id")), q.Get("name"), q.Get("platform"), caps)
 		if errors.Is(err, deviceaccess.ErrInvalid) {
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidInput")
@@ -205,6 +214,10 @@ func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) { //nolint:
 	// but a stream still gets "device does not support streams".
 	session := deviceaccess.DefaultBroker().AttachWithStreamSender(device.ID, device.Generation, send, streamSend)
 	defer deviceaccess.DefaultBroker().Detach(session)
+	// 这次连接建的全部浏览器隧道随它收场（按连接键，不按 device.ID：重连时
+	// 旧连接的清理不能关掉新连接刚开的隧道）。
+	connKey := fmt.Sprintf("%s#%d", device.ID, time.Now().UnixNano())
+	defer browserproxy.Default().CloseOwner(connKey)
 
 	// A superseded connection, a revoked device, or broker shutdown closes the
 	// session; close the socket too so the device reconnects/re-authenticates
@@ -244,6 +257,32 @@ func ServeConnectionDeviceWS(w http.ResponseWriter, r *http.Request) { //nolint:
 		}
 		if typ != websocket.MessageText {
 			continue
+		}
+		// 浏览器隧道帧（browser_tunnel_*）：只有原生客户端（登录会话 + local_id）
+		// 能开——独立桥接器是用配对码登记的，不该能拿用户的服务端当出口。
+		// 先看前缀再反序列化：命令帧与 stream 帧不必白解一遍。
+		if bytes.Contains(data, []byte("browser_tunnel_")) {
+			var tunnel browserproxy.Frame
+			if jErr := json.Unmarshal(data, &tunnel); jErr == nil && strings.HasPrefix(tunnel.Type, "browser_tunnel_") {
+				allowed := viaLogin && model.ConfigInstance.Browser.Enabled
+				switch tunnel.Type {
+				case browserproxy.FrameOpen:
+					if !allowed {
+						writeFrame(browserproxy.Frame{Type: browserproxy.FrameReady, TunnelID: tunnel.TunnelID, OK: false, Error: "browser tunnels are only for logged-in native clients with the browser feature on"})
+						break
+					}
+					browserproxy.Default().Open(device.ID, connKey, tunnel.TunnelID, tunnel.Host, tunnel.Port, func(f browserproxy.Frame) bool {
+						return writeFrame(f)
+					})
+				case browserproxy.FrameData:
+					browserproxy.Default().Deliver(device.ID, tunnel.TunnelID, tunnel.Data)
+				case browserproxy.FrameClose:
+					browserproxy.Default().CloseFromDevice(device.ID, tunnel.TunnelID)
+				case browserproxy.FrameCredit:
+					browserproxy.Default().ApplyCredit(device.ID, tunnel.TunnelID, tunnel.Bytes)
+				}
+				continue
+			}
 		}
 		// One read loop handles both kinds of device → server frames: a command
 		// answer (probe/scan) or a stream frame. The two are told apart by the
