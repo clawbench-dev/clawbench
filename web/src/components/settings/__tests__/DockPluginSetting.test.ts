@@ -192,7 +192,7 @@ describe('DockPluginSetting', () => {
     // The page scrolls to the hit by this attribute (see SettingsPage).
     expect(hit.attributes('data-settings-key')).toBe('webdav')
     // Presets are not rows: a filtered page must not show them.
-    expect(wrapper.find('.preset-grid').exists()).toBe(false)
+    expect(wrapper.find('.preset-list').exists()).toBe(false)
     // No drag handles either — reordering a subset would collapse the rest.
     expect(wrapper.find('.plugin-drag-handle:not(.plugin-drag-handle--placeholder)').exists()).toBe(false)
   })
