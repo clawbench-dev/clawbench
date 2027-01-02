@@ -876,7 +876,7 @@ import { useGroupMembers } from '@/composables/useGroupMembers'
 import { setGroupCruise, setGroupParallelDefault } from '@/composables/useGroupChat'
 import { resetUsageStats } from '@/composables/useUsageStats'
 import { resetGitStats } from '@/composables/useGitCodeStats'
-import { useSessionIdentity, registerSessionDrawerRef, registerOpenSessionTabOverride, registerGroupRosterRefresh, resetIdentity, applyCruiseAutoApproveDefault } from './composables/useSessionIdentity.ts'
+import { useSessionIdentity, registerSessionDrawerRef, registerOpenSessionTabOverride, registerGroupRosterRefresh, resetIdentity, applyCruiseAutoApproveDefault, registerChatPanelRevealer } from './composables/useSessionIdentity.ts'
 import { useSessionSidebar } from './composables/useSessionSidebar.ts'
 import type { SessionSearchResult } from './composables/useSessionSearch'
 import { loadSessionsOnce, resetChatSessionState, switching } from './composables/useChatSession.ts'
@@ -3246,6 +3246,9 @@ const quoteQuestion = useQuoteQuestion()
 // the handler is injected here once. Same pattern as `setOpenSessionHandler`.
 const chatBridge = useChatBridge()
 setChatRevealHandler(() => switchTab('chat'))
+// 会话身份层在聊天面板还没挂载时要靠它把聊天页签切出来（面板懒挂载，切过去
+// 才会挂载并注册会话动作的真实实现）。同 setChatRevealHandler 一个写法。
+registerChatPanelRevealer(() => switchTab('chat'))
 
 // Quote bar commits. The bar emits `(text, { pickTarget })`; `pickTarget` is
 // set by the long-press gesture ("send this to another conversation"), so it

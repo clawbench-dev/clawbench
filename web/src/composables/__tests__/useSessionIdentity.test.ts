@@ -80,7 +80,7 @@ vi.mock('@/utils/chatSessionUtils', () => ({
     parseMessages: vi.fn().mockReturnValue([]),
 }))
 
-import { useSessionIdentity, registerSessionActions, initSessionFromAPI, resetIdentity, clearSessionIdentity, updateModeState, updateAvailableModes, clearModeState, updateCommandState, clearCommandState, updateThinkingEffortState, updateAvailableThinkingEfforts, clearThinkingEffortState, updateUsageState, clearUsageState, clearAllUsageState, clearUsageStateById, toggleAutoApprove, applyCruiseAutoApproveDefault, getSessionId, registerSessionDrawerRef, registerOpenSessionTabOverride, reconcileRunningSessions, reconcileModelSelection, reconcileThinkingEffort, renameSession, renameSessionById } from '@/composables/useSessionIdentity'
+import { useSessionIdentity, registerSessionActions, registerChatPanelRevealer, initSessionFromAPI, resetIdentity, clearSessionIdentity, updateModeState, updateAvailableModes, clearModeState, updateCommandState, clearCommandState, updateThinkingEffortState, updateAvailableThinkingEfforts, clearThinkingEffortState, updateUsageState, clearUsageState, clearAllUsageState, clearUsageStateById, toggleAutoApprove, applyCruiseAutoApproveDefault, getSessionId, registerSessionDrawerRef, registerOpenSessionTabOverride, reconcileRunningSessions, reconcileModelSelection, reconcileThinkingEffort, renameSession, renameSessionById } from '@/composables/useSessionIdentity'
 import { recordRecentSession } from '@/composables/useRecentSession'
 import { store } from '@/stores/app'
 import { useChatContext } from '@/composables/useChatContext'
@@ -307,6 +307,126 @@ describe('useSessionIdentity', () => {
             const identity = useSessionIdentity()
             // Should not throw
             await identity.switchSession('session-3')
+        })
+
+        // 回归：窄屏启动落在定时任务页签时，聊天面板还没挂载（TabPanel 懒挂载），
+        // 会话动作的实现一个都没注册。此时从任务执行详情点一条执行 → switchSession
+        // 以前直接 return（点了没反应）；现在要记下请求并请 App 把聊天页签切出来，
+        // 面板挂载注册实现的那一刻再补执行。
+        it('defers the switch until the chat panel registers, and reveals the panel', async () => {
+            resetIdentity()
+            const reveal = vi.fn()
+            registerChatPanelRevealer(reveal)
+
+            const identity = useSessionIdentity()
+            await identity.switchSession('session-9', undefined, { includeArchived: true })
+
+            expect(reveal).toHaveBeenCalledTimes(1)
+
+            const mockSwitch = vi.fn().mockResolvedValue(undefined)
+            registerSessionActions({
+                switchSession: mockSwitch,
+                createSession: vi.fn(),
+                archiveSession: vi.fn(),
+                sendMessage: vi.fn(),
+                openChatPanel: vi.fn(),
+                continueFromExecution: vi.fn().mockResolvedValue(true),
+                checkContinueSession: vi.fn().mockResolvedValue({ exists: false, sessionId: '' }),
+            })
+
+            expect(mockSwitch).toHaveBeenCalledWith('session-9', undefined, { includeArchived: true })
+        })
+
+        it('keeps only the last deferred switch when the panel is not mounted yet', async () => {
+            resetIdentity()
+            registerChatPanelRevealer(vi.fn())
+
+            const identity = useSessionIdentity()
+            await identity.switchSession('session-a')
+            await identity.switchSession('session-b')
+
+            const mockSwitch = vi.fn().mockResolvedValue(undefined)
+            registerSessionActions({
+                switchSession: mockSwitch,
+                createSession: vi.fn(),
+                archiveSession: vi.fn(),
+                sendMessage: vi.fn(),
+                openChatPanel: vi.fn(),
+                continueFromExecution: vi.fn().mockResolvedValue(true),
+                checkContinueSession: vi.fn().mockResolvedValue({ exists: false, sessionId: '' }),
+            })
+
+            expect(mockSwitch).toHaveBeenCalledTimes(1)
+            expect(mockSwitch).toHaveBeenCalledWith('session-b', undefined, undefined)
+        })
+
+        it('does not queue a switch when nothing can reveal the panel', async () => {
+            resetIdentity()
+            registerChatPanelRevealer(null)
+
+            const identity = useSessionIdentity()
+            await identity.switchSession('session-x')
+
+            const mockSwitch = vi.fn().mockResolvedValue(undefined)
+            registerSessionActions({
+                switchSession: mockSwitch,
+                createSession: vi.fn(),
+                archiveSession: vi.fn(),
+                sendMessage: vi.fn(),
+                openChatPanel: vi.fn(),
+                continueFromExecution: vi.fn().mockResolvedValue(true),
+                checkContinueSession: vi.fn().mockResolvedValue({ exists: false, sessionId: '' }),
+            })
+
+            expect(mockSwitch).not.toHaveBeenCalled()
+        })
+
+        it('openChatPanel reveals the panel when the chat panel is not mounted', () => {
+            resetIdentity()
+            const reveal = vi.fn()
+            registerChatPanelRevealer(reveal)
+
+            const identity = useSessionIdentity()
+            identity.openChatPanel()
+
+            expect(reveal).toHaveBeenCalledTimes(1)
+        })
+
+        // 同类洞：enqueueToSession（引用条「发送到会话」的发送分支）在面板没挂载
+        // 时也直接返回 false，调用方只收起选择器、消息没发出去。现在改为先切出
+        // 聊天页签，等面板注册实现后补做这次入队。
+        it('enqueueToSession waits for the chat panel to register, then enqueues', async () => {
+            resetIdentity()
+            const reveal = vi.fn()
+            registerChatPanelRevealer(reveal)
+
+            const identity = useSessionIdentity()
+            const pending = identity.enqueueToSession('session-9', 'hi', [], 'q1')
+
+            expect(reveal).toHaveBeenCalledTimes(1)
+
+            const mockEnqueue = vi.fn().mockResolvedValue(true)
+            registerSessionActions({
+                switchSession: vi.fn(),
+                createSession: vi.fn(),
+                archiveSession: vi.fn(),
+                sendMessage: vi.fn(),
+                enqueueToSession: mockEnqueue,
+                openChatPanel: vi.fn(),
+                continueFromExecution: vi.fn().mockResolvedValue(true),
+                checkContinueSession: vi.fn().mockResolvedValue({ exists: false, sessionId: '' }),
+            })
+
+            await expect(pending).resolves.toBe(true)
+            expect(mockEnqueue).toHaveBeenCalledWith('session-9', 'hi', [], 'q1')
+        })
+
+        it('enqueueToSession returns false when nothing can reveal the panel', async () => {
+            resetIdentity()
+            registerChatPanelRevealer(null)
+
+            const identity = useSessionIdentity()
+            await expect(identity.enqueueToSession('session-9', 'hi', [])).resolves.toBe(false)
         })
     })
 

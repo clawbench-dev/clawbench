@@ -352,9 +352,14 @@ export function resetIdentity(): void {
   _createSession = null
   _archiveSession = null
   _sendMessage = null
+  _enqueueToSession = null
   _openChatPanel = null
   _continueFromExecution = null
   _checkContinueSession = null
+  _pendingSwitchSession = null
+  // 挂着的「等面板注册」的等待者放行（它们醒来后拿不到实现会自行返回 false，
+  // 不能永远挂着）。项目切换重建子树时注册会重新发生。
+  resolveSessionActionsWaiters()
   _sessionDrawerRef = null
   _openSessionTabOverride = null
   // Clean up E2E test bridge
@@ -814,6 +819,51 @@ let _archiveSession: ((sessionId: string, backend?: string) => Promise<void>) | 
 let _destroySession: ((sessionId: string) => Promise<void>) | null = null
 let _leaveGoneSession: ((goneId: string, replacementId?: string) => Promise<void>) | null = null
 let _sendMessage: ((text: string) => Promise<void>) | null = null
+
+/**
+ * 「把聊天面板切到前台」——App.vue 在 setup 时注册（切页签只有 App 能做）。
+ *
+ * 聊天面板是懒挂载的（TabPanel 的 everOpened）：窄屏启动直接落在别的页签时它
+ * 从未渲染，会话动作一个都还没注册。这时要打开一条会话，必须先把聊天页签切
+ * 出来（面板随之挂载并注册真实实现），否则 switchSession 只能静默 return ——
+ * 从任务执行详情点一条执行跳会话，表现就是「点了没反应」，切到会话再切回来
+ * 才恢复。
+ */
+let _revealChatPanel: (() => void) | null = null
+
+/** Register the chat-panel revealer (App.vue owns the tab switch). */
+export function registerChatPanelRevealer(fn: (() => void) | null) {
+  _revealChatPanel = fn
+}
+
+/**
+ * 面板还没挂载时记下的切会话请求：面板挂载并注册实现的那一刻补执行。
+ * 只留最后一条 —— 连点几条执行，用户想看的显然是最后点的那条。
+ */
+let _pendingSwitchSession: { sessionId: string; projectPath?: string; opts?: { includeArchived?: boolean } } | null = null
+
+/**
+ * 等「会话动作真实实现」注册上来（ChatPanelContent 挂载那一刻）。
+ *
+ * 懒挂载页签下的第二个洞：`enqueueToSession`（引用条「发送到会话」的发送
+ * 分支）在面板没挂载时也是直接 return false —— 调用方 `dispatchToTarget`
+ * 拿到 false 只会收起选择器，用户点了确认却什么都没发出去。这里改成先请
+ * App 把聊天页签切出来（面板随之挂载并注册），再补做这次入队。
+ */
+let _actionsReadyWaiters: Array<() => void> = []
+
+function waitForSessionActionsRegistered(): Promise<void> {
+  if (_enqueueToSession) return Promise.resolve()
+  return new Promise<void>((resolve) => {
+    _actionsReadyWaiters.push(resolve)
+  })
+}
+
+function resolveSessionActionsWaiters(): void {
+  const waiters = _actionsReadyWaiters
+  _actionsReadyWaiters = []
+  for (const resolve of waiters) resolve()
+}
 /**
  * Enqueue a message into an ARBITRARY session, without switching to it.
  *
@@ -896,6 +946,19 @@ export function registerSessionActions(actions: SessionActions) {
   _openChatPanel = actions.openChatPanel
   _continueFromExecution = actions.continueFromExecution
   _checkContinueSession = actions.checkContinueSession
+
+  // 面板挂载前挂着的等待者（见 waitForSessionActionsRegistered）：现在实现
+  // 已注册，放行它们。
+  resolveSessionActionsWaiters()
+
+  // 面板挂载前记下的切会话请求（见 switchSession 的未挂载分支）：现在实现
+  // 已注册，补执行这一条。不 await —— registerSessionActions 是同步的，
+  // 补执行自己跑完即可（调用方也早就不在等了）。
+  if (_pendingSwitchSession) {
+    const req = _pendingSwitchSession
+    _pendingSwitchSession = null
+    void Promise.resolve(_switchSession(req.sessionId, req.projectPath, req.opts)).catch(() => {})
+  }
 
   // Expose E2E test bridge on window for Playwright access.
   // These allow tests to create/switch sessions without page reload,
@@ -1120,7 +1183,17 @@ export function useSessionIdentity() {
    * cookie project (which 403s and leaves the unread badge stuck).
    */
   async function switchSession(sessionId: string, projectPath?: string, opts?: { includeArchived?: boolean }) {
-    if (!_switchSession) return
+    if (!_switchSession) {
+      // 聊天面板还没挂载（懒挂载页签）：真实实现还没注册，直接 return 会让
+      // 「从任务执行详情点一条执行」变成点了没反应。把请求记下来，并把聊天
+      // 页签切出来 —— 面板挂载 → registerSessionActions → 补执行这条请求。
+      // 没有 revealer（App 还没装好 / 单测）时什么也挂载不了，不留悬空请求。
+      if (_revealChatPanel) {
+        _pendingSwitchSession = { sessionId, projectPath, opts }
+        _revealChatPanel()
+      }
+      return
+    }
     // 只在确实带了 opts 时才传第三个参数：老调用方 / 测试断言的是
     // 「(sessionId, projectPath)」两参数形状。
     if (opts === undefined) await _switchSession(sessionId, projectPath)
@@ -1192,9 +1265,17 @@ export function useSessionIdentity() {
   async function enqueueToSession(sessionId: string, text: string, entries: FileEntry[], queueId?: string): Promise<boolean> {
     if (!sessionId) return false
     if (!_enqueueToSession) {
-      appLog.w(TAG, 'enqueueToSession: chat panel not mounted, cannot send to another session')
-      return false
+      // 聊天面板还没挂载（懒挂载页签）：把聊天页签切出来、等面板注册真实实现，
+      // 再补做这次入队。不这么做的话，用户在非聊天页签上从引用条「发送到会话」
+      // 点确认，选择器会收起而消息根本没发出去（调用方只拿到一个 false）。
+      if (!_revealChatPanel) {
+        appLog.w(TAG, 'enqueueToSession: chat panel not mounted, cannot send to another session')
+        return false
+      }
+      _revealChatPanel()
+      await waitForSessionActionsRegistered()
     }
+    if (!_enqueueToSession) return false
     return await _enqueueToSession(sessionId, text, entries, queueId)
   }
 
@@ -1338,7 +1419,10 @@ export function useSessionIdentity() {
   function openChatPanel() {
     if (_openChatPanel) {
       _openChatPanel()
+      return
     }
+    // 面板还没挂载：切到聊天页签，面板挂载后自然把会话显示出来。
+    _revealChatPanel?.()
   }
 
   /**
