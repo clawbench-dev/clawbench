@@ -37,6 +37,8 @@ const { mockLoadAgents, mockIsDefaultAgent, mockGetAgentDefaultModelName, mockSe
 }))
 
 vi.mock('@/composables/useAgents', () => ({
+  // AvatarStack 直接 import 这个具名导出（不走 useAgents()）。
+  getAgentAvatar: () => '',
   useAgents: () => {
     const agents = ref(mockAgents)
     // Mirror the real composable: the picker renders selectableAgents, which
@@ -50,6 +52,11 @@ vi.mock('@/composables/useAgents', () => ({
       isDefaultAgent: mockIsDefaultAgent,
       getAgentDefaultModelName: mockGetAgentDefaultModelName,
       setDefaultAgent: mockSetDefaultAgent,
+      // 工作流那一页的头像堆叠要查智能体名字 / 后端。
+      getAgent: (id: string) => agents.value.find((a: { id: string }) => a.id === id),
+      getAgentBackend: (id: string) => agents.value.find((a: { id: string }) => a.id === id)?.backend || '',
+      getAgentName: (id: string) => agents.value.find((a: { id: string }) => a.id === id)?.name || id,
+      getAgentAvatar: () => '',
     }
   },
 }))
@@ -1325,5 +1332,43 @@ describe('AgentSelectorDrawer — workflow mode', () => {
     const wrapper = mountDrawer({ workflowMode: true })
     await flushPromises()
     expect(wrapper.find('.wf-pick-empty').exists()).toBe(true)
+  })
+
+  it('filters flows by name / description and shows a no-match hint', async () => {
+    mockListWorkflows.mockResolvedValue([
+      { id: 'wf_1', name: '需求评审', description: '收集需求并评审', nodeCount: 3, edgeCount: 2, agents: [], scope: 'project', updatedAt: '' },
+      { id: 'wf_2', name: '发布流水线', description: '打标签并发布', nodeCount: 2, edgeCount: 1, agents: [], scope: 'project', updatedAt: '' },
+    ])
+    const wrapper = mountDrawer({ workflowMode: true })
+    await flushPromises()
+
+    const input = wrapper.find('.agent-search-row input')
+    await input.setValue('发布')
+    expect(wrapper.findAll('.wf-pick-row[data-workflow-id]')).toHaveLength(1)
+    expect(wrapper.find('[data-workflow-id="wf_2"]').exists()).toBe(true)
+
+    // 按描述也能搜到。
+    await input.setValue('评审')
+    expect(wrapper.find('[data-workflow-id="wf_1"]').exists()).toBe(true)
+
+    await input.setValue('不存在的流程')
+    expect(wrapper.findAll('.wf-pick-row[data-workflow-id]')).toHaveLength(0)
+    expect(wrapper.find('.wf-pick-empty').text()).toContain('workflow.list.searchNoMatch')
+  })
+
+  it('renders node / edge tags and an agent avatar stack on each flow row', async () => {
+    mockListWorkflows.mockResolvedValue([
+      { id: 'wf_1', name: '需求评审', description: '', nodeCount: 3, edgeCount: 2, agents: ['agent-1', 'agent-2'], scope: 'project', updatedAt: '' },
+    ])
+    const wrapper = mountDrawer({ workflowMode: true })
+    await flushPromises()
+
+    const row = wrapper.find('[data-workflow-id="wf_1"]')
+    expect(row.text()).toContain('workflow.list.nodeCount(n=3)')
+    expect(row.text()).toContain('workflow.list.edgeCount(n=2)')
+    expect(row.findAll('.wf-pick-tag')).toHaveLength(2)
+    expect(row.find('.wf-pick-stack').exists()).toBe(true)
+    // 标签里带图标，不是纯文字。
+    expect(row.find('.wf-pick-tag--node svg').exists()).toBe(true)
   })
 })

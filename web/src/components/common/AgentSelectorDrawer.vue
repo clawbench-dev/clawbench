@@ -35,19 +35,26 @@
     <!-- Workflow mode: pick an existing flow (starts a run) or start a new one.
          A run is just a session, so this sits where "pick an agent" sits. -->
     <div v-if="workflowMode" class="wf-pick">
+      <!-- 搜索：和单聊那一页同一条搜索框，按流程名 / 描述过滤。 -->
+      <div class="agent-search-row">
+        <SearchInput
+          v-model="workflowQuery"
+          :placeholder="t('workflow.list.searchPlaceholder')"
+        />
+      </div>
+      <div class="wf-pick-list">
       <button class="wf-pick-row wf-pick-create" type="button" data-action="workflow-pick-create" @click="emit('create-workflow')">
         <span class="wf-pick-icon is-create"><Plus :size="15" /></span>
         <span class="wf-pick-main">
           <span class="wf-pick-name">{{ t('workflow.list.pickCreate') }}</span>
           <span class="wf-pick-desc">{{ t('workflow.list.pickCreateDesc') }}</span>
         </span>
-        <ChevronRight :size="14" class="wf-pick-arrow" />
       </button>
 
       <PanelSkeleton v-if="workflowsLoading" variant="list" :rows="4" :meta="true" :label="t('common.loading')" />
       <template v-else>
         <button
-          v-for="wf in workflows"
+          v-for="wf in filteredWorkflows"
           :key="wf.id"
           type="button"
           class="wf-pick-row"
@@ -59,15 +66,36 @@
           <span class="wf-pick-main">
             <span class="wf-pick-name">{{ wf.name }}</span>
             <span class="wf-pick-desc">{{ wf.description || t('workflow.list.noDescription') }}</span>
-            <span class="wf-pick-meta">{{ t('workflow.list.nodeCount', { n: wf.nodeCount }) }}</span>
+            <span class="wf-pick-tags">
+              <span class="wf-pick-tag wf-pick-tag--node">
+                <Square :size="10" />
+                {{ t('workflow.list.nodeCount', { n: wf.nodeCount }) }}
+              </span>
+              <span v-if="wf.edgeCount" class="wf-pick-tag">
+                <GitBranch :size="10" />
+                {{ t('workflow.list.edgeCount', { n: wf.edgeCount }) }}
+              </span>
+              <AvatarStack
+                v-if="wf.agents.length"
+                class="wf-pick-stack"
+                :members="workflowStackMembers(wf)"
+                size="sm"
+                :max="4"
+                :tooltip="workflowAgentNames(wf).join(t('common.listSeparator'))"
+              />
+            </span>
           </span>
-          <ChevronRight :size="14" class="wf-pick-arrow" />
         </button>
+        <div v-if="workflows.length > 0 && filteredWorkflows.length === 0" class="wf-pick-empty">
+          <p class="wf-pick-empty-title">{{ t('workflow.list.searchNoMatch') }}</p>
+          <p class="wf-pick-empty-desc">{{ t('workflow.list.searchNoMatchDesc', { query: workflowQuery.trim() }) }}</p>
+        </div>
         <div v-if="workflows.length === 0" class="wf-pick-empty">
           <p class="wf-pick-empty-title">{{ t('workflow.list.empty') }}</p>
           <p class="wf-pick-empty-desc">{{ t('workflow.list.emptyDesc') }}</p>
         </div>
       </template>
+      </div>
     </div>
 
     <template v-else>
@@ -221,10 +249,11 @@
 
 <script setup lang="ts">
 import { ref, watch, inject, computed } from 'vue'
-import { Bot, Star, Settings, Check, Crown, Users, Plus, Minus, AlertTriangle, ChevronRight, Network } from 'lucide-vue-next'
+import { Bot, Star, Settings, Check, Crown, Users, Plus, Minus, AlertTriangle, Network, Square, GitBranch } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
+import AvatarStack, { type StackMember } from '@/components/common/AvatarStack.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import GroupModeHint from '@/components/common/GroupModeHint.vue'
 import SegmentedTabs from '@/components/common/SegmentedTabs.vue'
@@ -322,7 +351,7 @@ const emit = defineEmits<{
   (e: 'create-workflow'): void
 }>()
 
-const { selectableAgents, loadAgents, isDefaultAgent, getAgentDefaultModelName, setDefaultAgent } = useAgents()
+const { selectableAgents, loadAgents, isDefaultAgent, getAgentDefaultModelName, setDefaultAgent, getAgent, getAgentBackend, getAgentName } = useAgents()
 const hostApps = useHostApps()
 
 /** Display name of the app that provides an agent; falls back to its id. */
@@ -338,6 +367,29 @@ const agentsLoading = ref(false)
 // mode is actually shown) so opening the agent picker never waits on it.
 const workflows = ref<WorkflowSummary[]>([])
 const workflowsLoading = ref(false)
+/** 流程列表的搜索关键词（按名字 / 描述过滤，和单聊那一页同一套）。 */
+const workflowQuery = ref('')
+
+const filteredWorkflows = computed(() => {
+  const q = workflowQuery.value.trim().toLowerCase()
+  if (!q) return workflows.value
+  return workflows.value.filter(wf =>
+    (wf.name || '').toLowerCase().includes(q)
+    || (wf.description || '').toLowerCase().includes(q),
+  )
+})
+
+/** 流程用到的智能体 → 头像堆叠的成员（和流程列表卡片同一套）。 */
+const workflowAgentNames = (wf: WorkflowSummary): string[] =>
+  wf.agents.map(id => (getAgent(id) ? getAgentName(id) : id))
+
+const workflowStackMembers = (wf: WorkflowSummary): StackMember[] =>
+  wf.agents.map(id => ({
+    id,
+    agentId: id,
+    name: getAgent(id) ? getAgentName(id) : id,
+    backend: getAgentBackend(id),
+  }))
 
 async function loadWorkflowsForPicker() {
   workflowsLoading.value = true
@@ -559,7 +611,10 @@ watch(() => props.groupMode, () => {
 watch(() => props.workflowMode, (on) => {
   listNav.reset()
   openTime = Date.now()
-  if (on) void loadWorkflowsForPicker()
+  if (on) {
+    workflowQuery.value = ''
+    void loadWorkflowsForPicker()
+  }
 })
 
 // Auto-reset touch guard and preload agents when drawer opens
@@ -961,12 +1016,25 @@ watch(() => props.open, async (val) => {
    would out-specify the shared rules and silently re-diverge. */
 
 /* ── Workflow mode: flows instead of agents ── */
+/* 搜索框固定在上面，下面这块列表自己滚（和单聊页 .agent-list 一样）。 */
 .wf-pick {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.wf-pick-list {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
 }
 
+/* 行样式照抄单聊的 .agent-option：同样的内边距、分隔线、悬停与激活底色，
+   这样在同一张抽屉里切「单聊 / 群聊 / 工作流」看起来是一套。 */
 .wf-pick-row {
   display: flex;
   align-items: center;
@@ -985,23 +1053,37 @@ watch(() => props.open, async (val) => {
   border-bottom: none;
 }
 
+.wf-pick-row:disabled {
+  cursor: default;
+  opacity: var(--opacity-disabled, 0.5);
+}
+
 @media (hover: hover) {
-  .wf-pick-row:hover {
+  .wf-pick-row:not(:disabled):hover {
     background: var(--bg-secondary, #f8f9fa);
   }
 
-  .wf-pick-row:hover .wf-pick-name {
+  .wf-pick-row:not(:disabled):hover .wf-pick-name {
     color: var(--accent-color, #0066cc);
+  }
+
+  .wf-pick-row:not(:disabled):hover .wf-pick-tag {
+    opacity: 1;
   }
 }
 
+.wf-pick-row:not(:disabled):active {
+  background: var(--bg-hover, rgba(0,0,0,0.06));
+}
+
+/* 图标底是 32dp 的圆角块（单聊那枚 AgentIcon 是 18dp），所以行高跟着对齐。 */
 .wf-pick-icon {
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: calc(28 * var(--dp));
-  height: calc(28 * var(--dp));
+  width: calc(32 * var(--dp));
+  height: calc(32 * var(--dp));
   border-radius: calc(8 * var(--dp));
   background: color-mix(in srgb, var(--accent-color) 14%, transparent);
   color: var(--accent-color);
@@ -1018,11 +1100,12 @@ watch(() => props.open, async (val) => {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: var(--space-1);
 }
 
+/* 名字 13dp 中粗，和单聊行的 .agent-option-name 同一档。 */
 .wf-pick-name {
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-md);
   font-weight: var(--font-weight-medium);
   color: var(--text-primary);
   overflow: hidden;
@@ -1030,23 +1113,47 @@ watch(() => props.open, async (val) => {
   white-space: nowrap;
 }
 
+/* 描述 11dp 灰字，同 .agent-option-specialty。 */
 .wf-pick-desc {
   font-size: var(--font-size-xs);
-  color: var(--text-muted, #999);
+  color: var(--text-secondary, #666);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.wf-pick-meta {
-  font-size: var(--font-size-2xs);
-  color: var(--text-muted, #999);
+/* 元信息标签：节点数用主题色浅底（同 .backend-tag），连线用中性灰底（同 .app-tag）。 */
+.wf-pick-tags {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+  min-width: 0;
 }
 
-.wf-pick-arrow {
-  flex: none;
-  color: var(--text-muted, #999);
-  opacity: 0.6;
+.wf-pick-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-medium);
+  line-height: 1.6;
+  padding: 1px var(--space-2);
+  background: rgba(127, 127, 127, 0.12);
+  color: var(--text-secondary, #666);
+  white-space: nowrap;
+}
+
+.wf-pick-tag--node {
+  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+  color: var(--accent-color, #0066cc);
+}
+
+/* 头像堆叠贴着标签行末尾，颜色环用抽屉底色。 */
+.wf-pick-stack {
+  --avatar-ring: var(--bg-primary);
+  flex-shrink: 0;
 }
 
 .wf-pick-empty {
