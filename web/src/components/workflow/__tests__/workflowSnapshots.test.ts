@@ -159,8 +159,11 @@ describe('snapshot entry points and read-only page wiring (source contract)', ()
     // 头部在快照页里不出「保存 / 运行 / 检查 / 改名 / 作用域 / 快照面板」
     expect(canvas).toMatch(/v-if="!snapshotMode"\s+type="button"[\s\S]*?data-action="workflow-save"/)
     expect(canvas).toContain('v-if="!appOwned && !snapshotMode"')
-    // 流程设置齿轮在快照页里也不出现（:disabled 由 locked 挡，按钮本身 v-if="!snapshotMode"）
-    expect(canvas).toMatch(/v-if="!snapshotMode"[\s\S]{0,300}?data-action="workflow-flow-settings"/)
+    // 快照页里也出齿轮按钮（只读查看流程配置），面板控件由 locked 锁住、作用域行隐藏
+    expect(canvas).toMatch(/<button\s+type="button"\s+:class="\{ active: showFlowSettings \}"\s+data-action="workflow-flow-settings"/)
+    expect(canvas).toContain(':hide-scope="snapshotMode"')
+    expect(canvas).toMatch(/function toggleFlowSettings\(\) \{[\s\S]{0,200}?if \(appOwned\.value\) return/)
+    expect(canvas).not.toMatch(/function toggleFlowSettings\(\) \{\s*if \(locked\.value\) return/)
     // 快照列表按钮本身也只在编辑页出现（快照页里不显示）
     expect(canvas).toMatch(/v-if="!snapshotMode"[\s\S]{0,200}?data-action="workflow-snapshots"/)
     // 快照页返回不走未保存守卫
@@ -258,10 +261,18 @@ describe('entering an execution from the snapshot page (source contract)', () =>
     expect(tab).toContain('includeArchived: true')
   })
 
-  it('the inspector renders one row per execution and disables rows with no session yet', () => {
+  it('the inspector keeps executions in their own tab, one card per execution', () => {
     expect(inspector).toContain('data-role="workflow-node-executions"')
     expect(inspector).toContain('data-action="workflow-open-execution"')
     expect(inspector).toMatch(/:disabled="!ex\.sessionId"/)
     expect(inspector).toContain("emit('open-exec', ex)")
+    // 执行记录是独立的页签（只快照页有），默认停在它上面，不和配置挤在一起
+    expect(inspector).toContain("type NodeInspectorTab = 'basic' | 'advanced' | 'exec'")
+    expect(inspector).toMatch(/const tab = ref<NodeInspectorTab>\(props\.executions \? 'exec' : 'basic'\)/)
+    expect(inspector).toMatch(/props\.executions[\s\S]{0,120}\{ value: 'exec', label: t\('workflow\.node\.executions'/)
+    // 卡片正文是这次执行的产出，长内容默认收起、点底部折叠条展开
+    expect(inspector).toContain('v-html="outputHtml(ex.output)"')
+    expect(inspector).toContain("data-action=\"workflow-toggle-exec\"")
+    expect(inspector).toMatch(/isLongOutput\(ex\.output \|\| ''\)/)
   })
 })

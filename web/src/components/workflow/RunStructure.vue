@@ -250,13 +250,13 @@ import {
 } from 'lucide-vue-next'
 import { formatDuration } from '@/utils/format'
 import { pauseReasonText } from '@/utils/workflowPauseReason'
-import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
 import { useStickToBottom } from '@/composables/useStickToBottom'
 import { useTextSelectionActive } from '@/composables/useTextSelection.ts'
 import { flashElement } from '@/utils/domFlash'
 import { SCROLL_STOP_MS } from '@/utils/scrollState'
 import { buildRunTimeline, type TimelineLink } from './runTimeline'
 import { displayNodeStatus, isWaitingNode } from './runStages'
+import { isLongOutput, outputHtml } from './outputRender'
 import {
   runStatusKey,
   runStatusTone,
@@ -597,32 +597,7 @@ function isWaiting(row: Row): boolean {
   return row.waiting
 }
 
-// ── 节点产出：Markdown 渲染 + 长文折叠 ──
-//
-// 预览复用聊天/任务页那套渲染（renderMarkdownHtml），但跳过聊天增强
-// （文件路径 chip、媒体块）——这里只是结构视图里的摘要卡片，不需要验证
-// 路径、也不需要嵌播放器。渲染结果按原文缓存：运行中状态一变就重渲染一次，
-// run 对象整个换新，不缓存就会反复重跑 marked。
-const RENDER_CACHE_LIMIT = 50
-const outputHtmlCache = new Map<string, string>()
-
-function outputHtml(text: string): string {
-  const hit = outputHtmlCache.get(text)
-  if (hit !== undefined) return hit
-  const html = renderMarkdownHtml(text, { skipEnhancements: true })
-  if (outputHtmlCache.size >= RENDER_CACHE_LIMIT) {
-    const oldest = outputHtmlCache.keys().next().value
-    if (oldest !== undefined) outputHtmlCache.delete(oldest)
-  }
-  outputHtmlCache.set(text, html)
-  return html
-}
-
-/** 短输出（一两条结果）不折叠；超过几行或较长才给「展开」。 */
-function isLongOutput(text: string): boolean {
-  return text.length > 240 || text.split('\n').length > 4
-}
-
+// ── 节点产出：Markdown 渲染 + 长文折叠（判定与渲染与快照页执行记录共用一份） ──
 const expandedOutputs = ref(new Set<string>())
 
 /** 这一行有没有可折叠的长正文（输出或错误）。短内容不显示底部折叠条。 */

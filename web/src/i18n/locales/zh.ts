@@ -8597,7 +8597,7 @@ export default {
       timeoutSec: '超时（秒）',
       runStatus: '运行状态',
       runStatusJoin: '{label}：{status}',
-      executions: '执行记录（{n} 次）',
+      executions: '执行记录（{n}）',
       noExecutions: '这次运行没有执行这一步',
       openExecution: '进入这次执行的会话',
       executionNoSession: '这次执行还没有会话',

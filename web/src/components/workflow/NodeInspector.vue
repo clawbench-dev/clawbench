@@ -14,41 +14,62 @@
       {{ t('workflow.node.runStatusJoin', { label: t('workflow.node.runStatus'), status: t(`workflow.status.${runStatusKey(runStatus)}`) }) }}
     </div>
 
-    <!-- 快照页：这一步在这条运行里的执行记录（一次执行一条会话），点一行进那次会话。
-         编辑页不传 executions，这块整个不出现。 -->
-    <div v-if="executions" class="wf-exec-block" data-role="workflow-node-executions">
-      <div class="wf-exec-title">{{ t('workflow.node.executions', { n: executions.length }) }}</div>
-      <div v-if="executions.length === 0" class="wf-exec-empty">{{ t('workflow.node.noExecutions') }}</div>
-      <button
-        v-for="ex in executions"
-        :key="ex.execId"
-        type="button"
-        class="wf-exec-row"
-        data-action="workflow-open-execution"
-        :disabled="!ex.sessionId"
-        :title="ex.sessionId ? t('workflow.node.openExecution') : t('workflow.node.executionNoSession')"
-        @click="emit('open-exec', ex)"
-      >
-        <span class="wf-exec-dot" :data-tone="runStatusTone(ex.status)"></span>
-        <span class="wf-exec-round">{{ t('workflow.run.round', { n: ex.iteration + 1 }) }}</span>
-        <span class="wf-exec-status">{{ t(`workflow.status.${runStatusKey(ex.status)}`) }}</span>
-        <span class="wf-exec-time">{{ formatRelativeTime(ex.startedAt) }}</span>
-        <ArrowUpRight :size="13" class="wf-exec-go" />
-      </button>
-    </div>
-
     <div class="wf-inspector-tabs">
       <SegmentedTabs
-        :model-value="tab"
-        :options="[
-          { value: 'basic', label: t('workflow.node.basicTab') },
-          { value: 'advanced', label: t('workflow.node.advancedTab') },
-        ]"
-        @update:model-value="(v: string) => (tab = v as 'basic' | 'advanced')"
+        :model-value="activeTab"
+        :options="tabs"
+        @update:model-value="(v: string) => (tab = v as NodeInspectorTab)"
       />
     </div>
 
-    <template v-if="tab === 'basic'">
+    <template v-if="activeTab === 'exec'">
+      <!-- 快照页的执行记录：一次执行一张卡片，正文是这一次的最终交接内容
+           （默认收起、点展开看全文），点「进入会话」进那一次执行的节点会话。 -->
+      <div class="wf-exec-list" data-role="workflow-node-executions">
+        <div v-if="execList.length === 0" class="wf-exec-empty">{{ t('workflow.node.noExecutions') }}</div>
+        <div v-for="ex in execList" :key="ex.execId" class="wf-exec-card" :data-exec-id="ex.execId">
+          <div class="wf-exec-head">
+            <span class="wf-exec-dot" :data-tone="runStatusTone(ex.status)"></span>
+            <span class="wf-exec-round">{{ t('workflow.run.round', { n: ex.iteration + 1 }) }}</span>
+            <span class="wf-exec-status">{{ t(`workflow.status.${runStatusKey(ex.status)}`) }}</span>
+            <span class="wf-exec-time">{{ formatRelativeTime(ex.startedAt) }}</span>
+          </div>
+          <div v-if="ex.output" class="wf-exec-output">
+            <div
+              class="wf-exec-md markdown-body"
+              :class="{ 'is-collapsed': isExecCollapsed(ex) }"
+              v-html="outputHtml(ex.output)"
+            ></div>
+          </div>
+          <div v-if="ex.error" class="wf-exec-error">{{ pauseReasonText(ex.error, t).text }}</div>
+          <button
+            v-if="isLongOutput(ex.output || '')"
+            type="button"
+            class="wf-exec-fold"
+            data-action="workflow-toggle-exec"
+            :aria-expanded="expandedExecs.has(ex.execId)"
+            @click="toggleExec(ex.execId)"
+          >
+            <span>{{ expandedExecs.has(ex.execId) ? t('workflow.run.collapseOutput') : t('workflow.run.expandOutput') }}</span>
+            <ChevronUp v-if="expandedExecs.has(ex.execId)" :size="12" />
+            <ChevronDown v-else :size="12" />
+          </button>
+          <button
+            type="button"
+            class="wf-exec-go"
+            data-action="workflow-open-execution"
+            :disabled="!ex.sessionId"
+            :title="ex.sessionId ? t('workflow.node.openExecution') : t('workflow.node.executionNoSession')"
+            @click="emit('open-exec', ex)"
+          >
+            {{ t('workflow.run.openNode') }}
+            <ArrowUpRight :size="13" />
+          </button>
+        </div>
+      </div>
+    </template>
+
+    <template v-else-if="activeTab === 'basic'">
       <div class="wf-field">
         <label class="wf-label">{{ t('workflow.node.name') }}</label>
         <input v-model="node.name" class="form-input wf-input" :disabled="readonly" :placeholder="t('workflow.node.namePlaceholder')" />
@@ -276,7 +297,7 @@
  */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowUpRight, Bot, Check, Trash2 } from 'lucide-vue-next'
+import { ArrowUpRight, Bot, Check, ChevronDown, ChevronUp, Trash2 } from 'lucide-vue-next'
 import MenuSelect from '@/components/common/MenuSelect.vue'
 import SwitchControl from '@/components/common/SwitchControl.vue'
 import DefaultableSelect from './DefaultableSelect.vue'
@@ -299,9 +320,11 @@ import { useHostApps } from '@/composables/useHostApps'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
 import { formatRelativeTime } from '@/utils/format'
+import { pauseReasonText } from '@/utils/workflowPauseReason'
 import { modeDisplayName, effortDisplayName } from '@/utils/optionDisplay'
 import { enabledMcpCount, mcpServersWithApps } from '@/utils/agentCapabilities'
 import { runStatusKey, runStatusTone } from './api'
+import { isLongOutput, outputHtml } from './outputRender'
 import type { NodeExecution } from './nodeChat'
 import type { FlowNodeData } from './graphAdapter'
 
@@ -345,8 +368,40 @@ const {
 } = useAgents()
 const { getServerValue } = useSettingsConfig()
 
-/** 两个页签：基础（名称 / 专家 / 提示词 / 允许提问 / 交接前问我）与高级（能力 / 模型 / 思考深度 / 模式 / 执行设置）。 */
-const tab = ref<'basic' | 'advanced'>('basic')
+type NodeInspectorTab = 'basic' | 'advanced' | 'exec'
+
+/**
+ * 页签：基础 / 高级（编辑页与快照页都有），快照页多一个「执行记录（N）」。
+ * 快照页点开节点默认停在执行记录——从快照页点节点多半是想看这一步跑了几次。
+ * 切换节点时页签保持不动，可以连着看几个节点的执行记录。
+ */
+const tab = ref<NodeInspectorTab>(props.executions ? 'exec' : 'basic')
+/** 实际生效的页签：没有执行记录（编辑页）时即使 tab 是 exec 也退回基础页。 */
+const activeTab = computed<NodeInspectorTab>(() => (tab.value === 'exec' && !props.executions ? 'basic' : tab.value))
+/** 执行记录列表（模板里用非空数组，省得每处都判空）。 */
+const execList = computed(() => props.executions ?? [])
+const tabs = computed(() => [
+  { value: 'basic', label: t('workflow.node.basicTab') },
+  { value: 'advanced', label: t('workflow.node.advancedTab') },
+  ...(props.executions
+    ? [{ value: 'exec', label: t('workflow.node.executions', { n: props.executions.length }) }]
+    : []),
+])
+
+/** 执行记录卡片的展开状态（按执行 id 记，切换节点 / 刷新不丢）。 */
+const expandedExecs = ref(new Set<string>())
+
+function toggleExec(execId: string) {
+  const next = new Set(expandedExecs.value)
+  if (next.has(execId)) next.delete(execId)
+  else next.add(execId)
+  expandedExecs.value = next
+}
+
+/** 这次执行的长产出默认收起；短内容直接平铺，不给「展开」。 */
+function isExecCollapsed(ex: NodeExecution): boolean {
+  return isLongOutput(ex.output || '') && !expandedExecs.value.has(ex.execId)
+}
 
 const agentRef = computed(() => (props.node.agentId ? getAgent(props.node.agentId) ?? null : null))
 
@@ -674,57 +729,43 @@ function onAgentChange(v: unknown) {
   color: var(--color-success, #2f9e44);
 }
 
-/* 快照页的「执行记录」块：一次执行一行，点了进那次会话。 */
-.wf-exec-block {
+/* ── 快照页「执行记录」页签：一次执行一张卡片（正文是这次执行的最终交接内容） ── */
+.wf-exec-list {
   display: flex;
   flex-direction: column;
-  gap: calc(2 * var(--dp));
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
+  gap: var(--space-2);
   flex: none;
-}
-
-.wf-exec-title {
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-medium);
-  color: var(--text-secondary);
 }
 
 .wf-exec-empty {
   font-size: var(--font-size-xs);
   color: var(--text-muted);
+  padding: calc(4 * var(--dp)) 0;
 }
 
-.wf-exec-row {
+.wf-exec-card {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: var(--space-2);
-  padding: calc(4 * var(--dp)) calc(4 * var(--dp));
-  border: none;
-  border-radius: var(--radius-xs);
-  background: none;
-  color: inherit;
-  font-size: var(--font-size-xs);
-  text-align: left;
-  cursor: pointer;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
   min-width: 0;
 }
 
-.wf-exec-row:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
-}
-
-.wf-exec-row:disabled {
-  cursor: default;
-  opacity: 0.55;
+.wf-exec-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--font-size-xs);
 }
 
 .wf-exec-dot {
   flex: none;
-  width: calc(7 * var(--dp));
-  height: calc(7 * var(--dp));
+  width: calc(8 * var(--dp));
+  height: calc(8 * var(--dp));
   border-radius: 50%;
   background: var(--text-muted);
 }
@@ -740,6 +781,7 @@ function onAgentChange(v: unknown) {
 
 .wf-exec-round {
   flex: none;
+  font-weight: var(--font-weight-medium);
   color: var(--text-primary);
 }
 
@@ -749,21 +791,96 @@ function onAgentChange(v: unknown) {
 }
 
 .wf-exec-time {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-muted);
-}
-
-.wf-exec-go {
+  margin-left: auto;
   flex: none;
   color: var(--text-muted);
 }
 
-.wf-exec-row:hover:not(:disabled) .wf-exec-go {
+/* 复用全局 .markdown-body 的排版，去掉它作为页面根节点的那套几何；
+   长词折行，免得一条长路径把面板撑宽。 */
+.wf-exec-md {
+  max-width: none;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.wf-exec-md > :first-child {
+  margin-top: 0;
+}
+
+.wf-exec-md > :last-child {
+  margin-bottom: 0;
+}
+
+/* 折叠态：只露 3 行，点底部「展开」看全文。 */
+.wf-exec-md.is-collapsed {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.wf-exec-error {
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 卡片底部的「展开 / 收起」，同概览时间轴那条折叠条的口径。 */
+.wf-exec-fold {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) 0;
+  border: none;
+  border-top: 1px solid color-mix(in srgb, var(--text-muted) 32%, var(--border-color));
+  background: none;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.wf-exec-fold:hover {
+  color: var(--text-secondary);
+}
+
+.wf-exec-fold:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: -2px;
+}
+
+/* 「进入会话」：卡片右下角的描边按钮（图标跟着文字，带小跳转箭头）。 */
+.wf-exec-go {
+  align-self: flex-end;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(3 * var(--dp));
+  padding: calc(3 * var(--dp)) var(--space-3);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.wf-exec-go:hover:not(:disabled) {
   color: var(--accent-color);
+  border-color: var(--accent-color);
+}
+
+.wf-exec-go:disabled {
+  cursor: default;
+  opacity: 0.45;
 }
 
 /* .wf-field / .wf-label live in assets/workflow-inspector.css (global). */
