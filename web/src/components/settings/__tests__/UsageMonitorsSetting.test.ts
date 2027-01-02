@@ -34,6 +34,10 @@ vi.mock('@/composables/useUsageMonitors', () => ({
     testMonitor: mockTest,
   }),
 }))
+const mockConfirm = vi.fn().mockResolvedValue(true)
+vi.mock('@/composables/useDialog', () => ({
+  useDialog: () => ({ confirm: mockConfirm }),
+}))
 vi.mock('vue-i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('vue-i18n')>()),
   useI18n: () => ({ t: (key: string, params?: Record<string, unknown>) => params ? `${key}:${JSON.stringify(params)}` : key }),
@@ -76,6 +80,22 @@ describe('UsageMonitorsSetting', () => {
     expect(mockCreate).toHaveBeenCalledTimes(1)
     expect(mockCreate.mock.calls[0][0]).toMatchObject({ name: 'My command', provider: 'command', command: 'echo "{}"' })
     wrapper.unmount()
+  })
+
+  it('asks for confirmation in the in-app dialog before deleting', async () => {
+    const wrapper = mount(UsageMonitorsSetting)
+    await wrapper.get('[data-action="delete-monitor-1"]').trigger('click')
+    await flushPromises()
+    expect(mockConfirm).toHaveBeenCalledWith('usageMonitor.deleteConfirm:{"name":"Claude Code"}', { dangerous: true })
+    expect(mockDelete).toHaveBeenCalledWith(1)
+  })
+
+  it('does not delete when the confirmation is declined', async () => {
+    mockConfirm.mockResolvedValueOnce(false)
+    const wrapper = mount(UsageMonitorsSetting)
+    await wrapper.get('[data-action="delete-monitor-1"]').trigger('click')
+    await flushPromises()
+    expect(mockDelete).not.toHaveBeenCalled()
   })
 
   it('toggles a monitor through updateMonitor', async () => {

@@ -214,9 +214,11 @@ import {
 } from '@/composables/useUsageMonitors'
 import { WINDOW_KINDS, formatPercent, windowStatus, type WindowKind } from '@/utils/usageMonitor'
 import { useSettingsPanelFooter } from '@/composables/useSettingsPanelFooter'
+import { useDialog } from '@/composables/useDialog'
 
 const { t } = useI18n()
 const { target: panelFooterTarget } = useSettingsPanelFooter()
+const { confirm } = useDialog()
 const {
   monitors, providers, loaded, load, createMonitor, updateMonitor, deleteMonitor, testMonitor,
 } = useUsageMonitors()
@@ -398,7 +400,8 @@ async function toggleEnabled(m: UsageMonitor) {
 }
 
 async function removeMonitor(m: UsageMonitor) {
-  if (!window.confirm(t('usageMonitor.deleteConfirm', { name: m.name }))) return
+  const ok = await confirm(t('usageMonitor.deleteConfirm', { name: m.name }), { dangerous: true })
+  if (!ok) return
   try {
     await deleteMonitor(m.id)
   } catch {
