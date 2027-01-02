@@ -394,6 +394,54 @@ describe('WorkflowStageHeader', () => {
     w.unmount()
   })
 
+  // 运行级暂停原因（没有 paused 节点，如运行超时 / 循环超限 / 调度停滞）：
+  // 原来在结构视图顶部的红色横幅里，现在并进这条提示横幅，不再另起一条。
+  it('shows the run-level pause reason in the hint banner when no node is waiting', () => {
+    const w = mount(WorkflowStageHeader, {
+      props: {
+        run: makeRun({
+          status: 'paused',
+          waitReason: 'node',
+          error: 'run_timeout',
+          pausedCount: 0,
+          nodeStatuses: { n1: 'succeeded', n2: 'succeeded', n3: 'skipped', n4: 'pending' },
+          nodes: [{ ...makeRun().nodes[0], nodeId: 'n3', nodeName: '评审·文风', status: 'skipped', error: '' }],
+        }),
+        viewed: null,
+      },
+    })
+    const hint = w.find('[data-role="workflow-stage-hint"]')
+    expect(hint.exists()).toBe(true)
+    expect(hint.text()).toContain('workflow.pauseReason.run_timeout')
+    w.unmount()
+  })
+
+  it('keeps the generic paused hint when the run has no error', () => {
+    const w = mount(WorkflowStageHeader, {
+      props: {
+        run: makeRun({
+          status: 'paused',
+          waitReason: 'manual',
+          error: '',
+          pausedCount: 0,
+          nodeStatuses: { n1: 'succeeded', n2: 'succeeded', n3: 'skipped', n4: 'pending' },
+          nodes: [{ ...makeRun().nodes[0], nodeId: 'n3', nodeName: '评审·文风', status: 'skipped', error: '' }],
+        }),
+        viewed: null,
+      },
+    })
+    expect(w.find('[data-role="workflow-stage-hint"]').text()).toBe('workflow.run.pausedHint')
+    w.unmount()
+  })
+
+  it('shows the cancel reason (e.g. wait timeout) instead of the generic cancelled hint', () => {
+    const w = mount(WorkflowStageHeader, {
+      props: { run: makeRun({ status: 'cancelled', error: 'wait_timeout' }), viewed: null },
+    })
+    expect(w.find('[data-role="workflow-stage-hint"]').text()).toContain('workflow.pauseReason.wait_timeout')
+    w.unmount()
+  })
+
   // ── 轴上格子的交互 ──
 
   // 点轴上另一个已执行过的节点 → 打开它的会话（带上那次执行的 execId）。

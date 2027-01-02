@@ -1,10 +1,8 @@
 <template>
   <div class="wf-structure-wrap">
     <div ref="rootRef" class="wf-structure" @scroll.passive="onScroll">
-      <div v-if="run.error" class="wf-structure-error">
-        <span class="wf-structure-error-mark" aria-hidden="true">✕</span>
-        <span>{{ pauseReasonText(run.error, t).text }}</span>
-      </div>
+      <!-- 运行级暂停原因（运行超时 / 循环超限 / 调度停滞等）显示在头部黄色提示横幅里，
+           这里不再重复一条红色横幅。 -->
 
       <!-- 流程快照入口在头部第一行的胶囊上，时间轴顶部不再单独放一行工具行。 -->
 
@@ -788,26 +786,6 @@ function toggleOutput(key: string) {
 
 .wf-status-dot[data-tone='muted'] {
   background: var(--border-strong, #999);
-}
-
-.wf-structure-error {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-3);
-}
-
-/* 顶部错误横幅的淡红底 + 淡红描边与失败卡片同一配方，声明在全局
-   workflow-status.css 里（.wf-structure-error.wf-structure-error 压过 scoped 基规则）。 */
-
-/* 顶部错误横幅：红色只留在这个小 ✕ 上，正文用普通文字色。 */
-.wf-structure-error-mark {
-  flex: none;
-  color: var(--color-danger, #d33);
-  font-weight: var(--font-weight-bold);
 }
 
 /* 用户输入卡片：用户自己输入的那段话，排在时间轴最前面。

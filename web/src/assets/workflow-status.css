@@ -33,13 +33,6 @@
     border-color: color-mix(in srgb, var(--color-danger, #d33) 28%, var(--border-color));
 }
 
-/* 结构视图顶部的运行错误横幅：与失败卡片同一配方（淡红底 + 淡红描边）。
-   重复一次宿主类压过组件 scoped 基规则，理由同上面那条注释。 */
-.wf-structure-error.wf-structure-error {
-    background: color-mix(in srgb, var(--color-danger, #d33) 8%, var(--bg-secondary));
-    border: 1px solid color-mix(in srgb, var(--color-danger, #d33) 28%, var(--border-color));
-}
-
 /* 跳过的不算「执行过」：保持虚线 + 变淡（各处原有的削弱规则），只补底色区分。 */
 .wf-node.is-skipped.is-skipped,
 .wf-structure-row.wf-structure-row[data-status='skipped'] {

@@ -455,15 +455,23 @@ function pausedNodeList(r: WorkflowRun): string {
     .join(t('workflow.run.pausedNodeReasonSep'))
 }
 
-/** 概览视图的提示：卡在哪一步、要怎么办。 */
+/** 概览视图的提示：卡在哪一步、要怎么办。
+ *
+ * 有节点停住等你处理 → 列节点名 + 原因；否则用运行级原因 `run.error`
+ * （运行超时 / 循环超限 / 调度停滞 / 定时运行等待超时）——这些暂停没有
+ * paused 节点，原因只在这一列里。 */
 const overviewHint = computed(() => {
   const r = props.run
   if (r.status === 'paused') {
     if (waitingNodes(r).length > 0) return t('workflow.run.pausedNodesOverview', { list: pausedNodeList(r) })
     if (r.waitReason === 'restart') return t('workflow.run.restartHint')
+    const reason = pauseReasonText(r.error, t).text
+    if (reason) return reason
     return t('workflow.run.pausedHint')
   }
-  if (r.status === 'cancelled') return t('workflow.run.cancelledHint')
+  if (r.status === 'cancelled') {
+    return pauseReasonText(r.error, t).text || t('workflow.run.cancelledHint')
+  }
   if ((r.pausedCount ?? 0) > 0 && waitingNodes(r).length > 0) {
     return t('workflow.run.pausedNodesOverview', { list: pausedNodeList(r) })
   }
@@ -774,6 +782,10 @@ onBeforeUnmount(() => {
   width: max-content;
   min-width: 100%;
   min-height: calc(28 * var(--dp));
+  /* 左右留 2dp：第一格 / 最后一格的强调色外圈（outline 1.5px）在
+     overflow-x: auto 的容器里会被裁掉一侧，留一点余量才画得圆。 */
+  padding: 0 calc(2 * var(--dp));
+  box-sizing: border-box;
 }
 
 .wf-stage-chip {
