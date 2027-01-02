@@ -56,7 +56,8 @@ describe('UsageMonitorsSetting', () => {
   it('opens the add drawer and creates a command monitor', async () => {
     const wrapper = mount(UsageMonitorsSetting, { attachTo: document.body })
     await wrapper.get('[data-action="add-usage-monitor"]').trigger('click')
-    const drawer = document.body.querySelector('.um-drawer')
+    await flushPromises()
+    const drawer = document.body.querySelector('.bs-panel')
     expect(drawer).toBeTruthy()
     const cmdOption = Array.from(document.body.querySelectorAll('[data-provider]')).find((el) => el.getAttribute('data-provider') === 'command') as HTMLElement
     cmdOption.click()

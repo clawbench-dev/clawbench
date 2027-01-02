@@ -79,134 +79,135 @@
       </div>
     </Teleport>
 
-    <!-- Add / edit drawer -->
-    <Teleport to="body">
-      <div v-if="drawerOpen" class="um-drawer-overlay" @click.self="closeDrawer">
-        <div class="um-drawer" role="dialog" :aria-label="form.id ? t('usageMonitor.editMonitor') : t('usageMonitor.addMonitor')">
-          <div class="um-drawer-head">
-            <b>{{ form.id ? t('usageMonitor.editMonitor') : t('usageMonitor.addMonitor') }}</b>
-            <button type="button" class="um-icon-btn" :aria-label="t('usageMonitor.cancel')" @click="closeDrawer">
-              <X :size="16" />
+    <!-- Add / edit use the shared bottom sheet shell, same as the other
+         settings list pages (connectors, mailboxes, providers). -->
+    <BottomSheet
+      :open="drawerOpen"
+      :title="form.id ? t('usageMonitor.editMonitor') : t('usageMonitor.addMonitor')"
+      auto
+      @close="closeDrawer"
+    >
+      <div class="um-form">
+        <div class="form-group">
+          <span class="form-label">{{ t('usageMonitor.provider') }}</span>
+          <div class="um-provider-grid">
+            <button
+              v-for="p in providers"
+              :key="p.id"
+              type="button"
+              class="um-provider-option"
+              :class="{ selected: form.provider === p.id }"
+              :data-provider="p.id"
+              @click="form.provider = p.id"
+            >
+              <span class="um-glyph" :style="{ background: providerGlyph(p.id).color }">{{ providerGlyph(p.id).text }}</span>
+              <span class="um-provider-name">{{ providerName(p.id) }}</span>
+              <span v-if="p.id !== 'command'" class="um-provider-detect" :class="{ manual: !p.detected }">
+                {{ p.detected ? t('usageMonitor.detected') : t('usageMonitor.manual') }}
+              </span>
             </button>
           </div>
-          <div class="um-drawer-body">
-            <div>
-              <div class="um-field-label">{{ t('usageMonitor.provider') }}</div>
-              <div class="um-provider-grid">
-                <button
-                  v-for="p in providers"
-                  :key="p.id"
-                  type="button"
-                  class="um-provider-option"
-                  :class="{ selected: form.provider === p.id }"
-                  :data-provider="p.id"
-                  @click="form.provider = p.id"
-                >
-                  <span class="um-glyph" :style="{ background: providerGlyph(p.id).color }">{{ providerGlyph(p.id).text }}</span>
-                  <span class="um-provider-name">{{ providerName(p.id) }}</span>
-                  <span v-if="p.id !== 'command'" class="um-provider-detect" :class="{ manual: !p.detected }">
-                    {{ p.detected ? t('usageMonitor.detected') : t('usageMonitor.manual') }}
-                  </span>
-                </button>
-              </div>
-              <div v-if="currentProvider?.hint" class="um-field-hint">{{ currentProvider.hint }}</div>
-            </div>
+          <div v-if="currentProvider?.hint" class="form-hint">{{ currentProvider.hint }}</div>
+        </div>
 
-            <div v-if="form.provider === 'command'">
-              <div class="um-field-label">{{ t('usageMonitor.command') }}</div>
-              <textarea
-                v-model="form.command"
-                class="um-input um-textarea"
-                rows="3"
-                spellcheck="false"
-                :placeholder="t('usageMonitor.commandPlaceholder')"
-                data-field="command"
-              ></textarea>
-              <div class="um-field-hint">{{ t('usageMonitor.commandHint') }}</div>
-            </div>
+        <div v-if="form.provider === 'command'" class="form-group">
+          <label class="form-label">{{ t('usageMonitor.command') }}</label>
+          <textarea
+            v-model="form.command"
+            class="form-input form-textarea form-input--mono"
+            rows="3"
+            spellcheck="false"
+            :placeholder="t('usageMonitor.commandPlaceholder')"
+            data-field="command"
+          ></textarea>
+          <div class="form-hint">{{ t('usageMonitor.commandHint') }}</div>
+        </div>
 
-            <div>
-              <div class="um-field-label">{{ t('usageMonitor.secret') }}</div>
-              <input
-                v-model="form.secret"
-                class="um-input"
-                type="password"
-                autocomplete="off"
-                :placeholder="form.hasSecret ? t('usageMonitor.secretPlaceholder') : (currentProvider?.requiresKey ? 'API Key' : t('usageMonitor.secret'))"
-                data-field="secret"
-              />
-              <label v-if="form.hasSecret" class="um-checkbox-line">
-                <input v-model="form.clearSecret" type="checkbox" />
-                <span>{{ t('usageMonitor.secretClear') }}</span>
-              </label>
-              <div class="um-field-hint">{{ form.provider === 'command' ? t('usageMonitor.commandSecretHint') : currentProvider?.requiresKey ? t('usageMonitor.credentialKeyHint') : t('usageMonitor.credentialAutoHint') }}</div>
-            </div>
+        <div class="form-group">
+          <label class="form-label">{{ t('usageMonitor.secret') }}</label>
+          <input
+            v-model="form.secret"
+            class="form-input"
+            type="password"
+            autocomplete="off"
+            :placeholder="form.hasSecret ? t('usageMonitor.secretPlaceholder') : (currentProvider?.requiresKey ? 'API Key' : t('usageMonitor.secret'))"
+            data-field="secret"
+          />
+          <label v-if="form.hasSecret" class="um-checkbox-line">
+            <input v-model="form.clearSecret" class="settings-item__choice" type="checkbox" />
+            <span>{{ t('usageMonitor.secretClear') }}</span>
+          </label>
+          <div class="form-hint">{{ form.provider === 'command' ? t('usageMonitor.commandSecretHint') : currentProvider?.requiresKey ? t('usageMonitor.credentialKeyHint') : t('usageMonitor.credentialAutoHint') }}</div>
+        </div>
 
-            <div>
-              <div class="um-field-label">{{ t('usageMonitor.name') }}</div>
-              <input
-                v-model="form.name"
-                class="um-input"
-                :placeholder="t('usageMonitor.namePlaceholder')"
-                data-field="name"
-              />
-              <div class="um-field-hint">{{ t('usageMonitor.nameHint') }}</div>
-            </div>
+        <div class="form-group">
+          <label class="form-label">{{ t('usageMonitor.name') }}</label>
+          <input
+            v-model="form.name"
+            class="form-input"
+            :placeholder="t('usageMonitor.namePlaceholder')"
+            data-field="name"
+          />
+          <div class="form-hint">{{ t('usageMonitor.nameHint') }}</div>
+        </div>
 
-            <div class="um-field-row">
-              <div>
-                <div class="um-field-label">{{ t('usageMonitor.interval') }}</div>
-                <input v-model.number="form.intervalSeconds" class="um-input" type="number" min="5" max="86400" />
-              </div>
-              <div>
-                <div class="um-field-label">{{ t('usageMonitor.timeout') }}</div>
-                <input v-model.number="form.timeoutSeconds" class="um-input" type="number" min="1" max="120" />
-              </div>
-            </div>
-
-            <div>
-              <div class="um-field-label">{{ t('usageMonitor.notifyThreshold') }}</div>
-              <input v-model.number="form.notifyThreshold" class="um-input" type="number" min="0" max="100" />
-              <label class="um-checkbox-line">
-                <input v-model="form.notifyExhausted" type="checkbox" />
-                <span>{{ t('usageMonitor.notifyExhausted') }}</span>
-              </label>
-              <div class="um-field-hint">{{ t('usageMonitor.notifyHint') }}</div>
-            </div>
-
-            <div v-if="testResult" class="um-test-result" :class="{ 'is-ok': testResult.ok, 'is-error': !testResult.ok }">
-              <template v-if="testResult.ok">
-                <b>{{ t('usageMonitor.testOk') }}</b>
-                <div class="um-test-windows">
-                  <span v-for="kind in WINDOW_KINDS" :key="kind" class="um-mini-window">
-                    {{ shortLabel(kind) }} {{ testWindowText(kind) }}
-                  </span>
-                </div>
-              </template>
-              <template v-else>{{ t('usageMonitor.testFailed', { error: testResult.error || '' }) }}</template>
-            </div>
-            <div v-if="saveError" class="um-test-result is-error">{{ t('usageMonitor.createFailed', { error: saveError }) }}</div>
+        <div class="um-field-row">
+          <div class="form-group">
+            <label class="form-label">{{ t('usageMonitor.interval') }}</label>
+            <input v-model.number="form.intervalSeconds" class="form-input" type="number" min="5" max="86400" />
           </div>
-          <div class="um-drawer-foot">
-            <button type="button" class="um-ghost-btn" :disabled="testing || saving" @click="runTest">
-              {{ testing ? t('usageMonitor.testing') : t('usageMonitor.test') }}
-            </button>
-            <button type="button" class="um-ghost-btn" @click="closeDrawer">{{ t('usageMonitor.cancel') }}</button>
-            <button type="button" class="um-primary-btn" :disabled="saving" data-action="save-monitor" @click="save">
-              {{ saving ? t('usageMonitor.saving') : t('usageMonitor.save') }}
-            </button>
+          <div class="form-group">
+            <label class="form-label">{{ t('usageMonitor.timeout') }}</label>
+            <input v-model.number="form.timeoutSeconds" class="form-input" type="number" min="1" max="120" />
           </div>
         </div>
+
+        <div class="form-group">
+          <label class="form-label">{{ t('usageMonitor.notifyThreshold') }}</label>
+          <input v-model.number="form.notifyThreshold" class="form-input" type="number" min="0" max="100" />
+          <label class="um-checkbox-line">
+            <input v-model="form.notifyExhausted" class="settings-item__choice" type="checkbox" />
+            <span>{{ t('usageMonitor.notifyExhausted') }}</span>
+          </label>
+          <div class="form-hint">{{ t('usageMonitor.notifyHint') }}</div>
+        </div>
+
+        <div v-if="testResult" class="um-test-result" :class="{ 'is-ok': testResult.ok, 'is-error': !testResult.ok }">
+          <template v-if="testResult.ok">
+            <b>{{ t('usageMonitor.testOk') }}</b>
+            <div class="um-test-windows">
+              <span v-for="kind in WINDOW_KINDS" :key="kind" class="um-mini-window">
+                {{ shortLabel(kind) }} {{ testWindowText(kind) }}
+              </span>
+            </div>
+          </template>
+          <template v-else>{{ t('usageMonitor.testFailed', { error: testResult.error || '' }) }}</template>
+        </div>
+        <div v-if="saveError" class="um-test-result is-error">{{ t('usageMonitor.createFailed', { error: saveError }) }}</div>
       </div>
-    </Teleport>
+
+      <template #footer>
+        <button type="button" class="fbtn fbtn--lg" :disabled="testing || saving" @click="runTest">
+          {{ testing ? t('usageMonitor.testing') : t('usageMonitor.test') }}
+        </button>
+        <button type="button" class="fbtn fbtn--lg" :disabled="saving" @click="closeDrawer">
+          {{ t('common.cancel') }}
+        </button>
+        <button type="button" class="fbtn fbtn--lg fbtn-primary" :disabled="saving" data-action="save-monitor" @click="save">
+          {{ saving ? t('usageMonitor.saving') : t('usageMonitor.save') }}
+        </button>
+      </template>
+    </BottomSheet>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Pencil, Plus, Trash2, X } from 'lucide-vue-next'
+import { Pencil, Plus, Trash2 } from 'lucide-vue-next'
+import BottomSheet from '@/components/common/BottomSheet.vue'
 import '@/assets/modal-footer-btn.css'
+import '@/assets/form-controls.css'
 import {
   useUsageMonitors, type MonitorPayload, type TestResult, type UsageMonitor, type UsageWindow,
 } from '@/composables/useUsageMonitors'
@@ -402,20 +403,7 @@ async function removeMonitor(m: UsageMonitor) {
 .um-switch.on::after { transform: translateX(14px); }
 .um-icon-btn { border: 1px solid transparent; background: transparent; color: var(--text-muted); width: 28px; height: 28px; border-radius: var(--radius-sm); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .um-icon-btn:hover { background: color-mix(in srgb, var(--text-primary) 8%, transparent); color: var(--text-primary); }
-.um-primary-btn { font: inherit; font-size: var(--font-size-sm); font-weight: 600; cursor: pointer; border: none; border-radius: var(--radius-sm); padding: 7px 12px; background: var(--accent-color); color: #fff; display: inline-flex; align-items: center; gap: 5px; }
-.um-primary-btn:disabled { opacity: .6; cursor: default; }
-.um-ghost-btn { font: inherit; font-size: var(--font-size-sm); cursor: pointer; border: 1px solid var(--border-color); background: var(--bg-primary); color: var(--text-secondary); padding: 6px 10px; border-radius: var(--radius-sm); display: inline-flex; align-items: center; gap: 5px; }
-.um-ghost-btn:hover { border-color: var(--accent-color); color: var(--accent-color); }
-.um-ghost-btn:disabled { opacity: .6; cursor: default; }
-
-.um-drawer-overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, .35); z-index: var(--z-overlay, 1000); display: flex; justify-content: flex-end; }
-.um-drawer { width: min(420px, 100%); height: 100%; background: var(--bg-primary); border-left: 1px solid var(--border-color); box-shadow: -8px 0 28px rgba(15,23,42,.14); display: flex; flex-direction: column; }
-.um-drawer-head { display: flex; align-items: center; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--border-color); }
-.um-drawer-head b { font-size: var(--font-size-lg); color: var(--text-primary); }
-.um-drawer-head .um-icon-btn { margin-left: auto; }
-.um-drawer-body { padding: 16px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 16px; }
-.um-field-label { font-size: var(--font-size-sm); color: var(--text-secondary); font-weight: 600; margin-bottom: 7px; }
-.um-field-hint { font-size: var(--font-size-xs); color: var(--text-muted); margin-top: 5px; line-height: 1.6; }
+.um-form { padding: var(--space-5) var(--space-7) var(--space-6); display: flex; flex-direction: column; gap: var(--space-4); }
 .um-provider-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .um-provider-option { display: flex; align-items: center; gap: 8px; padding: 8px 9px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-primary); cursor: pointer; font: inherit; font-size: var(--font-size-sm); color: var(--text-secondary); text-align: left; }
 .um-provider-option:hover { background: color-mix(in srgb, var(--text-primary) 6%, transparent); }
@@ -424,15 +412,11 @@ async function removeMonitor(m: UsageMonitor) {
 .um-provider-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .um-provider-detect { margin-left: auto; font-size: calc(9 * var(--dp)); color: var(--color-ok, #16a34a); flex: none; }
 .um-provider-detect.manual { color: var(--text-muted); }
-.um-input { width: 100%; font: inherit; font-size: var(--font-size-md); color: var(--text-primary); background: var(--bg-primary); border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 8px 10px; outline: none; box-sizing: border-box; }
-.um-input:focus { border-color: var(--accent-color); }
-.um-textarea { resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--font-size-sm); }
-.um-field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.um-checkbox-line { display: flex; align-items: center; gap: 6px; margin-top: 7px; font-size: var(--font-size-sm); color: var(--text-secondary); }
+.um-field-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4); }
+.um-checkbox-line { display: flex; align-items: center; gap: 6px; font-size: var(--font-size-sm); color: var(--text-secondary); }
 .um-checkbox-line input { accent-color: var(--accent-color); }
 .um-test-result { padding: 9px 10px; border-radius: var(--radius-sm); font-size: var(--font-size-xs); line-height: 1.6; }
 .um-test-result.is-ok { background: color-mix(in srgb, var(--color-ok, #16a34a) 12%, transparent); color: var(--color-ok, #16a34a); }
 .um-test-result.is-error { background: color-mix(in srgb, var(--color-bad, #dc2626) 12%, transparent); color: var(--color-bad, #dc2626); }
 .um-test-windows { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 5px; }
-.um-drawer-foot { display: flex; gap: 8px; justify-content: flex-end; padding: 12px 16px; border-top: 1px solid var(--border-color); }
 </style>
