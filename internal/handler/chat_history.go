@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 )
@@ -85,6 +86,10 @@ func ServeToolCallDetail(w http.ResponseWriter, r *http.Request) {
 	// soft-deleted row is still 404.
 	if !requireSessionOwnershipAny(w, r, record.SessionID, projectPath) {
 		return
+	}
+
+	if info := service.GetSessionFullInfoAny(record.SessionID); info != nil {
+		record.Input, record.Output = ai.PresentStoredToolCall(info.Backend, record.Name, record.Input, record.Output)
 	}
 
 	writeJSON(w, http.StatusOK, record)

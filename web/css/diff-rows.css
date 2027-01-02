@@ -58,6 +58,13 @@
     background-image: linear-gradient(to right, var(--diff-mod-accent) 3px, transparent 3px);
 }
 
+/* Between two replacements of one edit call. */
+.edit-diff-sep {
+    margin: var(--space-2) 0;
+    border: 0;
+    border-top: 1px dashed var(--border-color);
+}
+
 /* ── Line-number gutter on changed rows ──
    GitDiffView's .diff-linum carries an opaque --bg-tertiary, which paints over
    the row background and would hide both the tint and the rail in the gutter —

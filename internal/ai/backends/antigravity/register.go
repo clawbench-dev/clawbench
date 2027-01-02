@@ -1,9 +1,12 @@
 package antigravity
 
 import (
+	"clawbench/internal/ai"
 	"clawbench/internal/ai/backends"
 	"clawbench/internal/model"
 )
+
+const backendID = "antigravity"
 
 func init() {
 	// Antigravity (agy) is ACP-only: no CLI factory is set (CLI == nil), so
@@ -51,6 +54,12 @@ func init() {
 			// "sign in with its CLI" text instead of the command to run.
 			LoginCmd:  "agy acp --login",
 			SortOrder: 14,
+		},
+		Behavior: &ai.ACPBehavior{
+			ParseToolCall:       parseToolCall,
+			ParseToolCallUpdate: parseToolCallUpdate,
+			CanonicalToolInput:  canonicalToolInput,
+			ResolveToolOutput:   resolveToolOutput,
 		},
 		// Mid-turn injection is a second session/prompt (see midturn.go). agy
 		// echoes no marker where the message entered the turn, so the reply is

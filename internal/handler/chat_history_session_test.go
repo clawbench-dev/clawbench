@@ -47,6 +47,28 @@ func TestServeToolCallDetail_Found(t *testing.T) {
 	assert.Equal(t, "Read", result["name"])
 }
 
+// Records written before agy's arguments were mapped hold its native fields and
+// a bare "{}" result; the detail view must still be able to draw them.
+func TestServeToolCallDetail_OldAntigravityRecord(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	sessionID, err := service.CreateSession(env.ProjectDir, "antigravity", "Test", "antigravity", "", "default", "chat")
+	require.NoError(t, err)
+	msgID, err := service.AddChatMessage(env.ProjectDir, "antigravity", sessionID, "assistant", `{"blocks":[]}`, nil, false, "")
+	require.NoError(t, err)
+	require.NoError(t, service.UpsertToolCall(msgID, sessionID, "call_1", "Edit",
+		json.RawMessage(`{"Path":"/p/a.txt","Target":"beta","Replacement":"BETA"}`), "{}", "success", "/p/a.txt", true, 0))
+
+	req := newRequest(t, http.MethodGet, fmt.Sprintf("/api/ai/chat/tool-call?tool_id=call_1&message_id=%d", msgID), nil)
+	w := callHandler(ServeToolCallDetail, withProjectCookie(req, env.ProjectDir))
+	assertOK(t, w)
+
+	var result map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	assert.Equal(t, map[string]any{"file_path": "/p/a.txt", "old_string": "beta", "new_string": "BETA"}, result["input"])
+	assert.Empty(t, result["output"])
+}
+
 func TestServeToolCallDetail_MissingBothParams(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()

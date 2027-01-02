@@ -857,6 +857,13 @@ func (c *ClawBenchACPClient) RequestPermission(ctx context.Context, p acp.Reques
 	if toolInput == "" {
 		toolInput = c.cachedToolInput(sessionID, toolCallID)
 	}
+	if c.connRef != nil {
+		if b := acpBehavior(c.connRef.BackendID()); b != nil && b.CanonicalToolInput != nil {
+			if name, input, ok := b.CanonicalToolInput(json.RawMessage(toolInput)); ok {
+				toolName, toolInput = name, string(input)
+			}
+		}
+	}
 
 	// 自动批准：直接选第一个允许选项，不发卡片。这是唯一不需要人和不需要流的
 	// 路径，所以放在发卡之前（它什么都不发，也就没有「已结清的记录卡」）。
