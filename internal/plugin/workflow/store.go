@@ -575,9 +575,17 @@ func activeRunsForTask(triggerRef string) (int, error) {
 
 // markRunningRunsPaused 在启动时把 running 的运行标 paused（wait_reason = restart）。
 //
-// 规格 9.6：进程重启时还在 running 的运行与节点都标 paused，不自动续跑；
-// 已经 paused 的节点原样留着（原因不能丢——原来那条 UPDATE 没有状态条件，
-// 会把所有运行的节点行都改掉，包括正等用户处理的 paused 节点）。
+// 规格 9.6：进程重启时还在 running 的运行与节点都标 paused；已经 paused 的
+// 节点原样留着（原因不能丢）。运行与节点写的暂停类型是「服务重启中断」
+// （wait_reason = restart / 节点原因 restart）——这就是「被这次重启打断」的
+// 信号：只有重启那一刻还在 running 的才会是它，手动暂停（manual）、等用户
+// 处理（node）、已取消（cancelled）的运行都不碰。启动后由 StartRestartResume
+// 挑出 wait_reason = restart 的运行自动续跑（受 chat.auto_continue_enabled
+// 开关管）。
+//
+// 有一条分支例外：**有节点原本就停在等用户处理**的运行（部分暂停，status 仍是
+// running）不写 restart——那是等人，不是被打断，wait_reason 记成 node，重启
+// 后等用户自己点「继续」。
 //
 // 账本的 NodeStatuses 也要同步改成 paused：不然重启后点「继续」，账本里节点
 // 还写着 running，就绪判定（只认 pending）找不到任何就绪节点，整条运行会被
@@ -603,13 +611,33 @@ func markRunningRunsPaused() (int64, error) { //nolint:gocyclo // 查询 + 逐�
 		return 0, nil
 	}
 
+	// 有节点在等用户处理的运行单独记成 node（等人，不是被打断）。
+	waiting := map[string]bool{}
+	for _, id := range ids {
+		if run, rerr := getRun(id); rerr == nil && run != nil {
+			for _, st := range run.State.NodeStatuses {
+				if st == NodePaused {
+					waiting[id] = true
+					break
+				}
+			}
+		}
+	}
+	restartIDs := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if !waiting[id] {
+			restartIDs = append(restartIDs, id)
+		}
+	}
+	ts := now()
 	args := make([]any, 0, len(ids)+2)
-	args = append(args, WaitReasonRestart, now())
+	args = append(args, ts)
 	for _, id := range ids {
 		args = append(args, id)
 	}
+	// 先统一落 paused，再按有没有等用户处理的节点分别写 wait_reason。
 	res, err := writeExec(
-		`UPDATE workflow_runs SET status = 'paused', wait_reason = ?, error = '', updated_at = ? WHERE status = 'running' AND id IN (`+placeholders(len(ids))+`)`,
+		`UPDATE workflow_runs SET status = 'paused', error = '', updated_at = ? WHERE status = 'running' AND id IN (`+placeholders(len(ids))+`)`,
 		args...,
 	)
 	if err != nil {
@@ -622,10 +650,34 @@ func markRunningRunsPaused() (int64, error) { //nolint:gocyclo // 查询 + 逐�
 	if n == 0 {
 		return 0, nil
 	}
+	if len(restartIDs) > 0 {
+		wa := make([]any, 0, len(restartIDs)+1)
+		wa = append(wa, WaitReasonRestart)
+		for _, id := range restartIDs {
+			wa = append(wa, id)
+		}
+		if _, werr := writeExec(
+			`UPDATE workflow_runs SET wait_reason = ? WHERE id IN (`+placeholders(len(restartIDs))+`)`, wa...,
+		); werr != nil {
+			return n, werr
+		}
+	}
+	if len(waiting) > 0 {
+		wa := make([]any, 0, len(waiting)+1)
+		wa = append(wa, WaitReasonNode)
+		for id := range waiting {
+			wa = append(wa, id)
+		}
+		if _, werr := writeExec(
+			`UPDATE workflow_runs SET wait_reason = ? WHERE id IN (`+placeholders(len(waiting))+`)`, wa...,
+		); werr != nil {
+			return n, werr
+		}
+	}
 	// 被中断的运行里还在跑的节点记录标 paused（按 run_id 收口）；已经 paused
 	// 的节点不动（原因保留）。
 	nodeArgs := make([]any, 0, len(ids)+1)
-	nodeArgs = append(nodeArgs, now())
+	nodeArgs = append(nodeArgs, ts)
 	for _, id := range ids {
 		nodeArgs = append(nodeArgs, id)
 	}

@@ -57,6 +57,7 @@ import (
 	pluglive "clawbench/internal/plugin/live"
 	plugstats "clawbench/internal/plugin/stats"
 	plugtodo "clawbench/internal/plugin/todo"
+	plugworkflow "clawbench/internal/plugin/workflow"
 	"clawbench/internal/plugins"
 	"clawbench/internal/portregistry"
 	"clawbench/internal/push/common"
@@ -2334,6 +2335,15 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		// process (same reasoning as the SSH port above).
 		liveturn.Stop()
 
+		// Record the shutdown BEFORE cancelling anything: CancelAllSessions only
+		// reaches the runners that exist right now, so a worker that claims a
+		// session afterwards would run while the DB is closing (leaving a fresh
+		// streaming=1 row and a duplicate resume on the next boot). Background
+		// workers that can start new work check this flag. It also has to be set
+		// BEFORE CancelAllRunning/CancelAllSessions: the workflow engine reads it
+		// to tell a restart interrupt (paused · restart, resumable on boot) from
+		// a user cancel (cancelled, never resumed).
+		service.MarkShuttingDown()
 		// 1. Cancel running tasks and all interactive session contexts
 		//    so their executors can finalize. Must happen before the stream waits,
 		//    or an executor kept alive by a long-running prompt would never reach
@@ -2343,12 +2353,6 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		if service.GlobalScheduler != nil {
 			service.GlobalScheduler.CancelAllRunning()
 		}
-		// Record the shutdown BEFORE cancelling: CancelAllSessions only reaches
-		// the runners that exist right now, so a worker that claims a session
-		// afterwards would run while the DB is closing (leaving a fresh
-		// streaming=1 row and a duplicate resume on the next boot). Background
-		// workers that can start new work check this flag.
-		service.MarkShuttingDown()
 		service.CancelAllSessions()
 
 		// 2. Force a final flush of every actively streaming session BEFORE
@@ -2435,6 +2439,12 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// execution row, same task) rather than as an interactive turn — see
 	// internal/service/task_restart_resume.go.
 	service.StartTaskRestartResume()
+
+	// Workflow runs interrupted by the same restart (paused · wait_reason=restart):
+	// the engine writes that pause on a graceful shutdown, markRunningRunsPaused
+	// fills in hard-kill leftovers. Resumed through ResumeRun (short "continue"
+	// prompt, succeeded nodes keep their output), gated on the same switch.
+	plugworkflow.StartRestartResume()
 
 	// Start HTTP server using the pre-bound listener (blocking)
 	if scheme == schemeHTTPS {

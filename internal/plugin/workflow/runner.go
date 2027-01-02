@@ -119,6 +119,15 @@ const (
 	reasonStuck          = "stuck"
 )
 
+// cancelReasonForTurn 把「这一轮被取消」的原因翻成节点暂停原因：服务正在
+// 关闭时算重启打断（reasonRestart），其余是用户点了终止（reasonStoppedByUser）。
+func cancelReasonForTurn() string {
+	if service.IsShuttingDown() {
+		return reasonRestart
+	}
+	return reasonStoppedByUser
+}
+
 // reasonFromTurnErr 把一轮 RunTurn 的 Err 归成暂停原因：超时归 timeout，
 // 其余带原文当细节（原文可能来自后端，仅作说明）。
 func reasonFromTurnErr(errMsg string) string {
@@ -344,8 +353,9 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome { /
 		return e.retryAfterAskDisallowed(turnCtx, st, nodeSess, res.MsgID)
 	}
 	if res.CancelReason != "" {
-		// 用户点了终止（或运行被暂停）：单节点暂停，原因「已暂停（你点的）」。
-		return nodeOutcome{Status: NodePaused, Error: reasonStoppedByUser, MsgID: res.MsgID}
+		// 用户点了终止（或运行被暂停）：单节点暂停，原因「已暂停（你点的）」；
+		// 服务正在关闭（重启打断）时原因写「服务重启中断」。
+		return nodeOutcome{Status: NodePaused, Error: cancelReasonForTurn(), MsgID: res.MsgID}
 	}
 	if turnCtx.Err() == context.DeadlineExceeded {
 		return nodeOutcome{Status: NodePaused, Error: reasonTimeout, MsgID: res.MsgID}
@@ -453,7 +463,7 @@ func (e *engine) nudgeHandoff(ctx context.Context, st nodeStart, nodeSess string
 		emitNodeFinalize(st.RunSessionID, res.MsgID)
 		e.recordNodeMessage(st.RunNodeID, st.ExecSeq, res.MsgID)
 		if res.CancelReason != "" {
-			return nodeOutcome{Status: NodePaused, Error: reasonStoppedByUser, MsgID: res.MsgID}
+			return nodeOutcome{Status: NodePaused, Error: cancelReasonForTurn(), MsgID: res.MsgID}
 		}
 		if res.Err != "" {
 			return nodeOutcome{Status: NodePaused, Error: reasonFromTurnErr(res.Err), MsgID: res.MsgID}
@@ -580,7 +590,7 @@ func (e *engine) retryAfterAskDisallowed(ctx context.Context, st nodeStart, node
 		emitNodeFinalize(st.RunSessionID, res.MsgID)
 		e.recordNodeMessage(st.RunNodeID, st.ExecSeq, res.MsgID)
 		if res.CancelReason != "" {
-			return nodeOutcome{Status: NodePaused, Error: reasonStoppedByUser, MsgID: res.MsgID}
+			return nodeOutcome{Status: NodePaused, Error: cancelReasonForTurn(), MsgID: res.MsgID}
 		}
 		if res.Err != "" {
 			return nodeOutcome{Status: NodePaused, Error: reasonFromTurnErr(res.Err), MsgID: res.MsgID}

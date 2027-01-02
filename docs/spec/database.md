@@ -270,7 +270,7 @@ UNIQUE：`(message_id)`
 | state_json | TEXT | NOT NULL | `'{}'` | 引擎账本：边计数、边判定、轮次、节点状态、已计数节点、等待/计时锚点，以及 `manual`（待拼进下一轮的人工补充，按节点 id）、`resume`（这个节点的下一次启动是「接回同一次执行」，值是 `answer`（回答了提问）/ `chat`（对交接内容接着聊）/ `restart`（服务重启后继续）） |
 | input | TEXT | NOT NULL | `''` | 本次运行的初始输入（节点里 `{{input}}` 的来源）：手动运行在点「运行」时的弹窗里填（随 `POST /api/workflows/{id}/run` 的 `input` 带过去，可留空），定时任务用任务里写的提示词 |
 | status | TEXT | NOT NULL | — | running / paused（已暂停，wait_reason 区分 manual / restart / node）/ succeeded / cancelled |
-| wait_reason | TEXT | NOT NULL | `''` | 运行 `paused` 的来源（展示用）：`manual` 用户点了暂停 / `restart` 服务重启打断 / `node` 某个节点停住等你处理 |
+| wait_reason | TEXT | NOT NULL | `''` | 运行 `paused` 的来源（也是「重启后要不要自动续跑」的唯一信号）：`manual` 用户点了暂停 / `restart` 服务重启打断（启动后 `StartRestartResume` 会挑出来自动续跑，受 `chat.auto_continue_enabled` 开关管）/ `node` 某个节点停住等你处理 |
 | unattended | INTEGER | NOT NULL | `0` | **运行级「无人值守」模式**：1 = 审批自动通过、节点提问跳过、流转不确认（AI 自主决定下一步）；0 = 交互式（开着「交接前问我」的节点写出交接卡后停在「等你回答」，等用户点「提交到下一步」；没开则自动提交）。定时触发的运行建出来就是 1，手动运行默认 0，执行中可改（只管这一次运行，不写回流程配置）；与流程级的 `graph_json.autoApprove` 是「或」的关系 |
 | trigger | TEXT | NOT NULL | `'manual'` | manual / cron / event |
 | trigger_ref | TEXT | NOT NULL | `''` | 触发来源：定时任务 id 等 |

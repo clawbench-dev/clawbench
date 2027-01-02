@@ -381,9 +381,18 @@ func executeRun(ctx context.Context, run *Run, cmds chan runCommand) { //nolint:
 
 	res := e.drive(ctx, run)
 
-	// 暂停：取消前先把运行状态置成 paused；取消则落 cancelled。
+	// 服务正在关闭（重启打断）：这次运行不是用户取消的，按「已暂停 · 服务
+	// 重启中断」（wait_reason = restart）收尾，重启后 restart_resume.go 才能
+	// 识别出来自动续跑。终态（已跑完）不覆盖。**有节点原本就停在等用户处理
+	// （部分暂停）时不改成 restart**：那是等人，不是被打断，重启后不该自动拉起来。
 	paused := false
-	if ctx.Err() != nil {
+	restartPause := false
+	if service.IsShuttingDown() && !res.status.IsTerminal() && !hasWaitingNode(e, run) {
+		paused = true
+		restartPause = true
+		res = runResult{status: RunPaused, waitReason: WaitReasonRestart}
+	} else if ctx.Err() != nil {
+		// 暂停：取消前先把运行状态置成 paused；取消则落 cancelled。
 		if latest, _ := getRun(run.ID); latest != nil && latest.Status == RunPaused {
 			paused = true
 			res = runResult{status: RunPaused, waitReason: WaitReasonManual}
@@ -401,7 +410,11 @@ func executeRun(ctx context.Context, run *Run, cmds chan runCommand) { //nolint:
 				run.State.NodeStatuses[id] = NodePaused
 			}
 		}
-		markRunningNodesPaused(run.ID, reasonStoppedByUser)
+		nodeReason := reasonStoppedByUser
+		if restartPause {
+			nodeReason = reasonRestart
+		}
+		markRunningNodesPaused(run.ID, nodeReason)
 		run.Status = RunPaused
 		e.persistProgress(run, &run.State)
 		e.streamRunEnd(run, "运行已暂停")
@@ -439,6 +452,23 @@ func executeRun(ctx context.Context, run *Run, cmds chan runCommand) { //nolint:
 	stopWaitTimeout(run.ID)
 	finishEngineRun(run, res)
 	notifyTaskSettled(run, res)
+}
+
+// hasWaitingNode 报告这次中断里是否本来就「有节点停在等用户处理」（部分暂停）。
+// 判据看节点的暂停原因：只有「服务重启中断」（reasonRestart）是这次关停造成的，
+// 其它原因（asked / no_handoff / 手动终止…）都是关停前就在等人，这类运行不该
+// 被当成被打断的自动续跑。
+func hasWaitingNode(e *engine, run *Run) bool {
+	for id, st := range run.State.NodeStatuses {
+		if st != NodePaused {
+			continue
+		}
+		row, err := latestRunNode(run.ID, id, run.State.Rounds[id])
+		if err != nil || row == nil || row.Error != reasonRestart {
+			return true
+		}
+	}
+	return false
 }
 
 // finishPausedRun 把运行落成暂停态（不算终态、不发 done）。

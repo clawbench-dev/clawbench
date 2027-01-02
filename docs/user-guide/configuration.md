@@ -148,7 +148,7 @@
 | `recommend_enabled` | `false` | 每条回复后生成「下一步建议」 |
 | `recommend_context_messages` | `10` | 生成建议时参考最近几条消息 |
 | `fork_context_budget` | `100000` | 分叉 / 回溯时最多带多少字的历史过去，超出的省略 |
-| `auto_continue_enabled` | `false` | 回合异常中断（崩溃、空回复、后端报错）时自动发一句「继续」。手动取消的不会续 |
+| `auto_continue_enabled` | `false` | 回合异常中断（崩溃、空回复、后端报错）时自动发一句「继续」。手动取消的不会续；服务重启打断的会话、定时任务、工作流运行也在启动后自动续上 |
 | `auto_continue_max_retries` | `3` | 自动续接最多几次。`-1`＝不限（服务端仍有内部上限），`0`＝不重试 |
 | `restart_resume_window_minutes` | `60` | 重启后，多久以内被中断的回合才自动续上。`0`＝不看时间，一律续 |
 | `auto_rename_enabled` | `true` | 会话第一次有标题时，用 AI 摘要生成名字。没配通用辅助模型时自动退回本地标题，所以默认是开的 |
