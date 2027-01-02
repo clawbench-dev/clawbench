@@ -138,7 +138,7 @@ describe('TocDock', () => {
     window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, bubbles: true, clientX: 340 }))
     await nextTick()
 
-    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true }))
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true, pointerType: 'mouse' }))
     await nextTick()
 
     expect(setWidth).toHaveBeenCalled()
@@ -156,7 +156,7 @@ describe('TocDock', () => {
     window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, bubbles: true, clientX: 350 }))
     await nextTick()
 
-    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true }))
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true, pointerType: 'mouse' }))
     await nextTick()
 
     expect(setWidth).toHaveBeenCalled()
@@ -186,7 +186,7 @@ describe('TocDock', () => {
     window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, bubbles: true, clientX: 260 }))
     await nextTick()
 
-    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true }))
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true, pointerType: 'mouse' }))
     await nextTick()
 
     expect(setWidth).toHaveBeenCalled()
@@ -204,7 +204,7 @@ describe('TocDock', () => {
     window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, bubbles: true, clientX: 250 }))
     await nextTick()
 
-    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true }))
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true, pointerType: 'mouse' }))
     await nextTick()
 
     expect(setWidth).toHaveBeenCalled()
@@ -223,11 +223,12 @@ describe('TocDock', () => {
     const divider = wrapper.find('.toc-dock-divider')
     pressDivider(divider, 300)
     await nextTick()
-    expect(document.body.classList.contains('toc-dock-resizing')).toBe(true)
+    expect(document.body.classList.contains('split-view-dragging')).toBe(true)
 
-    // Unmount mid-drag: should clean up the body class and listeners.
+    // Unmount mid-drag: the shared SplitDivider drops its body class and
+    // window listeners when it goes away.
     wrapper.unmount()
-    expect(document.body.classList.contains('toc-dock-resizing')).toBe(false)
+    expect(document.body.classList.contains('split-view-dragging')).toBe(false)
   })
 })
 
@@ -252,7 +253,7 @@ describe('TocDock — drag highlight survives touch', () => {
     await nextTick()
     expect(el.classList.contains('resize-divider--expanded')).toBe(true)
 
-    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true }))
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true, pointerType: 'mouse' }))
     await nextTick()
     expect(el.classList.contains('resize-divider--expanded')).toBe(false)
   })
@@ -264,20 +265,19 @@ describe('TocDock — drag highlight survives touch', () => {
     pressDivider(divider, 300)
     await nextTick()
     expect(el.classList.contains('resize-divider--expanded')).toBe(true)
-    window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, bubbles: true }))
+    window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, bubbles: true, pointerType: 'mouse' }))
     await nextTick()
     expect(el.classList.contains('resize-divider--expanded')).toBe(false)
   })
 
-  it('styles the expanded host band for :active, --expanded and hover', () => {
-    // The host geometry is TocDock's own (the line rules are shared — see
-    // resizeDivider.css.test.ts). Styling only `:active` is the bug this guards
-    // against: touch loses `:active` mid-swipe.
+  it('delegates the drag highlight to the shared SplitDivider', () => {
+    // The highlight geometry now belongs to SplitDivider (which covers
+    // `:active`, `--expanded` and `:hover` plus the touch `pointer: coarse`
+    // thickening and grab band). TocDock must not restate any of it.
     const src = readSource('file/TocDock.vue')
     const style = src.slice(src.indexOf('<style'))
-    expect(style).toMatch(/\.toc-dock-divider:active,\s*\.toc-dock-divider\.resize-divider--expanded/)
-    // Left-docked shift must apply while dragging, or the highlight sits off-centre.
-    expect(style).toMatch(/\.toc-dock--left \.toc-dock-divider\.resize-divider--expanded/)
+    expect(style).not.toMatch(/\.toc-dock-divider(:active|:hover|\.resize-divider--expanded|::before)/)
+    expect(src).toContain('<SplitDivider')
   })
 
   it('must not clip the divider band (overflow: visible, not hidden)', () => {
@@ -296,27 +296,24 @@ describe('TocDock — drag highlight survives touch', () => {
   })
 
   it('sizes the divider host to the 1px resting line, not a 6px bar', () => {
-    // The rendered line IS the host width. The old 6px host painted a
-    // 6x-too-thick grey separator next to the 1px `--border-color` used by every
-    // other divider (FileHeader, dock header, SplitDivider). The grab area is
-    // the `::before` band, so the extra pixels bought nothing.
+    // The rendered line IS the host width, and the host is now the shared
+    // SplitDivider whose resting width is the shared 1px gutter token. TocDock
+    // must not override it (the regression was a 6px bar next to the 1px
+    // `--border-color` used everywhere else).
     const src = readSource('file/TocDock.vue')
     const scoped = src.slice(src.indexOf('<style scoped>'))
     const rule = scoped.match(/\.toc-dock-divider\s*\{([^}]*)\}/)
-    expect(rule, '.toc-dock-divider rule must exist').not.toBeNull()
-    expect(rule![1]).toMatch(/(width):\s*(?:calc\(\s*1\s*\*\s*var\(--dp\)\s*\)|1px)/)
-    expect(rule![1], 'the divider host must stay 1px at rest').not.toMatch(/width:\s*[2-9]\d*px/)
+    expect(rule, '.toc-dock-divider placement rule must exist').not.toBeNull()
+    expect(rule![1], 'TocDock must leave the shared resting width alone')
+      .not.toMatch(/\bwidth\s*:/)
   })
 
   it('consumes the shared line element instead of its own', () => {
-    // The inner line moved to assets/resize-divider.css so both dividers share
-    // one definition. A leftover local class would silently reintroduce the
-    // duplicated (and drift-prone) copy.
+    // The inner line lives in assets/resize-divider.css, owned by SplitDivider.
     const wrapper = mountDock()
-    const el = wrapper.find('.toc-dock-divider').element as HTMLElement
+    expect(wrapper.find('.toc-dock-divider').exists()).toBe(true)
     expect(wrapper.find('.resize-divider__line').exists()).toBe(true)
     expect(wrapper.find('.toc-dock-divider__line').exists()).toBe(false)
-    expect(el.classList.contains('resize-divider')).toBe(true)
   })
 })
 
@@ -325,7 +322,7 @@ function pressDivider(divider: { element: Element | null }, clientX: number) {
   const el = divider.element as HTMLElement
   el.setPointerCapture = vi.fn()
   el.releasePointerCapture = vi.fn()
-  el.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, button: 0, bubbles: true, clientX }))
+  el.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, button: 0, bubbles: true, clientX, pointerType: 'mouse' }))
 }
 
 /** Read an SFC source; cwd differs between a bare vitest run and vitest-run.sh. */

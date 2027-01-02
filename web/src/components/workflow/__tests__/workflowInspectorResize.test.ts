@@ -43,8 +43,9 @@ describe('workflow inspector pane is resizable', () => {
     expect(canvasSfc).toMatch(/<SplitDivider\s+v-if="!wide\.isWideScreen\.value && inspectorOpen"[\s\S]{0,300}?@dragmove="onInspectorDrag"/)
     expect(canvasSfc).toContain('wf-inspector-divider is-overlay')
     expect(canvasSfc).toMatch(/\.wf-inspector-divider\.is-overlay[^{]*\{[^}]*position:\s*absolute/)
-    // 线跟别处一样细：不跟触屏那档 3dp 加粗。
-    expect(canvasSfc).toMatch(/\.wf-inspector-divider\.is-overlay[^{]*\{[^}]*width:\s*1px/)
+    // 跟别处完全一致：宽度（含触屏那档 3dp）交给 SplitDivider，不在这里覆盖。
+    expect(canvasSfc).not.toMatch(/\.wf-inspector-divider\.is-overlay[^{]*\{[^}]*width:/)
+    expect(canvasSfc).not.toMatch(/\.wf-inspector-divider\.is-overlay[^{]*\{[^}]*margin:/)
     // 窄屏浮层的宽度不再写死：内联样式 min(拖出来的宽度, 90%)。
     expect(canvasSfc).toMatch(/:style="\{ width: wide\.isWideScreen\.value \? `\$\{inspectorWidth\}px` : `min\(\$\{inspectorWidth\}px, 90%\)` \}"/)
     expect(canvasSfc).not.toMatch(/\.wf-inspector-slot\.is-overlay\s*\{[^}]*width:\s*min\(calc\(320/)

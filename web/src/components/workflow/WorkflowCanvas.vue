@@ -1756,15 +1756,12 @@ defineExpose({ requestBack, confirmLeave })
 }
 
 /* 窄屏浮层的拖拽条：绝对定位贴在面板左边缘（right 由内联样式给出）。
-   线跟别处的分隔条一样细（1px），不跟触屏那档 3dp 加粗——可抓范围已经由
-   SplitDivider 的 ::before 撑到 ±12dp，不靠把线画粗。 */
-.wf-inspector-divider.is-overlay,
-.wf-inspector-divider.is-overlay.resize-divider--expanded {
+   宽度、触屏那档 3dp 加粗、悬停/拖拽的 2px 高亮全部沿用 SplitDivider 自己
+   的几何（跟别处一模一样），这里只负责定位和层级——浮层要压住面板（6）。 */
+.wf-inspector-divider.is-overlay {
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 1px;
-  margin: 0;
   z-index: 7;
 }
 
