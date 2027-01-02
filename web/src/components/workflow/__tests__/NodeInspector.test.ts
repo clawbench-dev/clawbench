@@ -219,4 +219,75 @@ describe('NodeInspector', () => {
     expect(wrapper.findComponent({ name: 'AgentSkillsDrawer' }).props('readonly')).toBe(true)
     expect(wrapper.findComponent({ name: 'AgentKBDrawer' }).props('readonly')).toBe(true)
   })
+
+  // 快照页的「执行记录」：同一节点跑过几轮就列几行，点了发出 open-exec（带 execId）。
+  it('lists the executions of this node in snapshot mode and emits open-exec with the execId', async () => {
+    const node = { id: 'n1', type: 'agent', name: '步骤一', x: 0, y: 0, agentId: 'a1', prompt: '执行' }
+    const executions = [
+      { execId: 'e1', nodeId: 'n1', sessionId: 's1', status: 'succeeded', iteration: 0, execSeq: 0, output: '', error: '', startedAt: '2026-01-01T10:00:00Z', finishedAt: '' },
+      { execId: 'e2', nodeId: 'n1', sessionId: 's2', status: 'running', iteration: 1, execSeq: 0, output: '', error: '', startedAt: '2026-01-01T11:00:00Z', finishedAt: '' },
+    ]
+    const wrapper = mount(NodeInspector, {
+      props: { node, prevNodes: [], readonly: true, executions },
+      global: {
+        stubs: {
+          AgentMCPDrawer: true,
+          AgentSkillsDrawer: true,
+          AgentKBDrawer: true,
+          AgentIcon: { template: '<span class="agent-icon-stub" />' },
+        },
+      },
+    })
+    const block = wrapper.find('[data-role="workflow-node-executions"]')
+    expect(block.exists()).toBe(true)
+    expect(block.text()).toContain('workflow.node.executions(2)')
+    const rows = wrapper.findAll('[data-action="workflow-open-execution"]')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].text()).toContain('workflow.run.round(1)')
+    expect(rows[1].text()).toContain('workflow.run.round(2)')
+    await rows[1].trigger('click')
+    expect(wrapper.emitted('open-exec')?.[0]?.[0]).toMatchObject({ execId: 'e2', sessionId: 's2' })
+  })
+
+  it('hides the executions block on the editor page and disables rows with no session yet', () => {
+    // 编辑页不传 executions → 整块不出现
+    const editor = mountInspector()
+    expect(editor.find('[data-role="workflow-node-executions"]').exists()).toBe(false)
+
+    const node = { id: 'n1', type: 'agent', name: '步骤一', x: 0, y: 0, agentId: 'a1', prompt: '执行' }
+    const wrapper = mount(NodeInspector, {
+      props: {
+        node,
+        prevNodes: [],
+        readonly: true,
+        executions: [
+          { execId: 'e1', nodeId: 'n1', sessionId: '', status: 'running', iteration: 0, execSeq: 0, output: '', error: '', startedAt: '', finishedAt: '' },
+        ],
+      },
+      global: {
+        stubs: {
+          AgentMCPDrawer: true,
+          AgentSkillsDrawer: true,
+          AgentKBDrawer: true,
+          AgentIcon: { template: '<span class="agent-icon-stub" />' },
+        },
+      },
+    })
+    const row = wrapper.find('[data-action="workflow-open-execution"]')
+    expect((row.element as HTMLButtonElement).disabled).toBe(true)
+    // 这次运行没跑到这一步：给一句说明，不渲染空列表
+    const empty = mount(NodeInspector, {
+      props: { node, prevNodes: [], readonly: true, executions: [] },
+      global: {
+        stubs: {
+          AgentMCPDrawer: true,
+          AgentSkillsDrawer: true,
+          AgentKBDrawer: true,
+          AgentIcon: { template: '<span class="agent-icon-stub" />' },
+        },
+      },
+    })
+    expect(empty.find('[data-role="workflow-node-executions"]').text()).toContain('workflow.node.noExecutions')
+    expect(empty.findAll('[data-action="workflow-open-execution"]')).toHaveLength(0)
+  })
 })

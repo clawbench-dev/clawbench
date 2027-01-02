@@ -225,3 +225,41 @@ describe('snapshot page paints the state of the run that was opened (source cont
     expect(node).toMatch(/const isWaiting = computed\(\(\) => status\.value === 'paused'\)/)
   })
 })
+
+describe('entering an execution from the snapshot page (source contract)', () => {
+  const canvas = readWebFile('src/components/workflow/WorkflowCanvas.vue')
+  const tab = readWebFile('src/components/workflow/WorkflowTab.vue')
+  const inspector = readWebFile('src/components/workflow/NodeInspector.vue')
+
+  it('keeps the opened run detail and feeds the node executions to the inspector', () => {
+    // 快照页把这次运行的详情留下来（含 nodes 执行记录），点节点时按节点过滤
+    expect(canvas).toContain('const snapshotRunDetail = ref<WorkflowRun | null>(null)')
+    expect(canvas).toMatch(/const selectedNodeExecutions = computed\([\s\S]*?nodeExecutions\(snapshotRunDetail\.value, selectedNodeId\.value\)/)
+    // 只认打开的那条运行：WS 刷新时一起更新
+    expect(canvas).toMatch(/refreshSnapshotRun[\s\S]*?snapshotRunDetail\.value = run/)
+    expect(canvas).toContain(':executions="selectedNodeExecutions"')
+    // 编辑页不传（undefined → 块不渲染）
+    expect(canvas).toMatch(/if \(!snapshotMode\.value \|\| !selectedNodeId\.value\) return undefined/)
+    // 点了某次执行：带 execId 交给宿主（不带 execId 会落到最近一次执行）
+    expect(canvas).toMatch(/function onOpenExecution\(ex: NodeExecution\)[\s\S]*?emit\('open-exec', \{[\s\S]*?execId: ex\.execId/)
+    expect(canvas).toContain('@open-exec="onOpenExecution"')
+  })
+
+  it('the tab switches to the run session and asks the chat panel for that execution', () => {
+    expect(tab).toContain('@open-exec="openExecution"')
+    expect(tab).toMatch(/async function openExecution\(payload[\s\S]*?requestOpenWorkflowNode\(\{[\s\S]*?sessionId: payload\.sessionId,[\s\S]*?execId: payload\.execId/)
+    expect(tab).toMatch(/async function openExecution\(payload[\s\S]*?sessionIdentity\.switchSession\(payload\.sessionId, undefined, \{ includeArchived: true \}\)/)
+    expect(tab).toMatch(/async function openExecution\(payload[\s\S]*?sessionIdentity\.openChatPanel\(\)/)
+    // 已经在运行会话里不重复 switchSession（重载一遍）
+    expect(tab).toMatch(/if \(sessionIdentity\.currentSessionId\.value !== payload\.sessionId\)/)
+    // 归档 / 定时触发的运行会话不带 includeArchived 会 404 被当成会话没了
+    expect(tab).toContain('includeArchived: true')
+  })
+
+  it('the inspector renders one row per execution and disables rows with no session yet', () => {
+    expect(inspector).toContain('data-role="workflow-node-executions"')
+    expect(inspector).toContain('data-action="workflow-open-execution"')
+    expect(inspector).toMatch(/:disabled="!ex\.sessionId"/)
+    expect(inspector).toContain("emit('open-exec', ex)")
+  })
+})

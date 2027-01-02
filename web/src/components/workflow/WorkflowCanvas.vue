@@ -77,6 +77,7 @@ import {
 } from './graphAdapter'
 import { createEditHistory } from './editHistory'
 import { displayNodeStatus } from './runStages'
+import { nodeExecutions, type NodeExecution } from './nodeChat'
 import { useWorkflowRunUpdates } from './runUpdates'
 
 const props = defineProps<{
@@ -91,6 +92,8 @@ const emit = defineEmits<{
   deleted: []
   /** 快照面板里点了某条快照 / 某次运行：宿主打开只读快照页。 */
   'open-snapshot': [payload: { runId: string; workflowId: string }]
+  /** 快照页的节点配置面板里点了某一次执行：宿主切到运行会话并进那次执行的节点视图。 */
+  'open-exec': [payload: { sessionId: string; nodeId: string; name: string; execId: string }]
 }>()
 
 const { t } = useI18n()
@@ -188,6 +191,11 @@ const workflowUsesInput = ref(false)
 const snapshotMode = computed(() => !!props.snapshotRunId)
 /** 快照页顶部的说明：快照时间（那次运行的开始时间）。 */
 const snapshotRun = ref<{ startedAt: string; workflowName: string } | null>(null)
+/**
+ * 快照页打开的那条运行的完整详情（含 `nodes` 执行记录）。
+ * 「执行记录」列表与节点状态都从它来；跟着 workflow_run_update 一起刷新。
+ */
+const snapshotRunDetail = ref<WorkflowRun | null>(null)
 
 /**
  * 快照页的节点状态：来自**打开这次快照的那条运行**（props.snapshotRunId）的
@@ -219,6 +227,7 @@ async function refreshSnapshotRun() {
     // 运行期间用户可能已经切去别的快照页 / 有更新的响应：核对一次再落状态。
     if (seq !== snapshotRefreshSeq) return
     if (!snapshotMode.value || props.snapshotRunId !== run.id) return
+    snapshotRunDetail.value = run
     applyRunStatuses(run)
   } catch (err) {
     appLog.w(TAG, 'refresh snapshot run failed', err)
@@ -246,6 +255,11 @@ let suppressDirty = false
 
 const selectedNodeId = ref<string | null>(null)
 const selectedEdgeId = ref<string | null>(null)
+/** 快照页选中的节点在打开的那条运行里的全部执行记录（编辑页不传）。 */
+const selectedNodeExecutions = computed((): NodeExecution[] | undefined => {
+  if (!snapshotMode.value || !selectedNodeId.value) return undefined
+  return nodeExecutions(snapshotRunDetail.value, selectedNodeId.value)
+})
 /** 没选中任何东西时，用户点边缘把手手动拉出空面板。 */
 const inspectorPinned = ref(false)
 /** 小地图默认收起：按钮在右下角缩放控件那一列的最下面，点一下展开、再点收起。 */
@@ -385,6 +399,7 @@ async function load() {
       graph = run.graph ?? { version: 1, nodes: [], edges: [] }
       name.value = run.workflowName || t('workflow.snapshot.title')
       snapshotRun.value = { startedAt: run.startedAt || '', workflowName: run.workflowName || '' }
+      snapshotRunDetail.value = run
       applyGraphSettings(graph)
       appOwned.value = false
       // 只认打开这次快照的那条运行的状态（同一张快照被多条运行用过，不混用）。
@@ -603,6 +618,22 @@ function onNodeClick(payload: { node: Node<FlowNodeData> }) {
   selectedNodeId.value = payload.node.id
   selectedEdgeId.value = null
   showFlowSettings.value = false
+}
+
+/**
+ * 快照页的节点配置面板里点了某一次执行：交给宿主切到那条运行会话并打开
+ * 这次执行的节点视图。必须带上 execId（同一步多轮执行是不同会话）。
+ */
+function onOpenExecution(ex: NodeExecution) {
+  const run = snapshotRunDetail.value
+  const node = selectedNodeData.value
+  if (!run?.sessionId || !node || !ex.execId) return
+  emit('open-exec', {
+    sessionId: run.sessionId,
+    nodeId: node.id,
+    name: node.name || ex.nodeId,
+    execId: ex.execId,
+  })
 }
 
 function onEdgeClick(payload: { edge: Edge }) {
@@ -1317,7 +1348,9 @@ defineExpose({ requestBack, confirmLeave })
           :readonly="locked"
           :run-status="selectedNodeData.runStatus"
           :default-timeout-sec="flowDefaultTimeoutSec"
+          :executions="selectedNodeExecutions"
           @delete="deleteSelected"
+          @open-exec="onOpenExecution"
         />
         <div v-else class="wf-inspector-empty">
           <p class="wf-inspector-empty-text">{{ t('workflow.canvas.selectHint') }}</p>

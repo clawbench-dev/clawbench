@@ -14,6 +14,29 @@
       {{ t('workflow.node.runStatusJoin', { label: t('workflow.node.runStatus'), status: t(`workflow.status.${runStatusKey(runStatus)}`) }) }}
     </div>
 
+    <!-- 快照页：这一步在这条运行里的执行记录（一次执行一条会话），点一行进那次会话。
+         编辑页不传 executions，这块整个不出现。 -->
+    <div v-if="executions" class="wf-exec-block" data-role="workflow-node-executions">
+      <div class="wf-exec-title">{{ t('workflow.node.executions', { n: executions.length }) }}</div>
+      <div v-if="executions.length === 0" class="wf-exec-empty">{{ t('workflow.node.noExecutions') }}</div>
+      <button
+        v-for="ex in executions"
+        :key="ex.execId"
+        type="button"
+        class="wf-exec-row"
+        data-action="workflow-open-execution"
+        :disabled="!ex.sessionId"
+        :title="ex.sessionId ? t('workflow.node.openExecution') : t('workflow.node.executionNoSession')"
+        @click="emit('open-exec', ex)"
+      >
+        <span class="wf-exec-dot" :data-tone="runStatusTone(ex.status)"></span>
+        <span class="wf-exec-round">{{ t('workflow.run.round', { n: ex.iteration + 1 }) }}</span>
+        <span class="wf-exec-status">{{ t(`workflow.status.${runStatusKey(ex.status)}`) }}</span>
+        <span class="wf-exec-time">{{ formatRelativeTime(ex.startedAt) }}</span>
+        <ArrowUpRight :size="13" class="wf-exec-go" />
+      </button>
+    </div>
+
     <div class="wf-inspector-tabs">
       <SegmentedTabs
         :model-value="tab"
@@ -253,7 +276,7 @@
  */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Bot, Check, Trash2 } from 'lucide-vue-next'
+import { ArrowUpRight, Bot, Check, Trash2 } from 'lucide-vue-next'
 import MenuSelect from '@/components/common/MenuSelect.vue'
 import SwitchControl from '@/components/common/SwitchControl.vue'
 import DefaultableSelect from './DefaultableSelect.vue'
@@ -275,9 +298,11 @@ import { useAgentKb } from '@/composables/useAgentKb'
 import { useHostApps } from '@/composables/useHostApps'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
+import { formatRelativeTime } from '@/utils/format'
 import { modeDisplayName, effortDisplayName } from '@/utils/optionDisplay'
 import { enabledMcpCount, mcpServersWithApps } from '@/utils/agentCapabilities'
 import { runStatusKey, runStatusTone } from './api'
+import type { NodeExecution } from './nodeChat'
 import type { FlowNodeData } from './graphAdapter'
 
 const props = defineProps<{
@@ -288,9 +313,14 @@ const props = defineProps<{
   runStatus?: string
   /** 流程默认单步超时（秒）；节点留空时用它。0 = 未配，按 1800。 */
   defaultTimeoutSec?: number
+  /**
+   * 快照页：这一步在打开的那条运行里的全部执行记录（按发生先后）。
+   * 传了才渲染「执行记录」块；编辑页不传（undefined）。
+   */
+  executions?: NodeExecution[]
 }>()
 
-defineEmits<{ delete: [] }>()
+const emit = defineEmits<{ delete: []; 'open-exec': [exec: NodeExecution] }>()
 
 const { t } = useI18n()
 
@@ -642,6 +672,98 @@ function onAgentChange(v: unknown) {
 
 .wf-inspector-run[data-tone='ok'] {
   color: var(--color-success, #2f9e44);
+}
+
+/* 快照页的「执行记录」块：一次执行一行，点了进那次会话。 */
+.wf-exec-block {
+  display: flex;
+  flex-direction: column;
+  gap: calc(2 * var(--dp));
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  flex: none;
+}
+
+.wf-exec-title {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-secondary);
+}
+
+.wf-exec-empty {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+
+.wf-exec-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: calc(4 * var(--dp)) calc(4 * var(--dp));
+  border: none;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: inherit;
+  font-size: var(--font-size-xs);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.wf-exec-row:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+
+.wf-exec-row:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.wf-exec-dot {
+  flex: none;
+  width: calc(7 * var(--dp));
+  height: calc(7 * var(--dp));
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.wf-exec-dot[data-tone='running'],
+.wf-exec-dot[data-tone='waiting'] {
+  background: var(--color-warning, #e08a00);
+}
+
+.wf-exec-dot[data-tone='ok'] {
+  background: var(--color-success, #2f9e44);
+}
+
+.wf-exec-round {
+  flex: none;
+  color: var(--text-primary);
+}
+
+.wf-exec-status {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.wf-exec-time {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.wf-exec-go {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.wf-exec-row:hover:not(:disabled) .wf-exec-go {
+  color: var(--accent-color);
 }
 
 /* .wf-field / .wf-label live in assets/workflow-inspector.css (global). */

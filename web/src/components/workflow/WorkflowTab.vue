@@ -12,6 +12,7 @@
       :workflow-id="snapshotWorkflowId"
       :snapshot-run-id="snapshotRunId"
       @back="closeSnapshot"
+      @open-exec="openExecution"
     />
     <WorkflowCanvas
       v-else
@@ -34,7 +35,7 @@
  * "back from the canvas" and "a template was just created" both land on the
  * same, single piece of state; neither child needs to know the other exists.
  */
-import { inject, ref, watch } from 'vue'
+import { inject, nextTick, ref, watch } from 'vue'
 import { useDataRefresh } from '@/composables/useDataRevision'
 import { useSessionIdentity } from '@/composables/useSessionIdentity'
 import { usePanelBack } from '@/composables/useBackHandler'
@@ -43,6 +44,7 @@ import type { BackReason } from '@/composables/useNavigationStateMachine'
 import WorkflowList from '@/components/workflow/WorkflowList.vue'
 import WorkflowCanvas from '@/components/workflow/WorkflowCanvas.vue'
 import { openSnapshotRequest, openWorkflowRequest } from './newRequest'
+import { requestOpenWorkflowNode } from './nodeRequest'
 
 const props = defineProps<{ active: boolean }>()
 
@@ -111,15 +113,54 @@ async function closeSnapshot() {
 // 内滑 / 安卓返回键走的是状态机的「回跳转来源」那一步，不经过 closeSnapshot：
 // 来源被消费掉时把快照页一起收掉，否则窄屏切回会话后再点工作流页签，还会停在
 // 刚才那张只读快照上（宽屏左栏同理）。
+//
+// 例外：从快照页主动跳去某次执行的会话时（openExecution）快照页要留着——
+// 用户口径是「返回总览后再点工作流页签，回到刚才那张快照」。
+let keepSnapshotOnOriginSettle = false
 watch(
   () => navigation.hasOrigin.value,
   (has, had) => {
-    if (had && !has && snapshotRunId.value) snapshotRunId.value = null
+    if (had && !has && snapshotRunId.value && !keepSnapshotOnOriginSettle) snapshotRunId.value = null
+    keepSnapshotOnOriginSettle = false
   },
 )
 
 function onCreated(id: string) {
   editing.value = id
+}
+
+/**
+ * 快照页的节点配置面板里点了某一次执行：切到那条运行会话并请聊天面板进那次
+ * 执行的节点视图（带 execId，同一步多轮是不同会话）。
+ *
+ * 快照页留在原地（页签是 v-show 常驻）：返回先回运行总览，再点工作流页签
+ * 就还是刚才那张快照。
+ */
+async function openExecution(payload: { sessionId: string; nodeId: string; name: string; execId: string }) {
+  if (!payload?.sessionId || !payload?.nodeId) return
+  requestOpenWorkflowNode({
+    sessionId: payload.sessionId,
+    nodeId: payload.nodeId,
+    name: payload.name || payload.nodeId,
+    execId: payload.execId || '',
+  })
+  // 切回会话会把「流程快照」的跳转来源结算掉；这次是主动去看某次执行，
+  // 快照页要留着（返回总览后再点工作流页签能回到它）。
+  keepSnapshotOnOriginSettle = true
+  try {
+    if (sessionIdentity.currentSessionId.value !== payload.sessionId) {
+      // 这条运行可能是归档的（或定时触发的隐藏运行会话）：不带 includeArchived
+      // 时 GET /api/ai/chat 会 404，被当成「会话没了」甩到别的会话去。跟
+      // App.vue 里从任务执行跳会话同一个写法。
+      await sessionIdentity.switchSession(payload.sessionId, undefined, { includeArchived: true })
+    }
+    sessionIdentity.openChatPanel()
+  } catch {
+    // 切换失败也不阻断：会话与节点视图的请求都还在，用户可以从会话列表点进去。
+  } finally {
+    // 兜底：来源没被结算掉（watcher 没触发）时也要把标记清掉，别让它一直拦着。
+    void nextTick(() => { keepSnapshotOnOriginSettle = false })
+  }
 }
 
 /**
