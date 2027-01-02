@@ -54,6 +54,9 @@ func clearCredentialEnv(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
+	// os.UserHomeDir() reads USERPROFILE on Windows, not HOME: without this the
+	// test would read the runner's real home and find its ~/.kimi credentials.
+	t.Setenv("USERPROFILE", dir)
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(dir, "claude-empty"))
 	t.Setenv("CODEX_HOME", filepath.Join(dir, "codex-empty"))
 	t.Setenv("CODEBUDDY_CLI_AUTH_FILE", filepath.Join(dir, "no-auth-file"))

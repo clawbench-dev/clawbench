@@ -101,7 +101,7 @@ func TestRunCommand_SuccessAndFailure(t *testing.T) {
 
 	_, err = RunCommand(context.Background(), Monitor{
 		Name: "test", Provider: ProviderCommand, TimeoutSeconds: 5,
-		Command: `echo "boom" >&2; exit 3`,
+		Command: commandWritingStderrAndFailing("boom", 3),
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "boom")

@@ -343,5 +343,8 @@ func TestPatch_ConcurrentWritesKeepBothKeys(t *testing.T) {
 	assert.Contains(t, string(data), "app_idle_stop_minutes: 9")
 	info, err := os.Stat(filepath.Join(dir, "config", ".config.lock"))
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	// Windows 不保留 Unix 权限位（Go 报 0666），这条断言只在别的平台有意义。
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
 }

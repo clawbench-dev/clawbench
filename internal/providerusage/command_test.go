@@ -2,12 +2,41 @@ package providerusage
 
 import (
 	"context"
+	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// RunCommand 把命令交给宿主 shell 执行（Windows 是 cmd.exe /C，其余是 sh -c）。
+// 测试命令不能假设 POSIX 语法，所以这几个助手按平台拼命令。
+
+// commandWithSecretCheck 只有环境变量等于 want 时才输出 payload。
+func commandWithSecretCheck(varName, want, payload string) string {
+	if runtime.GOOS == "windows" {
+		return `if "%` + varName + `%"=="` + want + `" echo ` + payload
+	}
+	return "test \"$" + varName + "\" = " + want + " && printf '%s' '" + payload + "'"
+}
+
+// commandWithEmptyEnvCheck 只有环境变量为空（未设置）时才输出 payload。
+func commandWithEmptyEnvCheck(varName, payload string) string {
+	if runtime.GOOS == "windows" {
+		return fmt.Sprintf(`if not defined %s echo %s`, varName, payload)
+	}
+	return "test -z \"$" + varName + "\" && printf '%s' '" + payload + "'"
+}
+
+// commandWritingStderrAndFailing 往 stderr 写 msg 并以 code 退出。
+func commandWritingStderrAndFailing(msg string, code int) string {
+	if runtime.GOOS == "windows" {
+		return fmt.Sprintf(`echo %s 1>&2 & exit /b %d`, msg, code)
+	}
+	return fmt.Sprintf(`echo %s >&2; exit %d`, msg, code)
+}
 
 func TestCappedBuffer(t *testing.T) {
 	// Writing exactly to the limit does not overflow.
@@ -98,7 +127,7 @@ func TestRunCommand_SecretEnv(t *testing.T) {
 	// The secret is exposed to the command as CLAWBENCH_USAGE_KEY.
 	snap, err := RunCommand(context.Background(), Monitor{
 		Name: "t", Provider: ProviderCommand, TimeoutSeconds: 5, Secret: "topsecret",
-		Command: `test "$CLAWBENCH_USAGE_KEY" = topsecret && printf '{"windows":{"5h":{"usedPercent":7}}}'`,
+		Command: commandWithSecretCheck("CLAWBENCH_USAGE_KEY", "topsecret", `{"windows":{"5h":{"usedPercent":7}}}`),
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 7.0, *snap.Windows[Window5h].UsedPercent)
@@ -106,7 +135,7 @@ func TestRunCommand_SecretEnv(t *testing.T) {
 	// Without a secret the env var is absent.
 	_, err = RunCommand(context.Background(), Monitor{
 		Name: "t", Provider: ProviderCommand, TimeoutSeconds: 5,
-		Command: `test -z "$CLAWBENCH_USAGE_KEY" && printf '{"windows":{"5h":{"usedPercent":8}}}'`,
+		Command: commandWithEmptyEnvCheck("CLAWBENCH_USAGE_KEY", `{"windows":{"5h":{"usedPercent":8}}}`),
 	})
 	require.NoError(t, err)
 }
