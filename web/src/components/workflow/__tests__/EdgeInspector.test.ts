@@ -74,7 +74,7 @@ describe('EdgeInspector', () => {
     expect(edge.label).toBe('需要修改')
   })
 
-  // 条件边里清空文本框仍是条件边（条件必填，留空保存会被拦），不会悄悄变成无条件。
+  // 条件边里清空文本框仍是条件边（条件必填，留空时 check 会报「条件提示词不能为空」、流程跑不起来），不会悄悄变成无条件。
   it('keeps the edge conditional when the box is emptied', async () => {
     const { wrapper, edge } = mountEdge()
     await wrapper.find('textarea').setValue('')

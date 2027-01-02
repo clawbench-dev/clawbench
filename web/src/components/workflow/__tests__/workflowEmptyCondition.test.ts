@@ -3,8 +3,8 @@ import { readWebFile } from '@/testUtils/readWebFile'
 
 /**
  * 条件边必须填条件提示词（默认边删掉之后，「留空 = 无条件」这条隐式状态也没了：
- * 无条件由面板上的开关明确表态）。留空的 prompt 边在保存时被服务端 400 拦，
- * 前端本地检查也要先报一条，让用户保存前就看到。
+ * 无条件由面板上的开关明确表态）。留空的 prompt 边保存时能存下，但 check 会报
+ * 「条件提示词不能为空」，流程跑不起来。
  */
 describe('conditional edges require a prompt', () => {
   const canvas = readWebFile('src/components/workflow/WorkflowCanvas.vue')
