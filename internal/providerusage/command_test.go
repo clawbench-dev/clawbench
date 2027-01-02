@@ -17,7 +17,9 @@ import (
 // commandWithSecretCheck 只有环境变量等于 want 时才输出 payload。
 func commandWithSecretCheck(varName, want, payload string) string {
 	if runtime.GOOS == "windows" {
-		return `if "%` + varName + `%"=="` + want + `" echo ` + payload
+		// cmd 的内建 echo 会把 Go 转义过的引号原样打出来（输出带反斜杠，不是
+		// 合法 JSON）；printf 没有这个问题（同包其它用例也是这么写的）。
+		return `if %` + varName + `%==` + want + ` printf '%s' '` + payload + `'`
 	}
 	return "test \"$" + varName + "\" = " + want + " && printf '%s' '" + payload + "'"
 }
@@ -25,7 +27,7 @@ func commandWithSecretCheck(varName, want, payload string) string {
 // commandWithEmptyEnvCheck 只有环境变量为空（未设置）时才输出 payload。
 func commandWithEmptyEnvCheck(varName, payload string) string {
 	if runtime.GOOS == "windows" {
-		return fmt.Sprintf(`if not defined %s echo %s`, varName, payload)
+		return fmt.Sprintf(`if not defined %s printf '%%s' '%s'`, varName, payload)
 	}
 	return "test -z \"$" + varName + "\" && printf '%s' '" + payload + "'"
 }
