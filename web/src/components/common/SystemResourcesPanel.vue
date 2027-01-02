@@ -106,18 +106,22 @@
           <Gauge :size="13" class="resource-icon usage-icon" :class="`is-${monitorState}`" />
           <template v-if="monitorSelected">
             <span class="resource-label">{{ monitorSelected.name }}</span>
-            <span class="resource-value usage-value" :class="`is-${monitorState}`">{{ monitorValue }}</span>
+            <span v-if="monitorSelected.snapshot" class="usage-badge" :class="`is-${monitorState}`">{{ monitorStatusText }}</span>
           </template>
           <span v-else class="resource-label">{{ t('usageMonitor.setupHint') }}</span>
           <ChevronRight :size="12" class="usage-chevron" />
         </span>
-        <template v-if="monitorSelected && monitorWorst">
-          <span class="progress-bar usage-bar">
-            <span class="usage-fill" :class="`is-${monitorState}`" :style="{ width: monitorPercent + '%' }"></span>
-          </span>
-          <span class="usage-meta">
-            <span>{{ monitorWindowLabel }}</span>
-            <span class="usage-badge" :class="`is-${monitorState}`">{{ monitorStatusText }}</span>
+        <template v-if="monitorSelected && monitorSelected.snapshot">
+          <span
+            v-for="w in monitorWindows"
+            :key="w.kind"
+            class="usage-window-row"
+          >
+            <span class="usage-window-label">{{ w.label }}</span>
+            <span class="progress-bar usage-bar">
+              <span class="usage-fill" :class="`is-${w.state}`" :style="{ width: w.percent + '%' }"></span>
+            </span>
+            <span class="usage-window-val" :class="`is-${w.state}`">{{ w.text }}</span>
           </span>
         </template>
       </button>
@@ -143,7 +147,7 @@ import { useI18n } from 'vue-i18n'
 import { useSystemResources } from '@/composables/useSystemResources'
 import { useUsageMonitors } from '@/composables/useUsageMonitors'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
-import { formatPercent, windowStatus, worstStatus, worstWindow } from '@/utils/usageMonitor'
+import { WINDOW_KINDS, formatPercent, windowStatus, worstStatus } from '@/utils/usageMonitor'
 
 const { t } = useI18n()
 const { resources, startPolling, stopPolling } = useSystemResources()
@@ -165,24 +169,31 @@ const showUsageMonitor = computed(
     () => !isWideScreen.value && monitorsLoaded.value,
 )
 
-const monitorWorst = computed(() => worstWindow(monitorSelected.value?.snapshot))
 const monitorState = computed(() => {
     const st = worstStatus(monitorSelected.value?.snapshot)
     return st === 'exhausted' ? 'full' : st === 'warning' ? 'over' : st === 'ok' ? 'ok' : 'off'
 })
-const monitorPercent = computed(() => Math.min(100, Math.max(0, monitorWorst.value?.win.usedPercent ?? 0)))
-const monitorValue = computed(() => monitorWorst.value ? formatPercent(monitorWorst.value.win.usedPercent) : t('usageMonitor.noData'))
-const monitorWindowLabel = computed(() => {
-    const k = monitorWorst.value?.kind
-    if (k === '5h') return t('usageMonitor.window5h')
-    if (k === 'week') return t('usageMonitor.windowWeek')
-    if (k === 'month') return t('usageMonitor.windowMonth')
-    return k || ''
+const monitorWindows = computed(() => {
+    const snap = monitorSelected.value?.snapshot
+    return WINDOW_KINDS.map((kind) => {
+        const win = snap?.windows?.[kind] ?? null
+        const st = windowStatus(win)
+        const state = st === 'exhausted' ? 'full' : st === 'warning' ? 'over' : (st === 'ok' || st === 'unlimited') ? 'ok' : 'off'
+        const label = kind === '5h' ? t('usageMonitor.window5h') : kind === 'week' ? t('usageMonitor.windowWeek') : t('usageMonitor.windowMonth')
+        const text = !win ? t('usageMonitor.notProvided') : win.status === 'unlimited' ? '∞' : formatPercent(win.usedPercent)
+        return {
+            kind,
+            label,
+            percent: Math.min(100, Math.max(0, win?.usedPercent ?? 0)),
+            state,
+            text,
+        }
+    })
 })
 const monitorStatusText = computed(() => {
-    const st = windowStatus(monitorWorst.value?.win)
-    if (st === 'exhausted') return t('usageMonitor.statusExhausted')
-    if (st === 'warning') return t('usageMonitor.statusWarning')
+    if (monitorState.value === 'full') return t('usageMonitor.statusExhausted')
+    if (monitorState.value === 'over') return t('usageMonitor.statusWarning')
+    if (monitorState.value === 'off') return t('usageMonitor.statusUnknown')
     return t('usageMonitor.statusOk')
 })
 
@@ -444,6 +455,35 @@ defineExpose({ startPolling, stopPolling })
 .usage-fill.is-ok { background: var(--color-green); }
 .usage-fill.is-over { background: var(--color-orange); }
 .usage-fill.is-full { background: var(--color-red); }
+.usage-fill.is-off { background: var(--text-muted); opacity: .25; }
+
+.usage-window-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: calc(4 * var(--dp));
+  font-size: var(--font-size-2xs);
+  color: var(--text-secondary);
+}
+.usage-window-label {
+  flex: 0 0 auto;
+  min-width: calc(46 * var(--dp));
+  color: var(--text-muted);
+}
+.usage-window-row .usage-bar {
+  flex: 1;
+  margin-top: 0;
+}
+.usage-window-val {
+  flex: 0 0 auto;
+  min-width: calc(44 * var(--dp));
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+.usage-window-val.is-over { color: var(--color-orange); }
+.usage-window-val.is-full { color: var(--color-red); }
+.usage-window-val.is-off { color: var(--text-muted); }
 
 /* Baseline tick: outlined in the popover surface (--bg-secondary, see
    PopupMenu) so it stays visible where it crosses the filled portion. */
@@ -457,18 +497,10 @@ defineExpose({ startPolling, stopPolling })
   box-shadow: 0 0 0 1px var(--bg-secondary);
 }
 
-.usage-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-top: calc(2 * var(--dp));
-  font-size: var(--font-size-2xs);
-  color: var(--text-muted);
-}
 
 .usage-badge {
   flex-shrink: 0;
+  margin-left: auto;
   padding: 0 var(--space-2);
   border-radius: var(--radius-full);
   font-weight: var(--font-weight-medium);

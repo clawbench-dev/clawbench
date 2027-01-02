@@ -93,7 +93,7 @@ describe('SystemResourcesPanel', () => {
     expect(wrapper.find('.usage-row').exists()).toBe(false)
   })
 
-  it('shows the selected monitor and its tightest window on narrow screens', () => {
+  it('shows all three usage windows on narrow screens', () => {
     mockSelected.value = {
       id: 1, name: 'Claude Code', provider: 'claude',
       snapshot: {
@@ -108,7 +108,12 @@ describe('SystemResourcesPanel', () => {
     const wrapper = mountPanel()
     const row = wrapper.get('.usage-row')
     expect(row.text()).toContain('Claude Code')
+    expect(row.text()).toContain('usageMonitor.window5h')
+    expect(row.text()).toContain('usageMonitor.windowWeek')
+    expect(row.text()).toContain('usageMonitor.windowMonth')
+    expect(row.text()).toContain('42%')
     expect(row.text()).toContain('71%')
+    expect(row.findAll('.usage-window-row')).toHaveLength(3)
   })
 
   it('shows a setup placeholder when no monitor is configured', () => {
