@@ -768,6 +768,10 @@ export default {
     cancel: 'Cancel',
     saving: 'Saving…',
     createFailed: 'Save failed: {error}',
+    nameRequired: 'Enter a display name.',
+    commandRequired: 'A custom command monitor needs a command.',
+    commandTooLong: 'The command is too long; shorten it.',
+    nameTaken: 'That name is already in use; choose another one.',
   },
   stats: {
     range24h: '24h',

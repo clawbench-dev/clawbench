@@ -773,6 +773,10 @@ export default {
     cancel: '取消',
     saving: '保存中…',
     createFailed: '保存失败：{error}',
+    nameRequired: '请填写显示名称。',
+    commandRequired: '自定义命令必须填写命令内容。',
+    commandTooLong: '命令太长了，请缩短一些。',
+    nameTaken: '这个名称已经被使用了，请换一个名称。',
   },
   stats: {
     range24h: '近 24 小时',

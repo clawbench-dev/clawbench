@@ -98,7 +98,7 @@
               class="um-provider-option"
               :class="{ selected: form.provider === p.id }"
               :data-provider="p.id"
-              @click="form.provider = p.id"
+              @click="selectProvider(p.id)"
             >
               <UsageProviderIcon :provider="p.id" :name="providerName(p.id)" :size="22" />
               <span class="um-provider-name">{{ providerName(p.id) }}</span>
@@ -272,14 +272,34 @@ function miniClass(m: UsageMonitor, kind: WindowKind): Record<string, boolean> {
 }
 
 function openCreate() {
+  const provider = providers.value[0]?.id ?? 'claude'
   Object.assign(form, {
-    id: 0, name: '', provider: providers.value[0]?.id ?? 'claude', command: '',
+    id: 0, name: providerName(provider), provider, command: '',
     secret: '', clearSecret: false, hasSecret: false,
     intervalSeconds: 60, timeoutSeconds: 10, enabled: true, notifyThreshold: 80, notifyExhausted: true,
   })
   testResult.value = null
   saveError.value = ''
   drawerOpen.value = true
+}
+
+function selectProvider(id: string) {
+  const previousDefault = providerName(form.provider)
+  if (!form.name.trim() || form.name.trim() === previousDefault) {
+    form.name = providerName(id)
+  }
+  form.provider = id
+  saveError.value = ''
+}
+
+function saveErrorMessage(err: unknown): string {
+  const e = err as { message?: string; detail?: unknown }
+  const detail = typeof e?.detail === 'string' ? e.detail : ''
+  if (detail === 'name_taken') return t('usageMonitor.nameTaken')
+  if (detail.includes('name is required')) return t('usageMonitor.nameRequired')
+  if (detail.includes('command is required')) return t('usageMonitor.commandRequired')
+  if (detail.includes('command is too long')) return t('usageMonitor.commandTooLong')
+  return e?.message || String(err)
 }
 
 function openEdit(m: UsageMonitor) {
@@ -336,6 +356,16 @@ function testWindowText(kind: WindowKind): string {
 
 async function save() {
   if (saving.value) return
+  const name = form.name.trim()
+  if (!name) {
+    saveError.value = t('usageMonitor.nameRequired')
+    return
+  }
+  if (form.provider === 'command' && !form.command.trim()) {
+    saveError.value = t('usageMonitor.commandRequired')
+    return
+  }
+  form.name = name
   saving.value = true
   saveError.value = ''
   try {
@@ -344,7 +374,7 @@ async function save() {
     else await createMonitor(p)
     drawerOpen.value = false
   } catch (err) {
-    saveError.value = err instanceof Error ? err.message : String(err)
+    saveError.value = saveErrorMessage(err)
   } finally {
     saving.value = false
   }

@@ -83,4 +83,21 @@ describe('UsageMonitorsSetting', () => {
     await wrapper.get('[data-action="toggle-monitor-1"]').trigger('click')
     expect(mockUpdate).toHaveBeenCalledWith(1, expect.objectContaining({ enabled: false }))
   })
+  it('prefills the display name and explains a missing name instead of sending', async () => {
+    const wrapper = mount(UsageMonitorsSetting, { attachTo: document.body })
+    await wrapper.get('[data-action="add-usage-monitor"]').trigger('click')
+    await flushPromises()
+    const nameInput = document.body.querySelector('[data-field="name"]') as HTMLInputElement
+    expect(nameInput.value).toBeTruthy()
+    nameInput.value = '   '
+    nameInput.dispatchEvent(new Event('input'))
+    await flushPromises()
+    const save = document.body.querySelector('[data-action="save-monitor"]') as HTMLButtonElement
+    save.click()
+    await flushPromises()
+    expect(mockCreate).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('usageMonitor.nameRequired')
+    wrapper.unmount()
+  })
+
 })
