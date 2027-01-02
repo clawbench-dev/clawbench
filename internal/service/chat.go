@@ -1719,10 +1719,11 @@ func GetWorkflowRunBriefsForSessions(sessionIDs []string) map[string]*model.Work
 			continue
 		}
 		// 节点行是历史（同一步每次执行一行）：同一步被后续轮次跑成功后，早先那条
-		// paused 的记录还留着。以账本 nodeStatuses 为准，只有账本说这一步现在停在
-		// paused 才算「等你处理」（老数据没账本时退回看行自己的状态）。
+		// paused 的记录还留着。以账本 nodeStatuses 为准：账本说这一步现在是别的状态
+		// 就丢弃这条历史行（老数据没账本时退回看行自己的状态）。注意不能只认
+		// paused——账本说 running 的行才是「正在执行」的子行。
 		if ledger := ledgers[runID]; ledger != nil {
-			if st, has := ledger[n.NodeID]; has && st != "paused" {
+			if st, has := ledger[n.NodeID]; has && st != n.Status {
 				continue
 			}
 		}
