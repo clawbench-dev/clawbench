@@ -56,6 +56,7 @@ const { mockGetAgentBackend, mockGetAgentName, mockGetAgentModel, mockDialogHold
     loading: any
     loaded: any
     total: any
+    hiddenEmptyCount: any
     refresh: any
     scheduleRefresh: any
   } = {
@@ -63,6 +64,7 @@ const { mockGetAgentBackend, mockGetAgentName, mockGetAgentModel, mockDialogHold
     loading: null,
     loaded: null,
     total: null,
+    hiddenEmptyCount: null,
     activeTag: null,
     refresh: vi.fn(),
     scheduleRefresh: vi.fn(),
@@ -173,6 +175,7 @@ vi.mock('@/composables/useCrossProjectSessions', async () => {
   mockCrossState.loading = ref(false)
   mockCrossState.loaded = ref(true)
   mockCrossState.total = ref(0)
+  mockCrossState.hiddenEmptyCount = ref(0)
   mockCrossState.activeTag = ref('')
   return { useCrossProjectSessions: () => mockCrossState }
 })
@@ -240,6 +243,7 @@ describe('SessionList', () => {
     mockCrossState.loading.value = false
     mockCrossState.loaded.value = true
     mockCrossState.total.value = 0
+    mockCrossState.hiddenEmptyCount.value = 0
     scaleHolder.value = 1
     settingsHolder.serverConfig.value = {}
   })
@@ -1734,6 +1738,45 @@ describe('SessionList', () => {
       wrapper.vm.addSessionLocally({ id: 's9', title: 'S9', createdAt: '2025-01-09', updatedAt: '2025-01-09', agentId: 'agent-1', backend: 'cli' })
       await nextTick()
       expect(wrapper.vm.sessions.some((x: any) => x.id === 's9')).toBe(false)
+    } finally {
+      localConfig.sessionHideEmpty = false
+    }
+  })
+
+  it('shows the hidden-empty banner with the server count and unhides on click', async () => {
+    localConfig.sessionHideEmpty = true
+    try {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false, hiddenEmptyCount: 3 }),
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+
+      const bar = wrapper.find('[data-role="hidden-empty-bar"]')
+      expect(bar.exists()).toBe(true)
+      expect(i18nCalls.list.some(c => c.key === 'session.hiddenEmptyBanner' && c.params?.n === 3)).toBe(true)
+
+      await bar.trigger('click')
+      await nextTick()
+      expect(localConfig.sessionHideEmpty).toBe(false)
+    } finally {
+      localConfig.sessionHideEmpty = false
+    }
+  })
+
+  it('hides the hidden-empty banner when nothing was filtered out', async () => {
+    localConfig.sessionHideEmpty = true
+    try {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false, hiddenEmptyCount: 0 }),
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+      expect(wrapper.find('[data-role="hidden-empty-bar"]').exists()).toBe(false)
     } finally {
       localConfig.sessionHideEmpty = false
     }

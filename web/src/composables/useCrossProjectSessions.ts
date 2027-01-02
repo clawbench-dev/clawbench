@@ -12,7 +12,7 @@
  * subscriptions live at module top level so component unmounts never detach
  * them. Paging state itself comes from the shared usePagedSessionList.
  */
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { store } from '@/stores/app.ts'
 import { appLog } from '@/utils/appLog'
 import { baseName, normalizeSlashes } from '@/utils/path.ts'
@@ -140,6 +140,8 @@ const pager = usePagedSessionList<CrossProjectSession>({
     const data = await resp.json()
     const homeDir = store.state.homeDir || ''
     const raw: Array<Record<string, unknown>> = data.sessions || []
+    if (typeof data.hiddenEmptyCount === 'number') hiddenEmptyCount.value = data.hiddenEmptyCount
+    else if (!sort.hideEmpty.value) hiddenEmptyCount.value = 0
     return {
       rows: raw.map(r => toSession(r, homeDir)),
       hasMore: !!data.hasMore,
@@ -161,6 +163,8 @@ const loadingMore = pager.loadingMore
 const hasMore = pager.hasMore
 const loaded = pager.loaded
 const total = computed(() => sessions.value.length)
+/** 「隐藏空会话」开着时被隐藏掉的数量（服务端随列表返回）。 */
+const hiddenEmptyCount = ref(0)
 
 export function refresh(): Promise<void> {
   return pager.loadFirst()
@@ -197,5 +201,5 @@ export function resetCrossProjectSessionsForTest(): void {
 }
 
 export function useCrossProjectSessions() {
-  return { sessions, loading, loadingMore, hasMore, loaded, total, refresh, loadMore, scheduleRefresh, activeTag }
+  return { sessions, loading, loadingMore, hasMore, loaded, total, hiddenEmptyCount, refresh, loadMore, scheduleRefresh, activeTag }
 }

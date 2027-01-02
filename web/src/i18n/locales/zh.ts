@@ -2025,6 +2025,8 @@ export default {
     sortManual: '手动排序',
     sortManualDesc: '拖动调整',
     sortHideEmpty: '隐藏空会话',
+    hiddenEmptyBanner: '已隐藏 {n} 个空会话',
+    hiddenEmptyShow: '取消隐藏',
     sortGroupByProject: '按项目分组',
     globalScopeToGlobal: '查看全局活跃会话',
     globalScopeToProject: '回到本项目会话',

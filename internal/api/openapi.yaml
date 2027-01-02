@@ -4127,6 +4127,9 @@ paths:
             `{id, nodeId, nodeName, status, agentId, sessionId?}`，供会话列表行渲染运行态与
             节点子行。本项目列表与全局列表（`GET /api/ai/sessions/global`）都带该字段，
             两个列表读同一份数据；非工作流会话省略该键。
+
+            请求带 `hide_empty=1` 时响应另带 `hiddenEmptyCount`（被该开关过滤掉的空会话
+            数量，作用域与 `tag` 过滤一致），供列表底部横幅显示「已隐藏 N 个空会话」。
     post:
       tags: [Sessions]
       summary: 新建会话
@@ -4328,6 +4331,7 @@ paths:
           description: |
             `{sessions: [...], hasMore, nextCursor?, nextCursorId?, nextCursorPinned?, nextCursorSortOrder?}`，
             `group_by_project=1` 时另带 `nextCursorProjectId` / `nextCursorProjectOrder`；
+            请求带 `hide_empty=1` 时另带 `hiddenEmptyCount`（被过滤掉的空会话数量）；
             会话行与 `GET /api/ai/sessions` 同形并带 `projectPath`。
 
   /api/ai/session/settings:

@@ -2002,6 +2002,8 @@ export default {
     sortManual: 'Manual order',
     sortManualDesc: 'Drag to arrange',
     sortHideEmpty: 'Hide empty sessions',
+    hiddenEmptyBanner: '{n} empty session(s) hidden',
+    hiddenEmptyShow: 'Show them',
     sortGroupByProject: 'Group by project',
     globalScopeToGlobal: 'Show all active sessions',
     globalScopeToProject: 'Back to this project’s sessions',

@@ -2778,6 +2778,45 @@ func GetSessionCount(projectPath string) (int, error) {
 	return count, err
 }
 
+// GetHiddenEmptySessionCount returns how many visible sessions of a project are
+// empty (message-less) — i.e. how many the "隐藏空会话" switch is dropping from
+// the list. Same scope and filters as GetSessions (visible types, non-archived,
+// optional tag), so the count matches exactly what the list omits.
+func GetHiddenEmptySessionCount(projectPath, tagName string) (int, error) {
+	projectID, idErr := store.ProjectIDForPath(projectPath)
+	if idErr != nil {
+		return 0, idErr
+	}
+	query := "SELECT COUNT(*) FROM chat_sessions s WHERE s.project_id = ? AND s.archived = 0 AND s.session_type IN (" + store.VisibleSessionTypeInClause + ") AND " + sessionEmptyExpr
+	args := []interface{}{projectID}
+	if tagName != "" {
+		query += ` AND EXISTS (
+			SELECT 1 FROM session_tag_links l
+			JOIN session_tags t ON t.id = l.tag_id
+			WHERE l.session_id = s.id
+			  AND t.name = ? COLLATE NOCASE
+			  AND (t.scope = 'global' OR t.project_id = ?))`
+		args = append(args, tagName, projectID)
+	}
+	var count int
+	err := store.ReadDB().QueryRow(query, args...).Scan(&count)
+	return count, err
+}
+
+// GetGlobalHiddenEmptySessionCount is GetHiddenEmptySessionCount across every
+// project (the global session list's hidden count).
+func GetGlobalHiddenEmptySessionCount(tagName string) (int, error) {
+	query := "SELECT COUNT(*) FROM chat_sessions s WHERE s.archived = 0 AND s.session_type IN (" + store.VisibleSessionTypeInClause + ") AND " + sessionEmptyExpr
+	args := []interface{}{}
+	if tagName != "" {
+		query += globalTagFilterSQL
+		args = append(args, tagName)
+	}
+	var count int
+	err := store.ReadDB().QueryRow(query, args...).Scan(&count)
+	return count, err
+}
+
 // NextSessionNumber returns the auto-title number for a new unnamed session.
 //
 // The number is max(existing numbered unnamed-session titles) + 1, so the
