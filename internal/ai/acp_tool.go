@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	acp "github.com/coder/acp-go-sdk"
 )
@@ -32,6 +33,50 @@ func parseACPToolCallUpdate(backend string, tcu acp.SessionToolCallUpdate) *Tool
 		return b.ParseToolCallUpdate(tcu)
 	}
 	return parseGenericACPToolCallUpdate(tcu, backend)
+}
+
+// PresentStoredToolCall adapts a stored tool call to the renderers' canonical
+// fields. Records keep the shape the parser produced when they were written, so
+// a backend that gained a mapping later would otherwise show its history blank.
+// name is the STORED name: the transcript renders by it, so it stays as is.
+// Records already in canonical form pass through unchanged.
+func PresentStoredToolCall(backend, name string, input json.RawMessage, output string) (json.RawMessage, string) {
+	b := acpBehavior(backend)
+	if b == nil {
+		return input, output
+	}
+	// An MCP call's input is the server's own vocabulary, not the agent's.
+	if b.CanonicalToolInput != nil && !strings.HasPrefix(name, "mcp__") {
+		if canonical, mapped, ok := b.CanonicalToolInput(input); ok {
+			input = mapped
+			if name == "Edit" && canonical == "Write" {
+				input = writeInputAsEdit(mapped)
+			}
+		}
+	}
+	if b.ResolveToolOutput != nil {
+		output = b.ResolveToolOutput(output)
+	}
+	if strings.TrimSpace(output) == "{}" {
+		output = "" // see setACPToolOutput
+	}
+	return input, output
+}
+
+// writeInputAsEdit lets the diff view show a file write stored under the name
+// Edit: all of its content is added text.
+func writeInputAsEdit(input json.RawMessage) json.RawMessage {
+	var m map[string]any
+	if json.Unmarshal(input, &m) != nil {
+		return input
+	}
+	m["new_string"] = m["content"]
+	delete(m, "content")
+	out, err := json.Marshal(m)
+	if err != nil {
+		return input
+	}
+	return out
 }
 
 // ---------------------------------------------------------------------------

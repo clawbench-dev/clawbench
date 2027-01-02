@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"encoding/json"
 	"sync"
 
 	acp "github.com/coder/acp-go-sdk"
@@ -46,6 +47,17 @@ type ACPBehavior struct {
 
 	// ParseToolCallUpdate maps a tool_call_update frame to a ToolCall.
 	ParseToolCallUpdate func(tcu acp.SessionToolCallUpdate) *ToolCall
+
+	// CanonicalToolInput maps a raw tool input to the canonical tool name and
+	// fields, recognizing the tool by its arguments alone; ok=false leaves the
+	// caller's values in place. It serves the two readers that have no full
+	// tool_call frame: approval requests and records stored before the backend
+	// had its own parser (see PresentStoredToolCall).
+	CanonicalToolInput func(raw json.RawMessage) (name string, input json.RawMessage, ok bool)
+
+	// ResolveToolOutput replaces an output that only points at the real result
+	// with that result. Anything else is returned unchanged.
+	ResolveToolOutput func(output string) string
 
 	// NewToolOutputMerger creates a normalizer for a single ordered stream
 	// (a LoadSession replay, or a test harness that feeds one session). It

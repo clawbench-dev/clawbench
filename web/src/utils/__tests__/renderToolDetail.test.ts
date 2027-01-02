@@ -562,6 +562,28 @@ describe('formatToolOutput', () => {
 // ────────────────────────────────────────────────────────────
 
 describe('Edit renderer (deep)', () => {
+  it('renders every replacement of an edits[] call, separated, without repeating the flat copy', () => {
+    const html = formatToolInput({
+      file_path: 'notes.txt',
+      old_string: 'gamma',
+      new_string: 'GAMMA',
+      edits: [
+        { old_string: 'gamma', new_string: 'GAMMA' },
+        { old_string: 'delta', new_string: 'DELTA' },
+      ],
+    }, 'Edit')
+    expect(html.match(/edit-diff-del/g)).toHaveLength(2)
+    expect(html.match(/edit-diff-add/g)).toHaveLength(2)
+    expect(html.match(/edit-diff-sep/g)).toHaveLength(1)
+    expect(html).toContain('DELTA')
+  })
+
+  it('falls back to the flat pair when edits[] carries nothing renderable', () => {
+    const html = formatToolInput({ file_path: 'notes.txt', old_string: 'a', new_string: 'b', edits: [null, {}] }, 'Edit')
+    expect(html.match(/edit-diff-del/g)).toHaveLength(1)
+    expect(html).not.toContain('edit-diff-sep')
+  })
+
   it('shows replace_all badge when replace_all is true', () => {
     const html = formatToolInput({ file_path: 'a.ts', old_string: 'x', new_string: 'y', replace_all: true }, 'Edit')
     expect(html).toContain('edit-diff-replace-all')
