@@ -6758,6 +6758,8 @@ export default {
       pushModeWechat: 'WeChat Push',
       pushModeWebhook: 'Webhook',
       pushModeDisabled: 'Disabled',
+      pushAlways: 'Push while a client is open',
+      pushAlwaysDesc: 'When on, notifications are also pushed to DingTalk / Feishu / WeChat / Webhook even while a ClawBench client is open. When off, they are only pushed while no client is open. You can also send /push on or /push off in the IM chat.',
       webhookUrl: 'Webhook URL',
       webhookUrlDesc: 'Full URL that receives notifications (required), e.g. https://ntfy.example.com/mytopic for a self-hosted ntfy',
       webhookMethod: 'Request method',

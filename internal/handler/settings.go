@@ -241,6 +241,7 @@ var hotReloadFields = map[string]bool{
 	"webhook.timeout_seconds": true,
 	"webhook.retry_count":     true,
 	"push_mode":               true,
+	"push_always":             true,
 	"forge.enabled":           true,
 	"forge.insecure_tls":      true,
 	"forge.notify.opened":     true,
@@ -434,6 +435,7 @@ type configResponse struct {
 	WeChat                configWeChat         `json:"wechat"`
 	Webhook               configWebhook        `json:"webhook"`
 	PushMode              string               `json:"push_mode"`
+	PushAlways            bool                 `json:"push_always"`
 	FileSearch            configFileSearch     `json:"file_search"`
 	TLS                   configTLS            `json:"tls"`
 	Fonts                 configFonts          `json:"fonts"`
@@ -1515,6 +1517,7 @@ var PatchableConfigPaths = map[string]bool{
 	"webhook.timeout_seconds":                true,
 	"webhook.retry_count":                    true,
 	"push_mode":                              true,
+	"push_always":                            true,
 	// Master switches for scheduled tasks and public share links. Both are
 	// destructive when set to false (cancel runs / revoke links) — see the
 	// PATCH description in the OpenAPI spec.
@@ -1931,7 +1934,8 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			TimeoutSeconds: cfg.Webhook.TimeoutSeconds,
 			RetryCount:     cfg.Webhook.RetryCount,
 		},
-		PushMode: cfg.PushMode,
+		PushMode:   cfg.PushMode,
+		PushAlways: cfg.PushAlways,
 		FileSearch: configFileSearch{
 			DisplayLimit: cfg.FileSearch.DisplayLimit,
 		},
@@ -3536,6 +3540,16 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 		}
 	}
 
+	// push_always must be a real boolean: a string "true" would pass the
+	// whitelist, miss the type assertion in applyConfigPatch, get written to
+	// config.yaml as-is, and then fail to unmarshal into the bool field on the
+	// next start.
+	if raw, present := patch["push_always"]; present {
+		if _, ok := raw.(bool); !ok {
+			return fmt.Errorf("push_always must be a boolean")
+		}
+	}
+
 	// Validate push_mode value
 	if v, ok := patch["push_mode"].(string); ok {
 		if v != "native" && v != "dingtalk" && v != "feishu" && v != "wechat" && v != "webhook" && v != "disabled" {
@@ -3642,6 +3656,10 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 		// WeChat has no Enabled flag either: its gate is PushMode == "wechat"
 		// && BotToken != "" (see model.WeChatConfig). DingTalk and Feishu lost
 		// their Enabled fields too — PushMode is the single source of truth.
+	}
+
+	if v, ok := patch["push_always"].(bool); ok {
+		cfg.PushAlways = v
 	}
 
 	if tlsMap, ok := patch["tls"].(map[string]any); ok {

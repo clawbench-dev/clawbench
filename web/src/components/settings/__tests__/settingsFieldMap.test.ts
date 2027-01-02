@@ -1142,7 +1142,19 @@ describe('settingsFieldMap', () => {
     expect(cfg.entrySelector!.type).toBe('select')
     expect(cfg.entrySelector!.options!.length).toBe(6)
     expect(cfg.entrySelector!.options!.map(o => o.value)).toEqual(['native', 'dingtalk', 'feishu', 'wechat', 'webhook', 'disabled'])
-    expect(cfg.commonFields.length).toBe(0)
+    // The push_always switch: one common row, hidden unless an IM/webhook
+    // channel is selected (native / disabled have nothing to push while a
+    // client is open).
+    expect(cfg.commonFields.map(f => f.key)).toEqual(['push_always'])
+    const pushAlways = cfg.commonFields[0]
+    expect(pushAlways.type).toBe('switch')
+    expect(pushAlways.source).toBe('server')
+    expect(isDependsOnMet(pushAlways.dependsOn, k => (k === 'push_mode' ? 'dingtalk' : undefined))).toBe(true)
+    expect(isDependsOnMet(pushAlways.dependsOn, k => (k === 'push_mode' ? 'feishu' : undefined))).toBe(true)
+    expect(isDependsOnMet(pushAlways.dependsOn, k => (k === 'push_mode' ? 'wechat' : undefined))).toBe(true)
+    expect(isDependsOnMet(pushAlways.dependsOn, k => (k === 'push_mode' ? 'webhook' : undefined))).toBe(true)
+    expect(isDependsOnMet(pushAlways.dependsOn, k => (k === 'push_mode' ? 'native' : undefined))).toBe(false)
+    expect(isDependsOnMet(pushAlways.dependsOn, k => (k === 'push_mode' ? 'disabled' : undefined))).toBe(false)
 
     const dingtalkSub = cfg.optionSubFields!.find(osf => osf.when === 'dingtalk')
     expect(dingtalkSub).toBeDefined()

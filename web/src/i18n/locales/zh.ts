@@ -6783,6 +6783,8 @@ export default {
       pushModeWechat: '微信推送',
       pushModeWebhook: 'Webhook',
       pushModeDisabled: '关闭',
+      pushAlways: '客户端在线时也推送',
+      pushAlwaysDesc: '开启后，即使 ClawBench 客户端处于打开状态，通知仍照常推送到钉钉 / 飞书 / 微信 / Webhook；关闭时仅在未打开客户端时推送。也可在 IM 中发送 /push on 或 /push off 切换',
       webhookUrl: 'Webhook 地址',
       webhookUrlDesc: '接收通知的完整 URL（必填），例如自建 ntfy 的 https://ntfy.example.com/mytopic',
       webhookMethod: '请求方法',

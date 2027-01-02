@@ -148,6 +148,7 @@ port_forward.allowed_ports
 port_forward.host_key
 port_forward.port
 port_forward.transport
+push_always
 push_mode
 rag.api_key
 rag.base_url

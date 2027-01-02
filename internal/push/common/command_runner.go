@@ -533,6 +533,43 @@ func (r *Runner) Model(ctx context.Context, selector string) {
 	}))
 }
 
+// Push shows or flips the "push while a client is online" switch
+// (config.yaml push_always). Bare "/push" only reports, "on" / "off" sets it.
+//
+// The switch is global (one config.yaml for the whole server), not per chat —
+// it is the same value the settings page writes, so either side sees the other
+// side's change on the next read.
+func (r *Runner) Push(ctx context.Context, arg string) {
+	arg = strings.ToLower(strings.TrimSpace(arg))
+	switch arg {
+	case "":
+		r.send(ctx, T("PushAlwaysTitle"), T("PushAlwaysStatus", map[string]any{
+			TemplateValue: pushAlwaysLabel(PushAlways()),
+		}))
+	case "on", "off":
+		want := arg == "on"
+		if err := SetPushAlways(want); err != nil {
+			slog.Warn(r.Channel+": set push_always failed", "error", err, "value", want)
+			r.fail(ctx, T("PushAlwaysSaveFailed"))
+			return
+		}
+		r.send(ctx, T("PushAlwaysTitle"), T("PushAlwaysSet", map[string]any{
+			TemplateValue: pushAlwaysLabel(want),
+		}))
+	default:
+		r.fail(ctx, T("PushAlwaysUsage"))
+	}
+}
+
+// pushAlwaysLabel renders the on/off wording shared by the status and the
+// confirmation replies.
+func pushAlwaysLabel(on bool) string {
+	if on {
+		return T("PushAlwaysOn")
+	}
+	return T("PushAlwaysOff")
+}
+
 // modelIndex maps a 1-based row number or an id/name to a 0-based index, or -1.
 func modelIndex(models []ModelOption, selector string) int {
 	if n, err := strconv.Atoi(selector); err == nil && n >= 1 && n <= len(models) {
@@ -564,6 +601,8 @@ func (r *Runner) Handle(ctx context.Context, route Route) {
 		r.Status(ctx, route.Arg)
 	case RouteListModels, RouteSetModel:
 		r.Model(ctx, route.Arg)
+	case RoutePushAlways:
+		r.Push(ctx, route.Arg)
 	case RouteNoTarget:
 		r.NoTarget(ctx)
 	}

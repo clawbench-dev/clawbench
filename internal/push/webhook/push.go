@@ -3,8 +3,8 @@
 // Unlike the three IM channels this channel has no subscriber list: the target
 // is the URL itself, so there is nothing to fan out. It still obeys the two
 // gates every channel shares — push_mode must select it, and a connected UI
-// suppresses the send — so "I am looking at the app" behaves the same here as
-// it does for DingTalk/Feishu/WeChat.
+// suppresses the send (unless push_always is on) — so "I am looking at the app"
+// behaves the same here as it does for DingTalk/Feishu/WeChat.
 //
 // The request is a template rather than a fixed shape. Body (and the URL, and
 // each header value) may contain {{title}} and {{body}}, which are replaced
@@ -140,8 +140,12 @@ func PushTaskEvent(taskID, status, taskName, responsePreview, projectPath string
 }
 
 // clientOnline reports whether a UI client is connected, in which case
-// notifications are suppressed.
+// notifications are suppressed. push_always turns the suppression off, exactly
+// as it does for the three IM channels (common.FanOut).
 func clientOnline() bool {
+	if common.PushAlways() {
+		return false
+	}
 	return clientChecker != nil && clientChecker.HasConnectedClients()
 }
 

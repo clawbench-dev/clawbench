@@ -2708,6 +2708,12 @@ paths:
         每台设备，是为了让同一台服务器的所有客户端共享——一个客户端关掉之后，别
         的设备不再自动弹出欢迎面板。**设置 → 关于 → 显示欢迎页** 仍可手动再打开。
 
+        `push_always`（默认 `false`）为 `true` 时，即使有客户端在线（UI 打开着），
+        也照常把通知推送到 `push_mode` 选中的渠道（钉钉 / 飞书 / 微信 / Webhook）；
+        为 `false` 时只在没有客户端连着时才推。四个渠道共用这一个开关。设置页
+        「通知 → 移动端通知」的开关与 IM 的 `/push on|off` 命令写的是同一个字段。
+        热更新，改完下一次发送即生效。
+
         `user` 是用户本人的身份配置：`user.nickname` 是专家称呼你的名字（留空回退
         `User`；不能含引号 / 尖括号 / 逗号 / 控制字符，且不得与专家同名）；
         `user.profile` 是你的自述，注入系统提示词（上限 4000 字符）。
@@ -2800,6 +2806,9 @@ paths:
         （`port_forward.transport must be a string`）。
 
         `welcome_dismissed` 只接受布尔值，热更新；客户端在关闭欢迎面板时写 `true`。
+
+        `push_always` 只接受布尔值（其他类型 400：`push_always must be a boolean`），
+        热更新；与 IM 的 `/push on|off` 命令写同一字段。
 
         `user.nickname` 非法值返回 400，与专家同名返回 **409**
         （`msgKey=UserNicknameTaken`）；`user.profile` 超 4000 字符返回 400

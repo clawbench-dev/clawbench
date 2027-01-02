@@ -324,6 +324,13 @@ PushModelUnknown: 没找到「{{.Value}}」，可选 1–{{.Count}}。发送 `/m
 PushModelListFailed: 暂时取不到模型列表，请稍后再试。
 PushModelSwitchFailed: '切换模型失败：'
 PushModelSelected: 已切换会话「{{.Session}}」的模型为「{{.Model}}」，下一条消息起生效。
+PushAlwaysTitle: 在线也推送
+PushAlwaysStatus: 当前状态：{{.Value}}。
+PushAlwaysSet: 已设为「{{.Value}}」。
+PushAlwaysOn: 客户端在线时也推送
+PushAlwaysOff: 仅客户端未打开时推送
+PushAlwaysUsage: '用法：`/push` 查看当前状态，`/push on` 开启在线也推送，`/push off` 关闭。'
+PushAlwaysSaveFailed: 保存失败，开关未改变，请稍后重试。
 PushNoModelsAvailable: '{{.Label}} 当前没有可选的模型。请在 ClawBench 里为该专家的模型提供商配置模型后重试。'
 PushCommandUnsupportedHere: 这里还不支持 `{{.Command}}` 命令。
 PushPickNoList: 还没有会话列表。发送 `/ls` 查看。
@@ -387,6 +394,7 @@ PushHelpBody: |-
   - **/new [序号|路径]** — 不带参数列出项目；带参数在指定项目下新建会话
   - **/status [序号]** — 查看会话所在项目和处理状态；不带序号看默认会话
   - **/model [序号|名称]** — 查看或切换当前会话的模型
+  - **/push [on|off]** — 查看或切换「客户端在线时也推送到钉钉 / 飞书 / 微信 / Webhook」；不带参数看当前状态
   - **/help** — 显示这份命令说明
   - **@序号** — 只切换到第 N 个会话，不发消息
   - **@序号 消息** — 只把这条消息发给第 N 个会话，不改变默认会话

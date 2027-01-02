@@ -1055,6 +1055,8 @@ const serverDefaults: Record<string, unknown> = {
   // /api/config lands instead of a blank select.
   'port_forward.transport': 'h2',
   'push_mode': 'native',
+  // Mirrors model.Config: IM pushes are suppressed while a UI client is connected.
+  'push_always': false,
   'file_search.display_limit': 100,
   'tls.cert_dir': '',
   // Mirrors the server: a rule with nothing configured is off, and every other

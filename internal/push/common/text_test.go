@@ -119,6 +119,9 @@ func TestHelpText_ListsEveryCommand(t *testing.T) {
 		SessionShowCommand,
 		SessionStopCommand,
 		SessionNewCommand,
+		SessionStatusCommand,
+		SessionModelCommand,
+		SessionPushCommand,
 		SessionHelpCommand,
 	}
 

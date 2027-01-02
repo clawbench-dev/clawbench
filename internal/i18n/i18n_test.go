@@ -486,6 +486,8 @@ func TestLocalizerForLocale_PushNotificationKeys(t *testing.T) {
 		"PushQuoteLabel", "PushQuoteMedia",
 		"PushMultipleRunningSessions", "PushMultipleSessions",
 		"PushSessionNotFound", "PushRecentSessionUnavailable",
+		"PushAlwaysTitle", "PushAlwaysStatus", "PushAlwaysSet",
+		"PushAlwaysOn", "PushAlwaysOff", "PushAlwaysUsage", "PushAlwaysSaveFailed",
 	}
 	for _, key := range keys {
 		enLoc := LocalizerForLocale("en")
@@ -527,6 +529,8 @@ func TestPushTemplatesKeepPlaceholders(t *testing.T) {
 		"PushNewProjectOutOfRange":  {"Count": 3},
 		"PushNewListTruncated":      {"Count": 2, "Total": 9},
 		"PushCommandWithAttachment": {"Command": "/new"},
+		"PushAlwaysStatus":          {"Value": "x"},
+		"PushAlwaysSet":             {"Value": "x"},
 	}
 	for key, data := range withData {
 		for _, loc := range []string{"en", "zh"} {

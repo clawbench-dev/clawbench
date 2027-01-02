@@ -415,6 +415,7 @@
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | `push_mode` | `native` | 往手机和 IM 发消息走哪条：`native`（原生推送）/ `dingtalk` / `feishu` / `wechat` / `webhook` / `disabled`（全关） |
+| `push_always` | `false` | 开启后，即使 ClawBench 客户端正开着，通知也照常推送到钉钉 / 飞书 / 微信 / Webhook（会和应用内提醒重复）；关闭时只在客户端没打开时推。设置页「移动端通知」里有开关，也可以在 IM 里发 `/push on` / `/push off` 切换，`/push` 看当前状态 |
 | `dingtalk.app_key` / `app_secret` / `agent_id` | 空 | 钉钉企业应用的凭据 |
 | `dingtalk.users` | 空 | 单聊推送的 userId 列表 |
 | `feishu.app_id` / `app_secret` | 空 | 飞书企业应用凭据 |

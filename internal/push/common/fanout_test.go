@@ -67,6 +67,25 @@ func TestFanOut_SuppressedWhileClientConnected(t *testing.T) {
 	}
 }
 
+func TestFanOut_PushAlwaysOverridesClientOnline(t *testing.T) {
+	withPushMode(t, "dingtalk")
+	orig := model.ConfigInstance.PushAlways
+	model.ConfigInstance.PushAlways = true
+	t.Cleanup(func() { model.ConfigInstance.PushAlways = orig })
+
+	sent := 0
+	ok := FanOut(context.Background(), FanOutArgs{
+		Channel:     "dingtalk",
+		Mode:        "dingtalk",
+		Clients:     fakeClients{connected: true},
+		Subscribers: fakeSubs{subs: []SubscriberInfo{{UserID: "u1"}}},
+		Send:        func(context.Context, SubscriberInfo) error { sent++; return nil },
+	})
+	if !ok || sent != 1 {
+		t.Fatalf("push_always must push even with an open UI (ok=%v sent=%d)", ok, sent)
+	}
+}
+
 func TestFanOut_PartialFailureStillCountsAsSent(t *testing.T) {
 	withPushMode(t, "dingtalk")
 	var tried []string

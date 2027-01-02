@@ -564,7 +564,11 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
         ],
         defaultValue: 'native',
       },
-      commonFields: [],
+      // Only meaningful for the IM / webhook channels: with native or disabled
+      // there is nothing that could be pushed while a client is open.
+      commonFields: [
+        { labelKey: 'settings.items.pushAlways', descriptionKey: 'settings.items.pushAlwaysDesc', key: 'push_always', type: 'switch', source: 'server', dependsOn: { key: 'push_mode', values: ['dingtalk', 'feishu', 'wechat', 'webhook'] } },
+      ],
       optionSubFields: [
         { when: 'dingtalk', fields: [
           { labelKey: 'settings.items.dingtalkAppKey', descriptionKey: 'settings.items.dingtalkAppKeyDesc', key: 'dingtalk.app_key', type: 'text', source: 'server' },

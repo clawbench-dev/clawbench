@@ -315,6 +315,25 @@ func TestPushMessage_SkippedWhenClientOnline(t *testing.T) {
 	}
 }
 
+func TestPushMessage_PushAlwaysOverridesClientOnline(t *testing.T) {
+	called := false
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
+	defer srv.Close()
+
+	setupWebhook(t, model.WebhookConfig{URL: srv.URL})
+	setClientOnline(t, true)
+	orig := model.ConfigInstance.PushAlways
+	model.ConfigInstance.PushAlways = true
+	t.Cleanup(func() { model.ConfigInstance.PushAlways = orig })
+
+	if !PushMessage("hello", "world") {
+		t.Error("push_always must send even while a client is online")
+	}
+	if !called {
+		t.Error("request must be sent when push_always is on")
+	}
+}
+
 func TestPushMessage_RetriesOn5xx(t *testing.T) {
 	noBackoff(t)
 	var mu sync.Mutex

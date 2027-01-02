@@ -314,6 +314,7 @@ type Config struct {
 	WeChat             WeChatConfig     `yaml:"wechat"`      // Personal WeChat (iLink Bot) push credentials, obtained by QR scan
 	Webhook            WebhookConfig    `yaml:"webhook"`     // Generic Webhook push (self-hosted ntfy/Bark/relay endpoints)
 	PushMode           string           `yaml:"push_mode"`   // Push notification mode: "native" (default), "dingtalk", "feishu", "wechat", "webhook", "disabled"
+	PushAlways         bool             `yaml:"push_always"` // Push to dingtalk/feishu/wechat/webhook even while a UI client is connected (default: false)
 	FileSearch         FileSearchConfig `yaml:"file_search"` // File search configuration
 	GitHistory         GitHistoryConfig `yaml:"git_history"` // Git history page tuning
 	Forge              ForgeConfig      `yaml:"forge"`       // GitHub / GitLab integration (read-only issue & PR browsing)

@@ -330,6 +330,13 @@ PushModelUnknown: '"{{.Value}}" was not found; choose 1-{{.Count}}. Send /model 
 PushModelListFailed: The model list is unavailable right now. Try again shortly.
 PushModelSwitchFailed: 'Failed to switch the model:'
 PushModelSelected: Switched the model of session {{.Session}} to {{.Model}}. It applies from your next message.
+PushAlwaysTitle: Push while online
+PushAlwaysStatus: 'Current setting: {{.Value}}.'
+PushAlwaysSet: 'Set to "{{.Value}}".'
+PushAlwaysOn: Push even while a client is open
+PushAlwaysOff: Push only while no client is open
+PushAlwaysUsage: 'Usage: /push shows the current setting, /push on pushes even while a client is open, /push off stops that.'
+PushAlwaysSaveFailed: Could not save the setting; the switch is unchanged. Try again shortly.
 PushNoModelsAvailable: The agent for {{.Label}} has not reported any models yet.
 PushCommandUnsupportedHere: This push channel does not support {{.Command}} yet.
 PushPickNoList: There is no session list yet. Send /ls to see it.
@@ -394,6 +401,7 @@ PushHelpBody: |-
   - **/new [index|path]** — list projects when sent bare; create a session in the given project otherwise
   - **/status [N]** — show the session's project and whether a turn is running; omit N for the default session
   - **/model [number|name]** — list or switch the current session's model
+  - **/push [on|off]** — show or flip "also push to DingTalk / Feishu / WeChat / Webhook while a client is open"; bare /push shows the current setting
   - **/help** — show this command reference
   - **@N** — switch to row N without sending anything
   - **@N message** — send one message to row N without changing your default session
