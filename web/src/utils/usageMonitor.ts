@@ -4,6 +4,21 @@ export type WindowKind = '5h' | 'week' | 'month'
 
 export const WINDOW_KINDS: WindowKind[] = ['5h', 'week', 'month']
 
+/** How long the header capsule / phone panel stays on one monitor before
+ *  flipping to the next enabled one. */
+export const USAGE_ROTATION_MS = 5000
+
+/** Windows the source actually reported. A window the provider does not expose
+ *  is left out of the UI entirely rather than shown as "not provided". */
+export function presentWindows(snapshot: UsageSnapshot | null | undefined): Array<{ kind: WindowKind; win: UsageWindow }> {
+  const out: Array<{ kind: WindowKind; win: UsageWindow }> = []
+  for (const kind of WINDOW_KINDS) {
+    const win = snapshot?.windows?.[kind]
+    if (win) out.push({ kind, win })
+  }
+  return out
+}
+
 export function windowStatus(w: UsageWindow | null | undefined): 'ok' | 'warning' | 'exhausted' | 'unlimited' | 'missing' {
   if (!w) return 'missing'
   if (w.status === 'unlimited') return 'unlimited'
@@ -107,11 +122,4 @@ export function resetText(resetsAt: string | undefined, t: (key: string, params?
   if (hours < 24) return t('usageMonitor.resetInHours', { h: hours, m: mins % 60 })
   const days = Math.floor(hours / 24)
   return t('usageMonitor.resetInDays', { d: days, h: hours % 24 })
-}
-
-export function missingReason(provider: string, kind: WindowKind, t: (key: string) => string): string {
-  const key = `usageMonitor.missing.${provider}.${kind}`
-  const translated = t(key)
-  if (translated && translated !== key) return translated
-  return t('usageMonitor.missing.default')
 }

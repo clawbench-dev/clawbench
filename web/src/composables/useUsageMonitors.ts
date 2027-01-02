@@ -1,6 +1,7 @@
-import { computed, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
 import { apiDelete, apiGet, apiPost, apiPut } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
+import { USAGE_ROTATION_MS } from '@/utils/usageMonitor'
 
 /** One window (or a balance row) returned by the backend. */
 export interface UsageWindow {
@@ -36,7 +37,6 @@ export interface UsageMonitor {
   enabled: boolean
   notifyThreshold: number
   notifyExhausted: boolean
-  isDefault: boolean
   hasSecret: boolean
   createdAt?: string
   updatedAt?: string
@@ -63,7 +63,6 @@ export interface MonitorPayload {
   enabled?: boolean
   notifyThreshold?: number
   notifyExhausted?: boolean
-  isDefault?: boolean
 }
 
 export interface TestResult {
@@ -132,31 +131,13 @@ function applySnapshot(monitorId: number, snapshot: UsageSnapshot) {
   monitors.value = next
 }
 
-function ensureSelected(preferDefault = false) {
-  // On load the server-side default wins: it is the one shared answer every
-  // device (page, header popover, phone panel) opens on. A local selection is
-  // only a fallback for installs that never marked a default. Later upserts
-  // keep whatever the user is currently looking at.
-  const def = preferDefault ? monitors.value.find((m) => m.isDefault && m.enabled) : undefined
-  if (def) {
-    selectedId.value = def.id
-    writeSelected(def.id)
-    return
-  }
+function ensureSelected() {
+  // Keep the local selection when it is still an enabled monitor; otherwise
+  // fall back to the first enabled one.
   if (selectedId.value != null && monitors.value.some((m) => m.id === selectedId.value && m.enabled)) return
   const first = monitors.value.find((m) => m.enabled) ?? monitors.value[0]
   selectedId.value = first ? first.id : null
   writeSelected(selectedId.value)
-}
-
-/** Mark one monitor as the default shown on open (or clear it). */
-async function setDefaultMonitor(id: number, isDefault: boolean): Promise<void> {
-  const view = await apiPut<UsageMonitor>(`/api/usage/monitors/${id}`, { isDefault })
-  monitors.value = monitors.value.map((m) =>
-    m.id === view.id ? { ...m, ...view } : { ...m, isDefault: isDefault ? false : m.isDefault },
-  )
-  if (isDefault) select(view.id)
-  ensureSelected()
 }
 
 function load(): Promise<void> {
@@ -168,7 +149,7 @@ function load(): Promise<void> {
       const data = await apiGet<{ monitors: UsageMonitor[]; providers: UsageProviderInfo[] }>('/api/usage/monitors')
       monitors.value = data.monitors ?? []
       providers.value = data.providers ?? []
-      ensureSelected(true)
+      ensureSelected()
       loaded.value = true
     } catch (err) {
       error.value = err instanceof Error ? err.message : String(err)
@@ -235,7 +216,6 @@ async function testMonitor(payload: MonitorPayload): Promise<TestResult> {
 }
 
 const enabledMonitors = computed(() => monitors.value.filter((m) => m.enabled))
-const defaultMonitor = computed(() => monitors.value.find((m) => m.isDefault) ?? null)
 const selected = computed(() => {
   const found = monitors.value.find((m) => m.id === selectedId.value)
   return found ?? enabledMonitors.value[0] ?? monitors.value[0] ?? null
@@ -250,7 +230,6 @@ export function useUsageMonitors() {
     selectedId,
     selected,
     enabledMonitors,
-    defaultMonitor,
     loading,
     loaded,
     error,
@@ -263,8 +242,54 @@ export function useUsageMonitors() {
     deleteMonitor,
     refreshMonitor,
     testMonitor,
-    setDefaultMonitor,
   }
+}
+
+/**
+ * Cycle through the enabled monitors every `intervalMs`, for the surfaces that
+ * rotate (header capsule and the phone resources panel). The stats page keeps
+ * the user's own selection — this is display-only and never writes selectedId.
+ *
+ * `paused` lets the caller hold the current one (hover / popup open).
+ */
+export function useMonitorRotation(
+  enabled: Ref<UsageMonitor[]>,
+  paused: () => boolean = () => false,
+  intervalMs: number = USAGE_ROTATION_MS,
+) {
+  const { selectedId } = useUsageMonitors()
+  const index = ref(0)
+
+  const current = computed<UsageMonitor | null>(() => {
+    const list = enabled.value
+    if (!list.length) return null
+    return list[index.value % list.length] ?? list[0]
+  })
+
+  // A manual pick (chip click) becomes the one the rotation starts from.
+  watch(selectedId, (id) => {
+    const i = enabled.value.findIndex((m) => m.id === id)
+    if (i >= 0) index.value = i
+  })
+
+  watch(() => enabled.value.length, (n) => {
+    if (index.value >= n) index.value = 0
+  })
+
+  let timer: ReturnType<typeof setInterval> | null = null
+  onMounted(() => {
+    timer = setInterval(() => {
+      const n = enabled.value.length
+      if (n < 2 || paused()) return
+      index.value = (index.value + 1) % n
+    }, intervalMs)
+  })
+  onUnmounted(() => {
+    if (timer) clearInterval(timer)
+    timer = null
+  })
+
+  return { current, index }
 }
 
 export function requestOpen() {

@@ -25,7 +25,7 @@
           </div>
           <div class="um-row-summary">
             <span
-              v-for="kind in WINDOW_KINDS"
+              v-for="kind in presentKinds(m)"
               :key="kind"
               class="um-mini-window"
               :class="miniClass(m, kind)"
@@ -44,18 +44,6 @@
             :data-action="`toggle-monitor-${m.id}`"
             @click="toggleEnabled(m)"
           ></button>
-          <button
-            type="button"
-            class="um-icon-btn um-star-btn"
-            :class="{ active: m.isDefault }"
-            :title="m.isDefault ? t('usageMonitor.unsetDefault') : t('usageMonitor.setDefault')"
-            :aria-label="m.isDefault ? t('usageMonitor.unsetDefault') : t('usageMonitor.setDefault')"
-            :aria-pressed="m.isDefault"
-            :data-action="`default-monitor-${m.id}`"
-            @click="toggleDefault(m)"
-          >
-            <Star :size="14" :fill="m.isDefault ? 'currentColor' : 'none'" />
-          </button>
           <button
             type="button"
             class="um-icon-btn"
@@ -191,8 +179,8 @@
         <div v-if="testResult" class="um-test-result" :class="{ 'is-ok': testResult.ok, 'is-error': !testResult.ok }">
           <template v-if="testResult.ok">
             <b>{{ t('usageMonitor.testOk') }}</b>
-            <div class="um-test-windows">
-              <span v-for="kind in WINDOW_KINDS" :key="kind" class="um-mini-window">
+            <div v-if="testWindows.length" class="um-test-windows">
+              <span v-for="kind in testWindows" :key="kind" class="um-mini-window">
                 {{ shortLabel(kind) }} {{ testWindowText(kind) }}
               </span>
             </div>
@@ -220,7 +208,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Pencil, Plus, Sparkles, Star, Trash2 } from 'lucide-vue-next'
+import { Pencil, Plus, Sparkles, Trash2 } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import UsageProviderIcon from '@/components/common/UsageProviderIcon.vue'
 import '@/assets/modal-footer-btn.css'
@@ -228,7 +216,7 @@ import '@/assets/form-controls.css'
 import {
   useUsageMonitors, type MonitorPayload, type TestResult, type UsageMonitor, type UsageWindow,
 } from '@/composables/useUsageMonitors'
-import { WINDOW_KINDS, formatPercent, windowStatus, type WindowKind } from '@/utils/usageMonitor'
+import { formatPercent, presentWindows, windowStatus, type WindowKind } from '@/utils/usageMonitor'
 import { useSettingsPanelFooter } from '@/composables/useSettingsPanelFooter'
 import { useDialog } from '@/composables/useDialog'
 
@@ -237,7 +225,6 @@ const { target: panelFooterTarget } = useSettingsPanelFooter()
 const { confirm } = useDialog()
 const {
   monitors, providers, loaded, load, createMonitor, updateMonitor, deleteMonitor, testMonitor,
-  setDefaultMonitor,
 } = useUsageMonitors()
 
 const drawerOpen = ref(false)
@@ -277,6 +264,11 @@ function shortLabel(kind: WindowKind): string {
   return kind === '5h' ? t('usageMonitor.short5h') : kind === 'week' ? t('usageMonitor.shortWeek') : t('usageMonitor.shortMonth')
 }
 
+/** Windows the monitor's snapshot actually reported — unreported ones are left out. */
+function presentKinds(m: UsageMonitor): WindowKind[] {
+  return presentWindows(m.snapshot).map((w) => w.kind)
+}
+
 function miniText(m: UsageMonitor, kind: WindowKind): string {
   const w = m.snapshot?.windows?.[kind]
   if (!w) return '—'
@@ -289,6 +281,10 @@ function miniClass(m: UsageMonitor, kind: WindowKind): Record<string, boolean> {
   const st = windowStatus(w)
   return { warn: st === 'warning' || st === 'exhausted' }
 }
+
+const testWindows = computed<WindowKind[]>(() =>
+  presentWindows(testResult.value?.snapshot).map((w) => w.kind),
+)
 
 function openCreate() {
   const provider = providers.value[0]?.id ?? 'claude'
@@ -369,7 +365,7 @@ async function runTest() {
 
 function testWindowText(kind: WindowKind): string {
   const w: UsageWindow | null = testResult.value?.snapshot?.windows?.[kind] ?? null
-  if (!w) return t('usageMonitor.notProvided')
+  if (!w) return ''
   return formatPercent(w.usedPercent)
 }
 
@@ -416,14 +412,6 @@ async function toggleEnabled(m: UsageMonitor) {
   }
 }
 
-async function toggleDefault(m: UsageMonitor) {
-  try {
-    await setDefaultMonitor(m.id, !m.isDefault)
-  } catch {
-    // keep the old state; the list still reflects the server
-  }
-}
-
 async function removeMonitor(m: UsageMonitor) {
   const ok = await confirm(t('usageMonitor.deleteConfirm', { name: m.name }), { dangerous: true })
   if (!ok) return
@@ -453,7 +441,6 @@ async function removeMonitor(m: UsageMonitor) {
 .um-chip { display: inline-flex; align-items: center; font-size: var(--font-size-2xs); padding: 1px 7px; border-radius: var(--radius-full); border: 1px solid var(--border-color); color: var(--text-muted); background: var(--bg-primary); }
 .um-mini-window { font-size: var(--font-size-2xs); color: var(--text-secondary); background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: var(--radius-xs); padding: 1px 6px; font-variant-numeric: tabular-nums; }
 .um-mini-window.warn { color: var(--color-warn, #d9730d); border-color: color-mix(in srgb, var(--color-warn, #d9730d) 35%, transparent); background: color-mix(in srgb, var(--color-warn, #d9730d) 13%, transparent); }
-.um-mini-window.missing { color: var(--text-muted); }
 .um-row-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 .um-switch { position: relative; width: 34px; height: 20px; border-radius: 99px; border: none; background: var(--border-color); cursor: pointer; padding: 0; flex: none; }
 .um-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
@@ -461,7 +448,6 @@ async function removeMonitor(m: UsageMonitor) {
 .um-switch.on::after { transform: translateX(14px); }
 .um-icon-btn { border: 1px solid transparent; background: transparent; color: var(--text-muted); width: 28px; height: 28px; border-radius: var(--radius-sm); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .um-icon-btn:hover { background: color-mix(in srgb, var(--text-primary) 8%, transparent); color: var(--text-primary); }
-.um-star-btn.active { color: var(--color-warn, #d9730d); }
 .um-form { padding: var(--space-5) var(--space-7) var(--space-6); display: flex; flex-direction: column; gap: var(--space-4); }
 .um-skill-banner { display: flex; align-items: center; gap: var(--space-2); padding: 9px 12px; border-radius: var(--radius-md); border: 1px solid color-mix(in srgb, var(--accent-color) 45%, transparent); background: color-mix(in srgb, var(--accent-color) 12%, transparent); color: var(--text-primary); font-size: var(--font-size-sm); line-height: 1.5; }
 .um-skill-banner__icon { color: var(--accent-color); flex: none; }

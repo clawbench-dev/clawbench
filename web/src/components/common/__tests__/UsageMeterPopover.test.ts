@@ -1,5 +1,5 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
+import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { defineComponent } from 'vue'
 import UsageMeterPopover from '@/components/common/UsageMeterPopover.vue'
@@ -67,6 +67,8 @@ const monitors = [
 
 const mockSwitchTab = vi.fn()
 
+enableAutoUnmount(afterEach)
+
 function mountPopover() {
   return mount(UsageMeterPopover, {
     global: {
@@ -89,15 +91,19 @@ describe('UsageMeterPopover — provider usage monitors', () => {
     const capsule = wrapper.get('.um-capsule')
     expect(capsule.text()).toContain('Claude Code')
     expect(capsule.text()).toContain('71%')
+    wrapper.unmount()
   })
 
-  it('shows credits quantity, missing window reason and extra warning in the popover', async () => {
+  it('shows credits quantity and extra warning, and hides a window the source did not report', async () => {
     const wrapper = mountPopover()
     await flushPromises()
     const pop = wrapper.get('.um-pop')
     expect(pop.text()).toContain('420 / 1,000 credits')
-    expect(pop.find('.um-pop-win.missing').exists()).toBe(true)
+    // The month window is null in the fixture — no "not provided" row is rendered.
+    expect(pop.findAll('.um-pop-win')).toHaveLength(2)
+    expect(pop.text()).not.toContain('usageMonitor.notProvided')
     expect(pop.text()).toContain('Opus 周窗口')
+    wrapper.unmount()
   })
 
   it('switches monitors from the popover chips', async () => {
@@ -107,6 +113,44 @@ describe('UsageMeterPopover — provider usage monitors', () => {
     await chip!.trigger('click')
     expect(useUsageMonitors().selected.value?.id).toBe(2)
     expect(wrapper.get('.um-capsule').text()).toContain('OpenCode Go')
+    wrapper.unmount()
+  })
+
+  it('rotates the capsule through the enabled monitors every 5 seconds', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = mountPopover()
+      await flushPromises()
+      expect(wrapper.get('.um-capsule').text()).toContain('Claude Code')
+      vi.advanceTimersByTime(5000)
+      await flushPromises()
+      expect(wrapper.get('.um-capsule').text()).toContain('OpenCode Go')
+      vi.advanceTimersByTime(5000)
+      await flushPromises()
+      expect(wrapper.get('.um-capsule').text()).toContain('Claude Code')
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('holds the rotation while hovered or while the popup is open', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = mountPopover()
+      await flushPromises()
+      await wrapper.get('.um-capsule').trigger('mouseenter')
+      vi.advanceTimersByTime(15000)
+      await flushPromises()
+      expect(wrapper.get('.um-capsule').text()).toContain('Claude Code')
+      await wrapper.get('.um-capsule').trigger('mouseleave')
+      vi.advanceTimersByTime(5000)
+      await flushPromises()
+      expect(wrapper.get('.um-capsule').text()).toContain('OpenCode Go')
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('renders the placeholder when no monitor is configured and opens settings', async () => {
@@ -117,5 +161,6 @@ describe('UsageMeterPopover — provider usage monitors', () => {
     await placeholder.trigger('click')
     expect(mockSetPendingSettingsCategory).toHaveBeenCalledWith('usageMeter')
     expect(mockSwitchTab).toHaveBeenCalledWith('settings')
+    wrapper.unmount()
   })
 })

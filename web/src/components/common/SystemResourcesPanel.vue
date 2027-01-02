@@ -91,39 +91,46 @@
         </div>
       </div>
       <!-- Usage monitor entry, last. The header capsule is a desktop surface;
-           on a phone this panel is the only place the same numbers appear. -->
+           on a phone this panel is the only place the same numbers appear.
+           Like the capsule, it rotates through the enabled monitors. -->
       <button
         v-if="showUsageMonitor"
         type="button"
         class="resource-row usage-row"
-        :class="{ 'usage-row--placeholder': !monitorSelected }"
-        :aria-label="monitorSelected ? t('usageMonitor.manage') : t('usageMonitor.setupHint')"
-        :title="monitorSelected ? t('usageMonitor.manage') : t('usageMonitor.setupHint')"
+        :class="{ 'usage-row--placeholder': !shownMonitor }"
+        :aria-label="shownMonitor ? t('usageMonitor.manage') : t('usageMonitor.setupHint')"
+        :title="shownMonitor ? t('usageMonitor.manage') : t('usageMonitor.setupHint')"
         data-action="usage-settings"
         @click="$emit('open-usage-settings')"
       >
         <span class="resource-header">
           <Gauge :size="13" class="resource-icon usage-icon" :class="`is-${monitorState}`" />
-          <template v-if="monitorSelected">
-            <span class="resource-label">{{ monitorSelected.name }}</span>
-            <span v-if="monitorSelected.snapshot" class="usage-badge" :class="`is-${monitorState}`">{{ monitorStatusText }}</span>
-          </template>
-          <span v-else class="resource-label">{{ t('usageMonitor.setupHint') }}</span>
+          <Transition name="usage-flip" mode="out-in">
+            <span :key="shownMonitor?.id ?? 'none'" class="usage-face">
+              <template v-if="shownMonitor">
+                <span class="resource-label">{{ shownMonitor.name }}</span>
+                <span v-if="shownMonitor.snapshot" class="usage-badge" :class="`is-${monitorState}`">{{ monitorStatusText }}</span>
+              </template>
+              <span v-else class="resource-label">{{ t('usageMonitor.setupHint') }}</span>
+            </span>
+          </Transition>
           <ChevronRight :size="12" class="usage-chevron" />
         </span>
-        <template v-if="monitorSelected && monitorSelected.snapshot">
-          <span
-            v-for="w in monitorWindows"
-            :key="w.kind"
-            class="usage-window-row"
-          >
-            <span class="usage-window-label">{{ w.label }}</span>
-            <span class="progress-bar usage-bar">
-              <span class="usage-fill" :class="`is-${w.state}`" :style="{ width: w.percent + '%' }"></span>
+        <Transition name="usage-flip" mode="out-in">
+          <span v-if="shownMonitor && shownMonitor.snapshot" :key="shownMonitor.id" class="usage-windows">
+            <span
+              v-for="w in monitorWindows"
+              :key="w.kind"
+              class="usage-window-row"
+            >
+              <span class="usage-window-label">{{ w.label }}</span>
+              <span class="progress-bar usage-bar">
+                <span class="usage-fill" :class="`is-${w.state}`" :style="{ width: w.percent + '%' }"></span>
+              </span>
+              <span class="usage-window-val" :class="`is-${w.state}`">{{ w.text }}</span>
             </span>
-            <span class="usage-window-val" :class="`is-${w.state}`">{{ w.text }}</span>
           </span>
-        </template>
+        </Transition>
       </button>
     </template>
 
@@ -145,14 +152,21 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useSystemResources } from '@/composables/useSystemResources'
-import { useUsageMonitors } from '@/composables/useUsageMonitors'
+import { useMonitorRotation, useUsageMonitors } from '@/composables/useUsageMonitors'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
-import { WINDOW_KINDS, formatPercent, windowStatus, worstStatus } from '@/utils/usageMonitor'
+import { formatPercent, presentWindows, windowStatus, worstStatus } from '@/utils/usageMonitor'
 
 const { t } = useI18n()
 const { resources, startPolling, stopPolling } = useSystemResources()
-const { selected: monitorSelected, loaded: monitorsLoaded, load: loadMonitors } = useUsageMonitors()
+const {
+    enabledMonitors, selected: monitorSelected, loaded: monitorsLoaded, load: loadMonitors,
+} = useUsageMonitors()
 const { hasHeaderUsageSpace } = useWideScreenLayout()
+
+// Rotate through every enabled monitor, same 5 s cadence as the header capsule.
+// There is no hover to pause on a touch panel; the rotation just runs.
+const { current: rotatingMonitor } = useMonitorRotation(enabledMonitors)
+const shownMonitor = computed(() => rotatingMonitor.value ?? monitorSelected.value)
 
 onMounted(() => {
     void loadMonitors()
@@ -171,21 +185,19 @@ const showUsageMonitor = computed(
 )
 
 const monitorState = computed(() => {
-    const st = worstStatus(monitorSelected.value?.snapshot)
+    const st = worstStatus(shownMonitor.value?.snapshot)
     return st === 'exhausted' ? 'full' : st === 'warning' ? 'over' : st === 'ok' ? 'ok' : 'off'
 })
 const monitorWindows = computed(() => {
-    const snap = monitorSelected.value?.snapshot
-    return WINDOW_KINDS.map((kind) => {
-        const win = snap?.windows?.[kind] ?? null
+    return presentWindows(shownMonitor.value?.snapshot).map(({ kind, win }) => {
         const st = windowStatus(win)
         const state = st === 'exhausted' ? 'full' : st === 'warning' ? 'over' : (st === 'ok' || st === 'unlimited') ? 'ok' : 'off'
         const label = kind === '5h' ? t('usageMonitor.window5h') : kind === 'week' ? t('usageMonitor.windowWeek') : t('usageMonitor.windowMonth')
-        const text = !win ? t('usageMonitor.notProvided') : win.status === 'unlimited' ? '∞' : formatPercent(win.usedPercent)
+        const text = win.status === 'unlimited' ? '∞' : formatPercent(win.usedPercent)
         return {
             kind,
             label,
-            percent: Math.min(100, Math.max(0, win?.usedPercent ?? 0)),
+            percent: Math.min(100, Math.max(0, win.usedPercent ?? 0)),
             state,
             text,
         }
@@ -485,6 +497,22 @@ defineExpose({ startPolling, stopPolling })
 .usage-window-val.is-over { color: var(--color-orange); }
 .usage-window-val.is-full { color: var(--color-red); }
 .usage-window-val.is-off { color: var(--text-muted); }
+
+.usage-face { display: inline-flex; align-items: center; gap: var(--space-3); }
+.usage-windows { display: block; }
+
+/* Same flip-board swap as the header capsule. */
+.usage-flip-enter-active,
+.usage-flip-leave-active {
+  transition: transform var(--duration-slow) ease, opacity var(--duration-slow) ease;
+  backface-visibility: hidden;
+}
+.usage-flip-enter-from { transform: rotateX(-90deg); opacity: 0; }
+.usage-flip-leave-to { transform: rotateX(90deg); opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .usage-flip-enter-active,
+  .usage-flip-leave-active { transition: none; }
+}
 
 /* Baseline tick: outlined in the popover surface (--bg-secondary, see
    PopupMenu) so it stays visible where it crosses the filled portion. */

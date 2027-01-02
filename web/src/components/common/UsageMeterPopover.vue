@@ -24,13 +24,21 @@
       :aria-expanded="menuOpen"
       data-action="usage-monitor"
       @click.stop="toggle"
+      @mouseenter="hovered = true"
+      @mouseleave="hovered = false"
+      @focus="hovered = true"
+      @blur="hovered = false"
     >
       <Gauge :size="13" class="um-capsule-icon" aria-hidden="true" />
-      <span class="um-capsule-name">{{ selected.name }}</span>
-      <span v-if="worst" class="um-capsule-bar" aria-hidden="true">
-        <i :style="{ width: `${Math.min(100, Math.max(0, worst.win.usedPercent ?? 0))}%` }"></i>
-      </span>
-      <span class="um-capsule-val">{{ capsuleValue }}</span>
+      <Transition name="um-flip" mode="out-in">
+        <span :key="shown.id" class="um-capsule-face">
+          <span class="um-capsule-name">{{ shown.name }}</span>
+          <span v-if="shownWorst" class="um-capsule-bar" aria-hidden="true">
+            <i :style="{ width: `${Math.min(100, Math.max(0, shownWorst.win.usedPercent ?? 0))}%` }"></i>
+          </span>
+          <span class="um-capsule-val">{{ shownValue }}</span>
+        </span>
+      </Transition>
     </button>
 
     <PopupMenu
@@ -64,7 +72,7 @@
             class="um-pop-chip"
             :class="{ active: m.id === selected.id }"
             :data-monitor-id="m.id"
-            @click="select(m.id)"
+            @click="pick(m.id)"
           >
             <UsageProviderIcon :provider="m.provider" :name="m.name" :size="16" />
             <span>{{ m.name }}</span>
@@ -88,19 +96,14 @@
           <span>{{ selected.snapshot.stale ? `${t('usageMonitor.stale')}: ` : '' }}{{ selected.snapshot.error }}</span>
         </div>
 
-        <template v-for="kind in WINDOW_KINDS" :key="kind">
-          <div class="um-pop-win" :class="{ missing: !windowOf(kind), warn: isWarnWindow(kind) }">
-            <span class="um-pop-win-label">{{ windowLabel(kind) }}</span>
-            <span class="um-pop-win-mid">
-              <template v-if="windowOf(kind)">
-                <span class="um-pop-bar"><i :style="{ width: `${Math.min(100, Math.max(0, windowOf(kind)?.usedPercent ?? 0))}%` }"></i></span>
-                <span class="um-pop-reset">{{ popoverSubText(kind) }}</span>
-              </template>
-              <span v-else class="um-pop-reset">{{ missingReason(selected.provider, kind, t) }}</span>
-            </span>
-            <span class="um-pop-win-val">{{ windowOf(kind) ? formatPercent(windowOf(kind)?.usedPercent) : '—' }}</span>
-          </div>
-        </template>
+        <div v-for="w in shownWindows" :key="w.kind" class="um-pop-win" :class="{ warn: isWarnWindow(w.kind) }">
+          <span class="um-pop-win-label">{{ windowLabel(w.kind) }}</span>
+          <span class="um-pop-win-mid">
+            <span class="um-pop-bar"><i :style="{ width: `${Math.min(100, Math.max(0, w.win.usedPercent ?? 0))}%` }"></i></span>
+            <span class="um-pop-reset">{{ popoverSubText(w.kind) }}</span>
+          </span>
+          <span class="um-pop-win-val">{{ formatPercent(w.win.usedPercent) }}</span>
+        </div>
 
         <div v-if="warnExtra" class="um-pop-warn">
           <AlertTriangle :size="13" />
@@ -124,12 +127,11 @@ import { AlertTriangle, Gauge, Settings } from 'lucide-vue-next'
 import PopupMenu from '@/components/common/PopupMenu.vue'
 import UsageProviderIcon from '@/components/common/UsageProviderIcon.vue'
 import { setPendingSettingsCategory } from '@/composables/useSettingsNavigation'
-import { useUsageMonitors, type UsageMonitor, type UsageWindow } from '@/composables/useUsageMonitors'
+import { useMonitorRotation, useUsageMonitors, type UsageMonitor } from '@/composables/useUsageMonitors'
 import {
-  WINDOW_KINDS,
   formatPercent,
   formatQuantity,
-  missingReason,
+  presentWindows,
   resetText,
   windowStatus,
   worstStatus,
@@ -145,6 +147,13 @@ const switchTab = inject<(tab: string) => void>('switchTab')
 
 const btnRef = ref<HTMLElement | null>(null)
 const menuOpen = ref(false)
+const hovered = ref(false)
+
+// The capsule rotates through every enabled monitor; hovering or having the
+// popup open holds the one currently shown.
+const { current: rotating } = useMonitorRotation(enabledMonitors, () => menuOpen.value || hovered.value)
+
+const shown = computed(() => rotating.value ?? selected.value)
 
 onMounted(() => {
   void load()
@@ -161,6 +170,8 @@ watch(openRequest, (n, prev) => {
 function toggle() {
   menuOpen.value = !menuOpen.value
   if (menuOpen.value) {
+    // Open on whatever face the capsule is showing right now.
+    if (shown.value) select(shown.value.id)
     void load()
     if (selected.value) void refreshMonitor(selected.value.id).catch(() => {})
   }
@@ -178,16 +189,19 @@ function providerName(m: UsageMonitor): string {
   return translated && translated !== key ? translated : m.name
 }
 
-const worst = computed(() => worstWindow(selected.value?.snapshot))
-const capsuleState = computed(() => worstStatus(selected.value?.snapshot))
-const capsuleValue = computed(() => {
-  if (!worst.value) return t('usageMonitor.noData')
-  const label = worst.value.kind === '5h' ? '5h' : worst.value.kind === 'week' ? t('usageMonitor.shortWeek') : worst.value.kind === 'month' ? t('usageMonitor.shortMonth') : worst.value.kind
-  return `${label} ${formatPercent(worst.value.win.usedPercent)}`
+const shownWorst = computed(() => worstWindow(shown.value?.snapshot))
+const capsuleState = computed(() => worstStatus(shown.value?.snapshot))
+const shownValue = computed(() => {
+  if (!shownWorst.value) return t('usageMonitor.noData')
+  const label = shownWorst.value.kind === '5h' ? '5h' : shownWorst.value.kind === 'week' ? t('usageMonitor.shortWeek') : shownWorst.value.kind === 'month' ? t('usageMonitor.shortMonth') : shownWorst.value.kind
+  return `${label} ${formatPercent(shownWorst.value.win.usedPercent)}`
 })
 
-function windowOf(kind: WindowKind): UsageWindow | null {
-  return selected.value?.snapshot?.windows?.[kind] ?? null
+const shownWindows = computed(() => presentWindows(selected.value?.snapshot))
+
+function pick(id: number) {
+  select(id)
+  menuOpen.value = false
 }
 
 function windowLabel(kind: WindowKind): string {
@@ -195,12 +209,12 @@ function windowLabel(kind: WindowKind): string {
 }
 
 function isWarnWindow(kind: WindowKind): boolean {
-  const st = windowStatus(windowOf(kind))
+  const st = windowStatus(selected.value?.snapshot?.windows?.[kind] ?? null)
   return st === 'warning' || st === 'exhausted'
 }
 
 function popoverSubText(kind: WindowKind): string {
-  const w = windowOf(kind)
+  const w = selected.value?.snapshot?.windows?.[kind]
   if (!w) return ''
   const qty = formatQuantity(w)
   return [qty, resetText(w.resetsAt, t)].filter(Boolean).join(' · ')
@@ -228,7 +242,7 @@ const updatedText = computed(() => {
 </script>
 
 <style scoped>
-.um-capsule-wrap { position: relative; }
+.um-capsule-wrap { position: relative; perspective: 600px; }
 .um-capsule {
   display: inline-flex; align-items: center; gap: 7px;
   border: 1px solid var(--border-color); background: var(--bg-secondary);
@@ -249,6 +263,21 @@ const updatedText = computed(() => {
 .um-capsule.is-warning .um-capsule-bar i { background: var(--color-warn, #d9730d); }
 .um-capsule.is-exhausted .um-capsule-bar i { background: var(--color-bad, #dc2626); }
 .um-capsule-val { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text-primary); white-space: nowrap; }
+.um-capsule-face { display: inline-flex; align-items: center; gap: 7px; transform-origin: center center; }
+
+/* Flip-board swap: the old face tips up and away, the new one comes down from
+   the top edge — same direction as RollingText, but a card flip. */
+.um-flip-enter-active,
+.um-flip-leave-active {
+  transition: transform var(--duration-slow) ease, opacity var(--duration-slow) ease;
+  backface-visibility: hidden;
+}
+.um-flip-enter-from { transform: rotateX(-90deg); opacity: 0; }
+.um-flip-leave-to { transform: rotateX(90deg); opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .um-flip-enter-active,
+  .um-flip-leave-active { transition: none; }
+}
 
 .um-pop { padding: 12px; min-width: 280px; }
 .um-pop-head { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; }
@@ -283,7 +312,6 @@ const updatedText = computed(() => {
 .um-pop-win.warn .um-pop-bar i { background: var(--color-warn, #d9730d); }
 .um-pop-reset { font-size: var(--font-size-2xs); color: var(--text-muted); line-height: 1.4; }
 .um-pop-win-val { text-align: right; font-size: var(--font-size-sm); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-primary); }
-.um-pop-win.missing .um-pop-win-val { color: var(--text-muted); font-weight: 500; }
 .um-pop-warn {
   display: flex; align-items: flex-start; gap: 6px; margin-top: 7px;
   font-size: var(--font-size-xs); color: var(--color-warn, #d9730d);

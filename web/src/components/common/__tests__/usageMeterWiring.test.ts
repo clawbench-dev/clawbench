@@ -100,7 +100,7 @@ describe('usage monitor — settings page', () => {
   it('both locales define the monitor copy', () => {
     for (const loc of ['zh', 'en']) {
       const src = readWebFile(`src/i18n/locales/${loc}.ts`)
-      for (const key of ['title', 'addMonitor', 'notProvided', 'window5h', 'windowWeek', 'windowMonth', 'test']) {
+      for (const key of ['title', 'addMonitor', 'window5h', 'windowWeek', 'windowMonth', 'test']) {
         expect(src, `${loc} missing usageMonitor.${key}`).toMatch(new RegExp(`\\b${key}:\\s*'[^']+'`))
       }
     }

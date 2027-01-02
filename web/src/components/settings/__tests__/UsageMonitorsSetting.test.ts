@@ -6,7 +6,7 @@ import UsageMonitorsSetting from '@/components/settings/UsageMonitorsSetting.vue
 const monitors = ref([
   {
     id: 1, name: 'Claude Code', provider: 'claude', intervalSeconds: 60, timeoutSeconds: 10,
-    enabled: true, notifyThreshold: 80, notifyExhausted: true, hasSecret: false, isDefault: false,
+    enabled: true, notifyThreshold: 80, notifyExhausted: true, hasSecret: false,
     snapshot: {
       monitorId: 1, plan: 'Claude Max',
       windows: { '5h': { usedPercent: 38 }, week: { usedPercent: 71 }, month: null },
@@ -23,7 +23,6 @@ const mockCreate = vi.fn().mockResolvedValue({ id: 2, name: 'New', provider: 'co
 const mockUpdate = vi.fn().mockResolvedValue({})
 const mockDelete = vi.fn().mockResolvedValue(undefined)
 const mockTest = vi.fn().mockResolvedValue({ ok: true, snapshot: { monitorId: 0, windows: { '5h': { usedPercent: 10 }, week: null, month: null } } })
-const mockSetDefault = vi.fn().mockResolvedValue(undefined)
 
 vi.mock('@/composables/useUsageMonitors', () => ({
   useUsageMonitors: () => ({
@@ -33,7 +32,6 @@ vi.mock('@/composables/useUsageMonitors', () => ({
     updateMonitor: mockUpdate,
     deleteMonitor: mockDelete,
     testMonitor: mockTest,
-    setDefaultMonitor: mockSetDefault,
   }),
 }))
 const mockConfirm = vi.fn().mockResolvedValue(true)
@@ -56,7 +54,8 @@ describe('UsageMonitorsSetting', () => {
     expect(wrapper.text()).toContain('Claude Code')
     expect(wrapper.text()).toContain('38%')
     expect(wrapper.text()).toContain('71%')
-    expect(wrapper.text()).toContain('usageMonitor.shortMonth —')
+    // The month window is null in the fixture: it is left out, not shown as "not provided".
+    expect(wrapper.text()).not.toContain('usageMonitor.shortMonth')
   })
 
   it('opens the add drawer and creates a command monitor', async () => {
@@ -82,13 +81,6 @@ describe('UsageMonitorsSetting', () => {
     expect(mockCreate).toHaveBeenCalledTimes(1)
     expect(mockCreate.mock.calls[0][0]).toMatchObject({ name: 'My command', provider: 'command', command: 'echo "{}"' })
     wrapper.unmount()
-  })
-
-  it('marks a monitor as the default from the row star', async () => {
-    const wrapper = mount(UsageMonitorsSetting)
-    await wrapper.get('[data-action="default-monitor-1"]').trigger('click')
-    await flushPromises()
-    expect(mockSetDefault).toHaveBeenCalledWith(1, true)
   })
 
   it('asks for confirmation in the in-app dialog before deleting', async () => {

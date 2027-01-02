@@ -78,34 +78,30 @@
 
         <div v-if="!selected.snapshot" class="um-loading">{{ t('usageMonitor.loading') }}</div>
 
-        <div v-else class="um-window-grid">
+        <div v-else-if="shownWindows.length" class="um-window-grid">
           <div
-            v-for="kind in WINDOW_KINDS"
-            :key="kind"
+            v-for="w in shownWindows"
+            :key="w.kind"
             class="um-window-card"
-            :class="{ 'is-missing': !windowOf(kind) }"
-            :data-window="kind"
+            :data-window="w.kind"
           >
             <div class="um-window-top">
-              <span class="um-window-label">{{ windowLabel(kind) }}</span>
-              <span class="um-chip" :class="windowChipClass(kind)">{{ windowStatusText(kind) }}</span>
+              <span class="um-window-label">{{ windowLabel(w.kind) }}</span>
+              <span class="um-chip" :class="windowChipClass(w.kind)">{{ windowStatusText(w.kind) }}</span>
             </div>
             <div class="um-window-main">
-              <div
-                class="um-ring"
-                :class="{ 'is-missing': !windowOf(kind) }"
-                :style="ringStyle(windowOf(kind))"
-              >
-                <div class="um-ring-inner">{{ ringText(windowOf(kind)) }}</div>
+              <div class="um-ring" :style="ringStyle(w.win)">
+                <div class="um-ring-inner">{{ ringText(w.win) }}</div>
               </div>
               <div class="um-window-info">
-                <div class="um-window-used">{{ windowPrimaryText(kind) }}</div>
-                <div class="um-window-reset">{{ windowResetText(kind) }}</div>
+                <div class="um-window-used">{{ windowPrimaryText(w.kind) }}</div>
+                <div class="um-window-reset">{{ windowResetText(w.kind) }}</div>
               </div>
             </div>
-            <div class="um-window-note">{{ windowNote(kind) }}</div>
+            <div class="um-window-note">{{ windowNote(w.kind) }}</div>
           </div>
         </div>
+        <div v-else class="um-loading">{{ t('usageMonitor.noData') }}</div>
 
         <div v-if="(selected.snapshot?.extras?.length ?? 0) > 0" class="um-extra-section">
           <div class="um-extra-title">{{ t('usageMonitor.otherQuota') }}</div>
@@ -149,11 +145,10 @@ import UsageProviderIcon from '@/components/common/UsageProviderIcon.vue'
 import { useUsageMonitors, type UsageMonitor, type UsageWindow } from '@/composables/useUsageMonitors'
 import { setPendingSettingsCategory } from '@/composables/useSettingsNavigation'
 import {
-  WINDOW_KINDS,
   formatPercent,
   formatQuantity,
   formatRemaining,
-  missingReason,
+  presentWindows,
   resetText,
   windowStatus,
   worstStatus,
@@ -187,6 +182,8 @@ function providerName(m: UsageMonitor): string {
   return translated && translated !== key ? translated : m.name
 }
 
+const shownWindows = computed(() => presentWindows(selected.value?.snapshot))
+
 function windowOf(kind: WindowKind): UsageWindow | null {
   return selected.value?.snapshot?.windows?.[kind] ?? null
 }
@@ -197,7 +194,7 @@ function windowLabel(kind: WindowKind): string {
 
 function windowStatusText(kind: WindowKind): string {
   const w = windowOf(kind)
-  if (!w) return t('usageMonitor.notProvided')
+  if (!w) return t('usageMonitor.noData')
   switch (windowStatus(w)) {
     case 'exhausted': return t('usageMonitor.statusExhausted')
     case 'warning': return t('usageMonitor.statusWarning')
@@ -240,13 +237,13 @@ function windowPrimaryText(kind: WindowKind): string {
 
 function windowResetText(kind: WindowKind): string {
   const w = windowOf(kind)
-  if (!w) return t('usageMonitor.notProvidedNoFake')
+  if (!w) return ''
   return resetText(w.resetsAt, t)
 }
 
 function windowNote(kind: WindowKind): string {
   const w = windowOf(kind)
-  if (!w) return missingReason(selected.value?.provider ?? '', kind, t)
+  if (!w) return ''
   const parts: string[] = []
   const remain = formatRemaining(w)
   if (remain) parts.push(t('usageMonitor.remainingLabel', { value: remain }))
@@ -391,7 +388,6 @@ async function refreshSelected() {
   padding: 14px 14px 12px; background: var(--bg-primary);
   display: flex; flex-direction: column; gap: 10px; min-height: 170px;
 }
-.um-window-card.is-missing { background: var(--bg-secondary); border-style: dashed; color: var(--text-muted); }
 .um-window-top { display: flex; align-items: center; gap: 8px; }
 .um-window-label { font-size: var(--font-size-sm); color: var(--text-secondary); font-weight: 600; }
 .um-window-top .um-chip { margin-left: auto; }
@@ -402,13 +398,11 @@ async function refreshSelected() {
   background: conic-gradient(var(--c) calc(var(--p) * 1%), color-mix(in srgb, var(--text-primary) 10%, transparent) 0);
   display: grid; place-items: center;
 }
-.um-ring.is-missing { background: color-mix(in srgb, var(--text-primary) 8%, transparent); }
 .um-ring-inner {
   width: 60px; height: 60px; border-radius: 50%; background: var(--bg-primary);
   display: grid; place-items: center; font-size: calc(17 * var(--dp)); font-weight: 650;
   font-variant-numeric: tabular-nums; color: var(--text-primary);
 }
-.um-window-card.is-missing .um-ring-inner { background: var(--bg-secondary); color: var(--text-muted); font-size: var(--font-size-xl); font-weight: 500; }
 .um-source-tab-name { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .um-window-info { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .um-window-used { font-size: var(--font-size-sm); color: var(--text-primary); font-variant-numeric: tabular-nums; }

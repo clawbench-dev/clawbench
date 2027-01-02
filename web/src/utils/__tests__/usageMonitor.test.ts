@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatPercent, formatQuantity, formatRemaining, worstStatus, worstWindow } from '@/utils/usageMonitor'
+import { formatPercent, formatQuantity, formatRemaining, presentWindows, worstStatus, worstWindow } from '@/utils/usageMonitor'
 import type { UsageSnapshot } from '@/composables/useUsageMonitors'
 
 describe('usageMonitor formatting', () => {
@@ -31,6 +31,15 @@ describe('usageMonitor formatting', () => {
     expect(worstWindow(snap)?.kind).toBe('week')
     expect(worstWindow(snap, true)?.kind).toBe('Opus 周窗口')
     expect(worstStatus(snap)).toBe('warning')
+  })
+
+  it('keeps only the windows the source actually reported', () => {
+    const snap: UsageSnapshot = {
+      monitorId: 1,
+      windows: { '5h': null, week: { usedPercent: 30 }, month: { usedPercent: 12 } },
+    }
+    expect(presentWindows(snap).map((w) => w.kind)).toEqual(['week', 'month'])
+    expect(presentWindows(null)).toEqual([])
   })
 
   it('reports exhausted and missing states honestly', () => {

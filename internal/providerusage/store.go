@@ -27,20 +27,19 @@ type MonitorPatch struct {
 	Enabled         *bool
 	NotifyThreshold *int
 	NotifyExhausted *bool
-	IsDefault       *bool
 }
 
 const monitorColumns = `id, name, provider, command, secret, interval_seconds, timeout_seconds,
-	enabled, notify_threshold, notify_exhausted, notify_state, is_default, created_at, updated_at`
+	enabled, notify_threshold, notify_exhausted, notify_state, created_at, updated_at`
 
 func scanMonitor(scanner interface{ Scan(...any) error }) (*Monitor, error) {
 	m := &Monitor{}
-	var enabled, notifyExhausted, isDefault int
+	var enabled, notifyExhausted int
 	var createdAt, updatedAt sql.NullString
 	err := scanner.Scan(
 		&m.ID, &m.Name, &m.Provider, &m.Command, &m.Secret,
 		&m.IntervalSeconds, &m.TimeoutSeconds, &enabled,
-		&m.NotifyThreshold, &notifyExhausted, &m.NotifyState, &isDefault,
+		&m.NotifyThreshold, &notifyExhausted, &m.NotifyState,
 		&createdAt, &updatedAt,
 	)
 	if err != nil {
@@ -48,7 +47,6 @@ func scanMonitor(scanner interface{ Scan(...any) error }) (*Monitor, error) {
 	}
 	m.Enabled = enabled != 0
 	m.NotifyExhausted = notifyExhausted != 0
-	m.IsDefault = isDefault != 0
 	m.HasSecret = m.Secret != ""
 	m.CreatedAt = createdAt.String
 	m.UpdatedAt = updatedAt.String
@@ -162,9 +160,6 @@ func UpdateMonitor(id int64, patch MonitorPatch) (*Monitor, error) {
 	if patch.NotifyExhausted != nil {
 		next.NotifyExhausted = *patch.NotifyExhausted
 	}
-	if patch.IsDefault != nil {
-		next.IsDefault = *patch.IsDefault
-	}
 	next = next.Normalized()
 	if err := ValidateMonitor(next); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
@@ -180,36 +175,15 @@ func UpdateMonitor(id int64, patch MonitorPatch) (*Monitor, error) {
 	if next.NotifyExhausted {
 		notifyExhausted = 1
 	}
-	isDefault := 0
-	if next.IsDefault {
-		isDefault = 1
-	}
-	tx, err := store.WriteBegin()
-	if err != nil {
-		return nil, fmt.Errorf("update usage monitor: %w", err)
-	}
-	defer store.WriteUnlock()
-	if isDefault != 0 {
-		// Only one monitor is the default: clearing the others and setting this
-		// one happen in the same transaction so two defaults can never coexist.
-		if _, err := tx.Exec("UPDATE usage_monitors SET is_default = 0 WHERE id != ?", id); err != nil {
-			_ = tx.Rollback()
-			return nil, fmt.Errorf("update usage monitor: %w", err)
-		}
-	}
-	if _, err := tx.Exec(`UPDATE usage_monitors SET
+	if _, err := store.WriteExec(`UPDATE usage_monitors SET
 		name = ?, provider = ?, command = ?, secret = ?, interval_seconds = ?, timeout_seconds = ?,
-		enabled = ?, notify_threshold = ?, notify_exhausted = ?, is_default = ?, updated_at = CURRENT_TIMESTAMP
+		enabled = ?, notify_threshold = ?, notify_exhausted = ?, updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`,
 		next.Name, next.Provider, next.Command, next.Secret, next.IntervalSeconds, next.TimeoutSeconds,
-		enabled, next.NotifyThreshold, notifyExhausted, isDefault, id); err != nil {
-		_ = tx.Rollback()
+		enabled, next.NotifyThreshold, notifyExhausted, id); err != nil {
 		if isUniqueConstraint(err) {
 			return nil, ErrNameTaken
 		}
-		return nil, fmt.Errorf("update usage monitor: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("update usage monitor: %w", err)
 	}
 	return GetMonitor(id)

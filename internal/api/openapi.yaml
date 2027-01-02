@@ -2440,7 +2440,6 @@ paths:
                 enabled: { type: boolean }
                 notifyThreshold: { type: integer }
                 notifyExhausted: { type: boolean }
-                isDefault: { type: boolean }
       responses:
         "201":
           description: 已创建的监控源

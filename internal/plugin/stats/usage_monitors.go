@@ -53,7 +53,6 @@ type monitorRequest struct {
 	Enabled         *bool   `json:"enabled"`
 	NotifyThreshold *int    `json:"notifyThreshold"`
 	NotifyExhausted *bool   `json:"notifyExhausted"`
-	IsDefault       *bool   `json:"isDefault"`
 }
 
 func writeMonitorError(w http.ResponseWriter, r *http.Request, err error) {
@@ -238,7 +237,6 @@ func serveUsageMonitorUpdate(w http.ResponseWriter, r *http.Request, id int64) {
 		Enabled:         req.Enabled,
 		NotifyThreshold: req.NotifyThreshold,
 		NotifyExhausted: req.NotifyExhausted,
-		IsDefault:       req.IsDefault,
 		ClearSecret:     req.ClearSecret,
 	}
 	if req.Name != "" {

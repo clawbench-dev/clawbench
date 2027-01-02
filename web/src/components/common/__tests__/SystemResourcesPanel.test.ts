@@ -34,14 +34,17 @@ vi.mock('@/composables/useWideScreenLayout', () => ({
 }))
 
 const mockSelected = ref<unknown>(null)
+const mockEnabled = ref<unknown[]>([])
 const mockLoaded = ref(true)
 const mockLoad = vi.fn()
 vi.mock('@/composables/useUsageMonitors', () => ({
   useUsageMonitors: () => ({
+    enabledMonitors: mockEnabled,
     selected: mockSelected,
     loaded: mockLoaded,
     load: mockLoad,
   }),
+  useMonitorRotation: () => ({ current: mockSelected, index: ref(0) }),
 }))
 
 vi.mock('vue-i18n', async (importOriginal) => ({
@@ -78,6 +81,7 @@ describe('SystemResourcesPanel', () => {
     mockHasHeaderUsageSpace.value = false
     mockLoaded.value = true
     mockSelected.value = null
+    mockEnabled.value = []
   })
 
   it('renders machine health rows', () => {
@@ -94,7 +98,7 @@ describe('SystemResourcesPanel', () => {
     expect(wrapper.find('.usage-row').exists()).toBe(false)
   })
 
-  it('shows all three usage windows when the header has no room', () => {
+  it('shows only the windows the source reported when the header has no room', () => {
     mockSelected.value = {
       id: 1, name: 'Claude Code', provider: 'claude',
       snapshot: {
@@ -111,10 +115,11 @@ describe('SystemResourcesPanel', () => {
     expect(row.text()).toContain('Claude Code')
     expect(row.text()).toContain('usageMonitor.window5h')
     expect(row.text()).toContain('usageMonitor.windowWeek')
-    expect(row.text()).toContain('usageMonitor.windowMonth')
+    // The month window is null — no "not provided" row, just the two real ones.
+    expect(row.text()).not.toContain('usageMonitor.windowMonth')
     expect(row.text()).toContain('42%')
     expect(row.text()).toContain('71%')
-    expect(row.findAll('.usage-window-row')).toHaveLength(3)
+    expect(row.findAll('.usage-window-row')).toHaveLength(2)
   })
 
   it('shows a setup placeholder when no monitor is configured', () => {
