@@ -5093,6 +5093,8 @@ export default {
       localeEn: 'English',
       uiScale: '界面缩放',
       uiScaleDesc: '以字号为基准整体缩放界面：文字和控件一起放大缩小，任意比例连续可调',
+      chatFontScale: '聊天字号',
+      chatFontScaleDesc: '只调整你和 AI 的消息正文。100% 跟随界面缩放，其他档位在此基础上放大或缩小。',
       uiScaleAutoFit: '自动适配',
       uiScaleAutoFitDesc: '点击一次，按当前屏幕分辨率计算合适的缩放并写入下方滑块（以 1080p 为基准，最高 200%）；之后可随时用滑块微调',
       uiScaleAutoFitDone: '已按当前屏幕适配为 {pct}%',

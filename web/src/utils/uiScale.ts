@@ -83,6 +83,9 @@ export const UI_SCALE_MANUAL_MIN = 0.5
 /** Highest factor the slider offers. Matches the applier's own ceiling. */
 export const UI_SCALE_MANUAL_MAX = 2
 
+/** Relative to UI scale; keep finer adjustments around the default reading size. */
+export const CHAT_FONT_SCALES: readonly number[] = [0.5, 0.65, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]
+
 /** Round to 2 decimals so the applied factor is stable and displayable. */
 function round2(n: number): number {
   return Math.round(n * 100) / 100

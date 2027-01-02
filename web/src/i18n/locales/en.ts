@@ -5077,6 +5077,8 @@ export default {
       localeEn: 'English',
       uiScale: 'UI Scale',
       uiScaleDesc: 'Scales the whole UI from its text size — type and controls grow together, continuously at any factor',
+      chatFontScale: 'Chat font size',
+      chatFontScaleDesc: 'Only affects your messages and AI replies. At 100%, text follows UI scale. Other sizes are relative to it.',
       uiScaleAutoFit: 'Auto Fit',
       uiScaleAutoFitDesc: 'Click once to compute a scale for the current screen resolution and write it to the slider below (1080p baseline, capped at 200%). Fine-tune with the slider afterwards.',
       uiScaleAutoFitDone: 'Fitted to {pct}% for the current screen',

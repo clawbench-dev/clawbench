@@ -1189,6 +1189,10 @@
   accent-color: var(--accent-color);
 }
 
+.settings-item__right--scale .settings-item__slider {
+  min-width: 0;
+}
+
 /* Resident (never v-if'd) so the control cluster width is constant — the
    button vanishing on reset was the reported layout shift. Inert at the
    default value via :disabled + the "unusable" opacity token. */

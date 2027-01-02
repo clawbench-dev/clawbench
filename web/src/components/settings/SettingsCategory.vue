@@ -143,6 +143,7 @@
             :max="getItemMax(item)"
             :max-length="item.maxLength"
             :step="item.step"
+            :slider-stops="item.sliderStops"
             :needs-restart="item.needsRestart"
             :summary-model-status="resolveSummaryModelStatus(item)"
             :force-close="activeKey !== null && activeKey !== item.key"

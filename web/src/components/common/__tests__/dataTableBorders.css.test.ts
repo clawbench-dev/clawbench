@@ -164,6 +164,16 @@ describe('DataTable 单元格边框（不许叠成 2px）', () => {
     expect(decl(ruleFor('.dt .dt-grid'), 'font-size')).toBe('var(--font-size-sm)')
   })
 
+  it('聊天字号覆盖流式表和定稿网格，分别保留正文、网格的原始字号', () => {
+    const root = '.chat-messages-list .msg-content-wrapper > .content-blocks > '
+    for (const selector of ['.md-seg table', '.md-seg th', '.is-data-table .dt-head-row th']) {
+      expect(decl(ruleFor(root + selector), 'font-size')).toBe('calc(var(--font-size-md) * var(--chat-font-scale, 1))')
+    }
+    expect(decl(ruleFor(root + '.is-data-table .dt-grid'), 'font-size')).toBe(
+      'calc(var(--font-size-sm) * var(--chat-font-scale, 1))',
+    )
+  })
+
   it('普通表字号跟正文一致（--font-size-md），不比段落大一号', () => {
     // 同一选择器有两条规则（collapse 与字号），按属性挑出带 font-size 的那条。
     const withSize = RULES.find(

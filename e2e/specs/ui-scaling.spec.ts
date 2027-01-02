@@ -1,4 +1,6 @@
 import { test, expect } from '../fixtures'
+import { ChatPage } from '../pages/chat.page'
+import { SettingsPage } from '../pages/settings.page'
 import { TerminalPage } from '../pages/terminal.page'
 
 /**
@@ -135,6 +137,74 @@ test.describe('Font-driven UI scaling', () => {
     // 1200 / 2 = 600 design px, far below the 960 threshold.
     await applyScale(page, 2)
     await expect.poll(isWide, { timeout: 5000 }).toBe(false)
+  })
+
+  test('chat size scales both message bodies, not the composer or the root', async ({ page }) => {
+    test.setTimeout(90000)
+    const chat = new ChatPage(page)
+    await chat.createSessionWithAgent('acp-mock')
+    await chat.sendAndAwaitACPReply('Check the message font size\n\n| Item | Count |\n| --- | ---: |\n| A | 10 |')
+    const table = chat.messagesContainer.locator('.chat-message.user .is-data-table').last()
+    const user = chat.messagesContainer.locator('.chat-message.user .md-seg').last()
+    const reply = chat.messagesContainer.locator('.chat-message.assistant .md-seg').last()
+    const composerSize = await chat.textarea.evaluate(el => getComputedStyle(el).fontSize)
+    await new SettingsPage(page).openSettings()
+    await page.locator('.settings-index__row').filter({ hasText: /外观|appearance/i }).click()
+    const row = page.locator('[data-settings-key="chatFontScale"]')
+    await row.locator('.settings-item__slider-value').click()
+    const editor = row.locator('input.settings-item__slider-input')
+    await editor.fill('125')
+    await editor.press('Enter')
+    await expect(user).toHaveCSS('font-size', '16.25px')
+    await expect(reply).toHaveCSS('font-size', '16.25px')
+    await expect(table.locator('.dt-th-label').first()).toHaveCSS('font-size', '16.25px')
+    await expect(table.locator('.dt-cell').first()).toHaveCSS('font-size', '15px')
+    await expect(chat.textarea).toHaveCSS('font-size', composerSize)
+    await expect(page.locator('html')).toHaveCSS('font-size', '15px')
+    await applyScale(page, 0.8)
+    await expect(user).toHaveCSS('font-size', '13px')
+    await expect(reply).toHaveCSS('font-size', '13px')
+    await expect(row.locator('.settings-item__slider-value')).toHaveText('125%')
+    await row.locator('.settings-item__slider-reset').click()
+    await applyScale(page, 1)
+  })
+
+  test('scale sliders fit narrow rows at 200% UI scale, including while editing', async ({ page }) => {
+    await new SettingsPage(page).openSettings()
+    await page.locator('.settings-index__row[data-category="appearance"]').click()
+    const ui = page.locator('[data-settings-key="uiScale"]')
+    const chat = page.locator('[data-settings-key="chatFontScale"]')
+
+    for (const width of [360, 320]) {
+      await page.setViewportSize({ width, height: 900 })
+      await ui.locator('.settings-item__slider').press('End')
+      await expect(page.locator('html')).toHaveCSS('font-size', '30px')
+
+      // Reset the UI last so both rows are measured at maximum scale. A click
+      // alone can pass even when the card clips part of the reset button.
+      for (const row of [chat, ui]) {
+        const fits = () => row.evaluate(el => {
+          const outer = el.getBoundingClientRect()
+          const rect = (selector: string) => el.querySelector(selector)!.getBoundingClientRect()
+          const value = rect('.settings-item__slider-value, .settings-item__slider-input')
+          const track = rect('.settings-item__slider')
+          const reset = rect('.settings-item__slider-reset')
+          return value.left >= Math.max(0, outer.left) && value.width > 0 && value.right <= track.left
+            && track.width > 0 && track.right <= reset.left && reset.width > 0
+            && reset.right <= Math.min(outer.right, window.innerWidth)
+        })
+        const value = row.locator('.settings-item__slider-value')
+        await value.click()
+        const input = row.locator('.settings-item__slider-input')
+        await input.fill('200')
+        await expect.poll(fits, { message: `${row} editor at ${width}px` }).toBe(true)
+        await input.press('Enter')
+        await expect(value).toHaveText('200%')
+        await expect.poll(fits, { message: `${row} readout at ${width}px` }).toBe(true)
+        await row.locator('.settings-item__slider-reset').click()
+        await expect(value).toHaveText('100%')
+      }
+    }
   })
 
   test('a corrupt stored scale is clamped instead of blanking the UI', async ({ page }) => {

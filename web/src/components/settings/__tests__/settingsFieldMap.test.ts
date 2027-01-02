@@ -381,6 +381,18 @@ describe('settingsFieldMap', () => {
     expect(slider.spec.defaultValue).toBe(1)
   })
 
+  it('places ten local chat sizes immediately below UI scale, defaulting to normal text', () => {
+    const entries = categoryItems.appearance
+    const index = entries.findIndex(e => e.type === 'item' && e.spec.key === 'uiScale')
+    const row = entries[index + 1]
+    if (row.type !== 'item') throw new Error('missing chat font slider')
+    expect(row.spec).toMatchObject({
+      key: 'chatFontScale', type: 'slider', source: 'local', displayFormat: 'percent', defaultValue: 1,
+      sliderStops: [0.5, 0.65, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2],
+    })
+    expect(localConfig.chatFontScale).toBe(1)
+  })
+
   it('has no uiScaleAuto switch left anywhere', () => {
     const all = Object.values(categoryItems).flat()
     const stale = all.find(e => e.type === 'item' && e.spec.key === 'uiScaleAuto')

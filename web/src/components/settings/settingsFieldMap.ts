@@ -11,7 +11,7 @@
 
 import type { Component } from 'vue'
 import { getNative } from '@/utils/clawbenchNative'
-import { UI_SCALE_STEP, UI_SCALE_MANUAL_MIN, UI_SCALE_MANUAL_MAX } from '@/utils/uiScale'
+import { CHAT_FONT_SCALES, UI_SCALE_STEP, UI_SCALE_MANUAL_MIN, UI_SCALE_MANUAL_MAX } from '@/utils/uiScale'
 import { buildFontStack, DEFAULT_MONO_STACK, DEFAULT_UI_STACK, MONO_FONT_CHOICES, UI_FONT_CHOICES, MONO_FALLBACK_CHOICES, type FontChoice } from '@/utils/fontConfig'
 
 /** Raw (untranslated) font option descriptor used by the settings pickers. */
@@ -139,6 +139,7 @@ export interface ItemSpec {
   min?: number
   max?: number
   step?: number
+  sliderStops?: readonly number[]
   /** Hide this field when the condition is NOT met. */
   dependsOn?: DependsOn | DependsOn[]
   /** Gray out (disable) this field when the condition is NOT met, but keep it visible. */
@@ -312,6 +313,7 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     // Hidden on Android, whose layout is already density-adapted by the WebView.
     { type: 'item', spec: { labelKey: 'settings.items.uiScaleAutoFit', descriptionKey: 'settings.items.uiScaleAutoFitDesc', key: 'uiScaleAutoFit', type: 'action', source: 'local', hideInAndroidApp: true, sectionHeader: 'settings.items.appearanceDisplaySection' } },
     { type: 'item', spec: { labelKey: 'settings.items.uiScale', descriptionKey: 'settings.items.uiScaleDesc', key: 'uiScale', type: 'slider', source: 'local', min: UI_SCALE_MANUAL_MIN, max: UI_SCALE_MANUAL_MAX, step: UI_SCALE_STEP, defaultValue: 1, displayFormat: 'percent', sectionHeader: 'settings.items.appearanceDisplaySection' } },
+    { type: 'item', spec: { labelKey: 'settings.items.chatFontScale', descriptionKey: 'settings.items.chatFontScaleDesc', key: 'chatFontScale', type: 'slider', source: 'local', sliderStops: CHAT_FONT_SCALES, defaultValue: 1, displayFormat: 'percent', sectionHeader: 'settings.items.appearanceDisplaySection' } },
     { type: 'item', spec: { labelKey: 'settings.items.headerShortcutTips', descriptionKey: 'settings.items.headerShortcutTipsDesc', key: 'headerShortcutTips', type: 'switch', source: 'local', sectionHeader: 'settings.items.appearanceDisplaySection' } },
     // How panel geometry is remembered: one record for every project, or one
     // per project. Placed in Display rather than a new card because it is the
