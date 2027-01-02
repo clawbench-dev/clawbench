@@ -88,8 +88,11 @@ func TestHeartbeatRegistersAndReportsAppliedVersion(t *testing.T) {
 	model.ConfigInstance.ConfigCenter.URL = srv.URL
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	startConfigCenterHeartbeat(ctx)
+	loopDone := startConfigCenterHeartbeat(ctx)
+	t.Cleanup(func() {
+		cancel()
+		<-loopDone // wait for the loop to stop before TempDir is removed
+	})
 
 	select {
 	case rep := <-heartbeat:
@@ -130,7 +133,7 @@ func TestReportEnterpriseProfileAsyncSendsDirectorySnapshot(t *testing.T) {
 	model.ConfigInstance.ConfigCenter.URL = srv.URL
 
 	verified := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
-	reportEnterpriseProfileAsync(&model.EnterpriseIdentity{
+	profileDone := reportEnterpriseProfileAsync(&model.EnterpriseIdentity{
 		Username: "alice", DisplayName: "Alice Zhang", Email: "alice@example.com",
 		Department: "研发部", EmployeeID: "10086", Title: "工程师", Source: "oidc", VerifiedAt: verified,
 	})
@@ -143,6 +146,7 @@ func TestReportEnterpriseProfileAsyncSendsDirectorySnapshot(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("no profile reported")
 	}
+	<-profileDone
 	if _, err := os.Stat(filepath.Join(model.DataDir, "config", "config-center-instance.json")); err != nil {
 		t.Fatalf("credential file missing: %v", err)
 	}

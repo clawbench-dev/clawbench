@@ -111,12 +111,17 @@ func StartConfigCenterHeartbeat() {
 	startConfigCenterHeartbeat(context.Background())
 }
 
-func startConfigCenterHeartbeat(parent context.Context) {
+// startConfigCenterHeartbeat returns a channel that is closed when the
+// background loop exits (nil when nothing was started). Tests wait on it so
+// the loop cannot still be writing into a TempDir being removed.
+func startConfigCenterHeartbeat(parent context.Context) <-chan struct{} {
 	centerURL, _ := readConfigCenterState()
 	if centerURL == "" {
-		return
+		return nil
 	}
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		lastLogged := ""
 		logOnce := func(err error) {
 			msg := err.Error()
@@ -164,20 +169,25 @@ func startConfigCenterHeartbeat(parent context.Context) {
 			}
 		}
 	}()
+	return done
 }
 
 // reportEnterpriseProfileAsync sends the signed-in employee's directory
-// snapshot to the config center without blocking login.
-func reportEnterpriseProfileAsync(id *model.EnterpriseIdentity) {
+// snapshot to the config center without blocking login. It returns a channel
+// closed when the goroutine exits (nil when nothing was started), so tests can
+// wait for it instead of racing a TempDir removal.
+func reportEnterpriseProfileAsync(id *model.EnterpriseIdentity) <-chan struct{} {
 	if id == nil || id.IsZero() {
-		return
+		return nil
 	}
 	snapshot := *id
 	identityKey := enterpriseIdentityKey(id)
 	if identityKey == "" {
-		return
+		return nil
 	}
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		centerURL, _ := readConfigCenterState()
 		if centerURL == "" {
 			return
@@ -212,4 +222,5 @@ func reportEnterpriseProfileAsync(id *model.EnterpriseIdentity) {
 			return
 		}
 	}()
+	return done
 }

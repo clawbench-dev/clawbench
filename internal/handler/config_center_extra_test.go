@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -472,12 +473,12 @@ func TestStartConfigCenterHeartbeat_RejectedTokenTriggersReRegister(t *testing.T
 	withCCDataDir(t)
 	model.ConfigInstance.ConfigCenter.URL = "http://placeholder"
 
-	var registers int
+	var registers atomic.Int32
 	heartbeatOK := make(chan struct{}, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/config-center/instances/register":
-			registers++
+			registers.Add(1)
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{"token": "tok-fresh"})
 		case "/api/config-center/instances/heartbeat":
@@ -502,15 +503,18 @@ func TestStartConfigCenterHeartbeat_RejectedTokenTriggersReRegister(t *testing.T
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	startConfigCenterHeartbeat(ctx)
+	loopDone := startConfigCenterHeartbeat(ctx)
+	t.Cleanup(func() {
+		cancel()
+		<-loopDone // wait for the loop to stop before TempDir is removed
+	})
 
 	select {
 	case <-heartbeatOK:
 	case <-time.After(3 * time.Second):
 		t.Fatal("no heartbeat after re-register")
 	}
-	if registers == 0 {
+	if registers.Load() == 0 {
 		t.Fatal("expected a re-register")
 	}
 }
@@ -521,17 +525,20 @@ func TestReportEnterpriseProfileAsync_ErrorPaths(t *testing.T) {
 	reportEnterpriseProfileAsync(nil)
 	reportEnterpriseProfileAsync(&model.EnterpriseIdentity{})
 
-	// No URL → no-op.
+	// No URL → no-op. Wait for the goroutine so it cannot read the URL this
+	// test writes a few lines later.
 	model.ConfigInstance.ConfigCenter.URL = ""
-	reportEnterpriseProfileAsync(&model.EnterpriseIdentity{Username: "alice"})
+	if noURLDone := reportEnterpriseProfileAsync(&model.EnterpriseIdentity{Username: "alice"}); noURLDone != nil {
+		<-noURLDone
+	}
 
 	// Rejected token then success → loop re-registers and retries.
-	var registers int
+	var registers atomic.Int32
 	done := make(chan struct{}, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/config-center/instances/register":
-			registers++
+			registers.Add(1)
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{"token": "tok-new"})
 		case "/api/config-center/users/alice/profile":
@@ -554,13 +561,14 @@ func TestReportEnterpriseProfileAsync_ErrorPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reportEnterpriseProfileAsync(&model.EnterpriseIdentity{Username: "alice"})
+	profileDone := reportEnterpriseProfileAsync(&model.EnterpriseIdentity{Username: "alice"})
 	select {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("profile not reported after re-register")
 	}
-	if registers == 0 {
+	if registers.Load() == 0 {
 		t.Fatal("expected re-register")
 	}
+	<-profileDone
 }
