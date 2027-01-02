@@ -138,6 +138,10 @@ type RunState struct {
 	WaitStartedAt string `json:"waitStartedAt,omitempty"`
 	// ActiveSec 是已累计的非等待执行秒数（运行总时长上限用，规格 9.7）。
 	ActiveSec int `json:"activeSec,omitempty"`
+	// ElapsedSec 是已累计的非等待执行秒数，**不清零**（界面「总耗时」用）。
+	// 与 ActiveSec 同源累加，但用户点「继续」时 resetClock 只清 ActiveSec——
+	// 超时判定要重新给满上限，而总耗时不该被点一次「继续」抹掉。
+	ElapsedSec int `json:"elapsedSec,omitempty"`
 	// ActiveStartedAt 是当前这段 active 计时的起点（结算后刷新）。
 	ActiveStartedAt string `json:"activeStartedAt,omitempty"`
 	// Manual 是待拼进下一轮提示词的人工补充（用户的回答 / 接着聊的内容），按节点 id 存。

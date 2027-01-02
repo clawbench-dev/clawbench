@@ -8665,6 +8665,7 @@ export default {
       chainFold: '… {n} more',
       chainCollapse: 'Collapse',
       progressCount: '{done} / {total} nodes done',
+      totalDuration: 'Total {duration}',
       round: 'Round {n}',
       roundAttempt: 'Attempt {n}',
       cancel: 'Abort',

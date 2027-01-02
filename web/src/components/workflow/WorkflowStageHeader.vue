@@ -7,6 +7,7 @@
           <span class="wf-run-dot" :class="{ pulse: isWaiting }"></span>
           <span class="wf-run-status-text">{{ statusLabel }}</span>
           <span v-if="run.round > 0" class="wf-run-meta">· {{ t('workflow.run.round', { n: run.round + 1 }) }}</span>
+          <span v-if="elapsedLabel" class="wf-run-meta" data-role="workflow-elapsed">· {{ t('workflow.run.totalDuration', { duration: elapsedLabel }) }}</span>
           <button
             v-if="showSnapshot"
             type="button"
@@ -236,6 +237,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { pauseReasonText } from '@/utils/workflowPauseReason'
+import { formatDuration } from '@/utils/format'
 import { ArrowLeft, ChevronDown, Eye, Info } from 'lucide-vue-next'
 import { buildNodeChain, displayNodeStatus, latestExecOf, waitingNodes, type ChainEntry, type ChainLoop } from './runStages'
 import {
@@ -444,6 +446,51 @@ const progressSegments = computed(() => {
 
 const isWaiting = computed(() => props.run.status === 'paused' || (props.run.pausedCount ?? 0) > 0)
 
+/**
+ * 「总耗时」：服务端给的累计非等待毫秒数（不含停在提问 / 确认上的等待）。
+ * 运行中每秒把「上次拉取到现在」的增量折进去（不额外发请求）；收到新详情后
+ * 以服务端值为准重新起算。暂停 / 已结束不涨。
+ */
+const elapsedTick = ref(Date.now())
+const elapsedBaseAt = ref(Date.now())
+let elapsedTimer: ReturnType<typeof setInterval> | null = null
+watch(
+  () => [props.run.elapsedMs, props.run.status] as const,
+  () => {
+    elapsedBaseAt.value = Date.now()
+  },
+)
+watch(
+  () => props.run,
+  () => {
+    elapsedBaseAt.value = Date.now()
+  },
+)
+watch(
+  () => props.run.status === 'running' && !isWaiting.value,
+  (live) => {
+    if (elapsedTimer) {
+      clearInterval(elapsedTimer)
+      elapsedTimer = null
+    }
+    if (!live) return
+    elapsedTick.value = Date.now()
+    elapsedTimer = setInterval(() => {
+      elapsedTick.value = Date.now()
+    }, 1000)
+  },
+  { immediate: true },
+)
+const elapsedLabel = computed(() => {
+  const base = props.run.elapsedMs ?? 0
+  // 暂停 / 部分暂停（有节点停住等你处理）时服务端不计时，这里也不加增量。
+  const live = props.run.status === 'running' && !isWaiting.value
+    ? Math.max(0, elapsedTick.value - elapsedBaseAt.value)
+    : 0
+  const ms = base + live
+  return ms > 0 ? formatDuration(ms) : ''
+})
+
 /** 「已暂停 · 等你处理：X：原因」那一串。 */
 function pausedNodeList(r: WorkflowRun): string {
   return waitingNodes(r)
@@ -618,6 +665,10 @@ onMounted(() => {
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   resizeObserver = null
+  if (elapsedTimer) {
+    clearInterval(elapsedTimer)
+    elapsedTimer = null
+  }
 })
 </script>
 

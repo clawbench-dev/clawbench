@@ -16529,8 +16529,9 @@ paths:
       summary: 运行详情（含节点记录与进度分解）
       description: >-
         运行摘要带 `phase`（展示口径：status=running 且有节点停住等你处理时是 `waiting`
-        → 界面写「部分暂停 · 等你处理」，其余等于 status）与 `waitReason`
-        （paused 的来源：manual / restart / node）。
+        → 界面写「部分暂停 · 等你处理」，其余等于 status）、`waitReason`
+        （paused 的来源：manual / restart / node）与 `elapsedMs`（这次运行实际在跑的
+        累计毫秒数，不含停在提问 / 确认上的等待；概览头部「总耗时」用它）。
       operationId: workflowRunsGet
       responses:
         "200":

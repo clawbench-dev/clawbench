@@ -160,6 +160,8 @@ export interface WorkflowRun {
   updatedAt?: string
   /** 详情接口才有：按快照节点状态计数。 */
   counts?: RunCounts
+  /** 「总耗时」：实际在跑的累计毫秒数（不含停在提问 / 确认上的等待），服务端算好给。 */
+  elapsedMs?: number
   /** 详情接口才有：节点执行记录。 */
   nodes?: RunNode[]
   /** 详情接口才有：运行快照图（只读快照页与运行头像栈用）。 */

@@ -204,6 +204,22 @@ describe('WorkflowStageHeader', () => {
     w.unmount()
   })
 
+  // 「总耗时」在概览头部那一行：数值取服务端给的 elapsedMs（实际在跑的时间），
+  // 没有值时不显示这一格。
+  it('shows the total duration from elapsedMs in the overview header', () => {
+    const w = mount(WorkflowStageHeader, {
+      props: { run: makeRun({ status: 'succeeded', elapsedMs: 738000 }), viewed: null },
+    })
+    const el = w.find('[data-role="workflow-elapsed"]')
+    expect(el.exists()).toBe(true)
+    expect(el.text()).toContain('workflow.run.totalDuration')
+    expect(el.text()).toContain('12.3m')
+    w.unmount()
+    const empty = mount(WorkflowStageHeader, { props: { run: makeRun({ elapsedMs: 0 }), viewed: null } })
+    expect(empty.find('[data-role="workflow-elapsed"]').exists()).toBe(false)
+    empty.unmount()
+  })
+
   it('carries the flow-snapshot pill in the overview header and no run-level commands', () => {
     const w = mount(WorkflowStageHeader, { props: { run: makeRun(), viewed: null } })
     const chip = w.find('[data-action="workflow-view-snapshot"]')

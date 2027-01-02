@@ -8682,6 +8682,7 @@ export default {
       chainFold: '… 还有 {n} 个',
       chainCollapse: '收起',
       progressCount: '已完成 {done} / {total} 节点',
+      totalDuration: '总耗时 {duration}',
       round: '第 {n} 轮',
       roundAttempt: '第 {n} 次',
       cancel: '中止',
