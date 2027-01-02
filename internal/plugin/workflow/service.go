@@ -1624,23 +1624,25 @@ func checkGraphConfig(g Graph) []Issue {
 		issues = append(issues, Issue{NodeID: nodeID, Kind: IssueKindConfig, Message: fmt.Sprintf(format, args...)})
 	}
 	for _, n := range g.Nodes {
+		// 节点一律写「名称（id）」：用户认名称，排查认 id。
+		self := nodeRef(g, n.ID)
 		switch n.Type {
 		case NodeTypeAgent:
 			if strings.TrimSpace(n.AgentID) == "" {
-				add(n.ID, "节点「%s」还没有选择专家", n.Name)
+				add(n.ID, "节点%s还没有选择专家", self)
 			}
 			if strings.TrimSpace(n.Prompt) == "" {
-				add(n.ID, "节点「%s」的提示词是空的", n.Name)
+				add(n.ID, "节点%s的提示词是空的", self)
 			}
 			if agent := model.GetAgent(n.AgentID); n.AgentID != "" && model.AgentSetLoaded() && agent == nil {
-				add(n.ID, "专家不存在：%s", n.AgentID)
+				add(n.ID, "节点%s选的专家不存在：%s", self, n.AgentID)
 			} else if agent != nil && n.Model != "" && !modelAvailableForAgent(n.AgentID, agent, n.Model) {
-				add(n.ID, "模型不在该专家的可用列表里：%s", n.Model)
+				add(n.ID, "节点%s选的模型不在该专家的可用列表里：%s", self, n.Model)
 			}
 		default:
 			// 老图里可能还留着已删除的节点类型（如 script）：运行前就拦住，
 			// 给一句可读的原因，别让它跑到执行时才报「专家不存在：」。
-			add(n.ID, "未知的节点类型：%q", n.Type)
+			add(n.ID, "节点%s的节点类型未知：%q", self, n.Type)
 		}
 	}
 	return issues

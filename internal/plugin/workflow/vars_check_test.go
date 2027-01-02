@@ -110,3 +110,53 @@ func TestCheckWorkflow_CombinesAllKinds(t *testing.T) {
 	// 完整的图没有任何问题。
 	assert.Empty(t, checkWorkflow(lineGraph("a", "b").normalized()))
 }
+
+// 报错文案要可读：节点一律「名称」（id）（名称与 id 相同时只写 id），
+// 连线一律「起点名 → 终点名（边 id）」。用户认名称，排查认 id，两个都给。
+func TestIssueMessagesNameAndID(t *testing.T) {
+	named := func(id, name string) Node {
+		n := node(id)
+		n.Name = name
+		return n
+	}
+	cond := func(id, from, to string) Edge {
+		e := edge(id, from, to)
+		e.Condition = Condition{Type: ConditionNone}
+		return e
+	}
+	g := Graph{Version: 1, Nodes: []Node{named("n1", "澄清"), named("n2", "执行"), named("n3", "评审")}}
+	g.Edges = []Edge{cond("e1", "n1", "n2"), cond("e2", "n2", "n3")}
+	g = g.normalized()
+
+	// 多入口：带名称与 id。
+	multi := g
+	multi.Edges = []Edge{cond("e1", "n2", "n3")}
+	msg := msgs(validateGraph(multi))
+	assert.Contains(t, msg, "「澄清」（n1）")
+	assert.Contains(t, msg, "「执行」（n2）")
+
+	// 不可达：带名称与 id。n3/n4 互指成环，都有入边所以不报多入口，只报走不到。
+	unreach := Graph{Version: 1, Nodes: []Node{named("n1", "澄清"), named("n2", "执行"), named("n3", "评审"), named("n4", "归档")}}
+	unreach.Edges = []Edge{cond("e1", "n1", "n2"), cond("e2", "n3", "n4"), cond("e3", "n4", "n3")}
+	assert.Contains(t, msgs(validateGraph(unreach.normalized())), "节点「评审」（n3）从入口走不到")
+
+	// 重复连线：两个端点都写名称（id），并点出已有的那条边 id。
+	dup := g
+	dup.Edges = append(append([]Edge{}, g.Edges...), cond("e_dup", "n1", "n2"))
+	msg = msgs(validateGraph(dup))
+	assert.Contains(t, msg, "「澄清」（n1）")
+	assert.Contains(t, msg, "「执行」（n2）")
+	assert.Contains(t, msg, "e1")
+
+	// 条件边留空：写这条边是哪两个节点之间的。
+	empty := g
+	empty.Edges = append([]Edge{}, g.Edges...)
+	empty.Edges[0].Condition = Condition{Type: ConditionPrompt, Prompt: " "}
+	assert.Contains(t, msgs(validateGraph(empty)), "「澄清」（n1） → 「执行」（n2）（e1）")
+
+	// 配置缺失与变量引用：带名称与 id。
+	cfg := Graph{Version: 1, Nodes: []Node{{ID: "n1", Type: NodeTypeAgent, Name: "澄清", Prompt: ""}}}
+	assert.Contains(t, msgs(checkGraphConfig(cfg.normalized())), "节点「澄清」（n1）的提示词是空的")
+	v := Graph{Version: 1, Nodes: []Node{{ID: "n1", Type: NodeTypeAgent, Name: "澄清", AgentID: "claude", Prompt: "{{prev}}"}}}
+	assert.Contains(t, msgs(checkGraphVariables(v.normalized())), "节点「澄清」（n1）是入口节点")
+}

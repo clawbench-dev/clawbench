@@ -101,6 +101,7 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 			check: func(t *testing.T, issues []Issue) {
 				require.NotEmpty(t, issues)
 				assert.Contains(t, msgs(issues), "只能有一个入口节点")
+				// 入口一律报「名称（id）」；测试里节点名 == id，只写 id。
 				assert.Contains(t, msgs(issues), "a、b")
 			},
 		},
@@ -115,7 +116,7 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 			}(),
 			check: func(t *testing.T, issues []Issue) {
 				require.NotEmpty(t, issues)
-				assert.Contains(t, msgs(issues), "不可达")
+				assert.Contains(t, msgs(issues), "从入口走不到")
 			},
 		},
 		{
@@ -240,12 +241,13 @@ func TestCheckGraphConfig(t *testing.T) {
 	}}
 	issues := checkGraphConfig(g.normalized())
 	// 报错要带节点名：会话选择器里起运行失败时，用户只看到这一句。
-	assert.Contains(t, msgs(issues), "节点「a」还没有选择专家")
-	assert.Contains(t, msgs(issues), "节点「b」的提示词是空的")
+	// 节点名与 id 相同时只写 id；不同名时写「名称」（id）。
+	assert.Contains(t, msgs(issues), "节点a还没有选择专家")
+	assert.Contains(t, msgs(issues), "节点b的提示词是空的")
 
 	// 老图里已删除的节点类型（script）：运行前就报出来，别跑到执行时才失败。
 	old := Graph{Version: 1, Nodes: []Node{{ID: "s", Type: NodeType("script"), Name: "存"}}}
-	assert.Contains(t, msgs(checkGraphConfig(old.normalized())), "未知的节点类型")
+	assert.Contains(t, msgs(checkGraphConfig(old.normalized())), "节点「存」（s）的节点类型未知")
 }
 
 func msgs(issues []Issue) string {

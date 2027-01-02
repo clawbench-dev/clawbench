@@ -207,16 +207,14 @@ func checkGraphVariables(g Graph) []Issue {
 	var issues []Issue
 	for i := range g.Nodes {
 		n := &g.Nodes[i]
-		name := n.Name
-		if name == "" {
-			name = n.ID
-		}
+		// 节点一律写「名称（id）」：用户认名称，排查认 id。
+		self := nodeRef(g, n.ID)
 		add := func(format string, args ...any) {
 			issues = append(issues, Issue{NodeID: n.ID, Kind: IssueKindConfig, Message: fmt.Sprintf(format, args...)})
 		}
 		if strings.Contains(n.Prompt, "{{prev}}") || strings.Contains(n.Prompt, "{{ prev }}") {
 			if len(idx.in[n.ID]) == 0 {
-				add("节点「%s」是入口节点，没有上一步，{{prev}} 会是空的", name)
+				add("节点%s是入口节点，没有上一步，{{prev}} 会是空的", self)
 			}
 		}
 		seen := map[string]bool{}
@@ -227,12 +225,12 @@ func checkGraphVariables(g Graph) []Issue {
 			}
 			seen[id] = true
 			if _, ok := idx.byID[id]; !ok {
-				add("节点「%s」的提示词引用了不存在的节点：%s", name, id)
+				add("节点%s的提示词引用了不存在的节点：%s", self, id)
 				continue
 			}
 			// 从被引用的节点出发能不能走到这一步；走到说明它是上游（含自己）。
 			if !idx.reachableFrom(id)[n.ID] {
-				add("节点「%s」的提示词引用了不在它前面的节点：%s", name, id)
+				add("节点%s的提示词引用了不在它前面的节点：%s", self, nodeRef(g, id))
 			}
 		}
 	}

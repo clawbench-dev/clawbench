@@ -190,6 +190,26 @@ func validateGraphSize(g Graph, add issueAdder) {
 // issueAdder 是 validateGraph 内部追加问题的闭包签名。
 type issueAdder = func(nodeID, edgeID, format string, args ...any)
 
+// nodeRef 是报错里指一个节点用的可读标签：名称（id）。用户认名称，排查认 id，
+// 两个都给；节点没起名时只写 id。
+func nodeRef(g Graph, id string) string {
+	for i := range g.Nodes {
+		if g.Nodes[i].ID == id {
+			if n := strings.TrimSpace(g.Nodes[i].Name); n != "" && n != id {
+				// 名称与 id 都有时写成「名称」（id）：用户认名称，排查认 id。
+				return fmt.Sprintf("「%s」（%s）", n, id)
+			}
+			break
+		}
+	}
+	return id
+}
+
+// edgeRef 是报错里指一条边用的可读标签：起点名→终点名（边 id）。
+func edgeRef(g Graph, e Edge) string {
+	return fmt.Sprintf("%s → %s（%s）", nodeRef(g, e.From), nodeRef(g, e.To), e.ID)
+}
+
 // validateNodes 校验节点 id 唯一与单节点字段，返回 id 集合。
 func validateNodes(g Graph, issues *[]Issue) map[string]bool {
 	seen := map[string]bool{}
@@ -199,7 +219,7 @@ func validateNodes(g Graph, issues *[]Issue) map[string]bool {
 			continue
 		}
 		if seen[n.ID] {
-			*issues = append(*issues, Issue{NodeID: n.ID, Message: "节点 id 重复：" + n.ID})
+			*issues = append(*issues, Issue{NodeID: n.ID, Message: fmt.Sprintf("节点 id 重复：%s（名称「%s」）", n.ID, n.Name)})
 		}
 		seen[n.ID] = true
 		*issues = append(*issues, validateNode(n)...)
@@ -225,18 +245,21 @@ func validateEdges(g Graph, seenNode map[string]bool, issues *[]Issue) {
 		if prev, ok := seenPair[pair]; ok {
 			*issues = append(*issues, Issue{
 				NodeID: e.From, EdgeID: e.ID,
-				Message: fmt.Sprintf("从 %s 到 %s 已经有边 %s 了，同一对节点之间只能有一条同方向的线", e.From, e.To, prev),
+				Message: fmt.Sprintf("%s 到 %s 之间已经有连线了（已有 %s），同一对节点之间只能有一条同方向的线",
+					nodeRef(g, e.From), nodeRef(g, e.To), prev),
 			})
 		} else {
 			seenPair[pair] = e.ID
 		}
 		if !seenNode[e.From] {
-			*issues = append(*issues, Issue{NodeID: e.From, EdgeID: e.ID, Message: "边的起点不存在：" + e.From})
+			*issues = append(*issues, Issue{NodeID: e.From, EdgeID: e.ID,
+				Message: fmt.Sprintf("连线 %s 的起点不存在（节点 %s 已被删掉？）", e.ID, e.From)})
 		}
 		if !seenNode[e.To] {
-			*issues = append(*issues, Issue{NodeID: e.To, EdgeID: e.ID, Message: "边的终点不存在：" + e.To})
+			*issues = append(*issues, Issue{NodeID: e.To, EdgeID: e.ID,
+				Message: fmt.Sprintf("连线 %s 的终点不存在（节点 %s 已被删掉？）", e.ID, e.To)})
 		}
-		*issues = append(*issues, validateEdgeShape(e)...)
+		*issues = append(*issues, validateEdgeShape(g, e)...)
 	}
 }
 
@@ -258,7 +281,11 @@ func validateGraphStructure(g Graph, add issueAdder) []Issue {
 		return issues
 	}
 	if len(entries) > 1 {
-		add("", "", "只能有一个入口节点（没有入边的节点），现在有 %d 个：%s", len(entries), strings.Join(entries, "、"))
+		labels := make([]string, 0, len(entries))
+		for _, id := range entries {
+			labels = append(labels, nodeRef(g, id))
+		}
+		add("", "", "只能有一个入口节点（没有入边的节点），现在有 %d 个：%s", len(entries), strings.Join(labels, "、"))
 	}
 
 	// 所有节点从入口可达。
@@ -268,7 +295,7 @@ func validateGraphStructure(g Graph, add issueAdder) []Issue {
 	}
 	for _, id := range idx.nodeID {
 		if !reach[id] {
-			add(id, "", "节点从入口不可达：%s", id)
+			add(id, "", "节点%s从入口走不到（没有连线能到达它）", nodeRef(g, id))
 		}
 	}
 
@@ -317,8 +344,8 @@ func validateGraphLimits(g Graph) []Issue {
 	return issues
 }
 
-// validateEdgeShape 校验单条边的字段。
-func validateEdgeShape(e Edge) []Issue {
+// validateEdgeShape 校验单条边的字段。g 只用来把节点 id 换成「名称（id）」。
+func validateEdgeShape(g Graph, e Edge) []Issue {
 	var issues []Issue
 	add := func(format string, args ...any) {
 		issues = append(issues, Issue{NodeID: e.From, EdgeID: e.ID, Message: fmt.Sprintf(format, args...)})
@@ -328,13 +355,13 @@ func validateEdgeShape(e Edge) []Issue {
 		// 无条件边：每次都会走，不需要条件提示词。
 	case ConditionPrompt:
 		if strings.TrimSpace(e.Condition.Prompt) == "" {
-			add("条件提示词不能为空")
+			add("%s 是条件边，条件提示词不能为空", edgeRef(g, e))
 		}
 	default:
 		add("未知的条件类型：%q", e.Condition.Type)
 	}
 	if e.MaxLoops != 0 && (e.MaxLoops < MinMaxLoops || e.MaxLoops > MaxMaxLoops) {
-		add("循环上限必须在 %d–%d 之间", MinMaxLoops, MaxMaxLoops)
+		add("%s 的循环上限必须在 %d–%d 之间", edgeRef(g, e), MinMaxLoops, MaxMaxLoops)
 	}
 	return issues
 }
@@ -424,7 +451,7 @@ func validateBackEdgeRanges(idx *graphIndex) []Issue {
 			}
 			issues = append(issues, Issue{
 				EdgeID:  y.edge.ID,
-				Message: fmt.Sprintf("两条回边（%s 与 %s）覆盖的节点部分重叠，互相重置会让流程退不出去；改成完全包含或完全分开", x.edge.ID, y.edge.ID),
+				Message: fmt.Sprintf("两条回边 %s 与 %s 覆盖的节点部分重叠，互相重置会让流程退不出去；改成完全包含或完全分开", edgeRef(idx.graph, *x.edge), edgeRef(idx.graph, *y.edge)),
 			})
 		}
 	}
