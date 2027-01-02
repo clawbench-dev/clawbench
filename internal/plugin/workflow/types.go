@@ -129,15 +129,14 @@ type Edge struct {
 	From      string    `json:"from"`
 	To        string    `json:"to"`
 	Condition Condition `json:"condition"`
-	Default   bool      `json:"default,omitempty"`
 	Label     string    `json:"label,omitempty"`
 	MaxLoops  int       `json:"maxLoops,omitempty"`
 }
 
-// Condition 是边的附加条件。
+// Condition 是边的走向条件。
 //
-//	none   — 无附加条件
-//	prompt — 条件提示词：用户写一句白话条件，引擎用隐藏的边 id 让模型选择走向
+//	none   — 无条件：这条边每次都走（多条无条件边 = 并行全走）
+//	prompt — 条件提示词：用户写一句白话条件（必填），引擎用隐藏的边 id 让模型选择走向
 type Condition struct {
 	Type   ConditionType `json:"type"`
 	Prompt string        `json:"prompt,omitempty"`
@@ -249,7 +248,7 @@ var nodeKeys = []string{
 // 重试配置、边的走向字段都不在这里放行：升级时由启动迁移
 // MigrateWorkflowGraphCleanup 一次洗净，严格解码遇到残留的旧键直接报错
 // （= 迁移没跑）。
-var edgeKeys = []string{"id", "from", "to", "condition", "default", "label", "maxLoops"}
+var edgeKeys = []string{"id", "from", "to", "condition", "label", "maxLoops"}
 
 var conditionKeys = []string{"type", "prompt"}
 
@@ -420,17 +419,11 @@ const (
 // 错误（规格 13：{error, code, details:[{nodeId, edgeId, message}]}）
 // ---------------------------------------------------------------------------
 
-// IssueKindHint 是「只是提醒、不拦人」的检查项类别：只由 GET /api/workflows/{id}/check
-// 返回，不进 validateGraph（保存不拦）、不进 checkGraphConfig（运行不拦）。
-const IssueKindHint = "hint"
-
 // Issue 是校验/运行错误里一条可定位的问题。
 type Issue struct {
 	NodeID  string `json:"nodeId,omitempty"`
 	EdgeID  string `json:"edgeId,omitempty"`
 	Message string `json:"message"`
-	// Kind 只有提醒类问题才填（IssueKindHint）；结构 / 配置问题留空（由调用方分类）。
-	Kind string `json:"kind,omitempty"`
 }
 
 // GraphError 是带定位信息的错误（校验失败、没有命中出边、循环超限等）。

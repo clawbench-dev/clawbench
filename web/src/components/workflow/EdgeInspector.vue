@@ -20,7 +20,19 @@
       <div class="wf-readonly">{{ fromName }} → {{ toName }}</div>
     </div>
 
-    <div class="wf-field">
+    <div class="wf-switch-row">
+      <span class="wf-switch-label">
+        {{ t('workflow.edge.unconditional') }}
+        <FieldHelp :text="t('workflow.edge.unconditionalHint')" />
+      </span>
+      <SwitchControl
+        :model-value="isUnconditional"
+        :disabled="readonly"
+        @update:model-value="(v) => onUnconditionalChange(v)"
+      />
+    </div>
+
+    <div v-if="!isUnconditional" class="wf-field">
       <label class="wf-label">{{ t('workflow.edge.condition') }} <FieldHelp :text="t('workflow.edge.condPromptHint')" /></label>
       <textarea
         :value="edge.condition.prompt"
@@ -30,18 +42,6 @@
         :placeholder="t('workflow.edge.condPromptPlaceholder')"
         @input="onConditionPromptInput(($event.target as HTMLTextAreaElement).value)"
       ></textarea>
-    </div>
-
-    <div class="wf-switch-row">
-      <span class="wf-switch-label">
-        {{ t('workflow.edge.isDefault') }}
-        <FieldHelp :text="t('workflow.edge.isDefaultHint')" />
-      </span>
-      <SwitchControl
-        :model-value="edge.default"
-        :disabled="readonly"
-        @update:model-value="(v) => { edge.default = v; emit('change') }"
-      />
     </div>
 
     <div v-if="isBackEdge" class="wf-field">
@@ -57,7 +57,7 @@
         @input="onMaxLoopsInput(($event.target as HTMLInputElement).value)"
       />
     </div>
-    <p v-else-if="!edge.default" class="wf-hint wf-hint-warn">{{ t('workflow.edge.notBackEdge') }}</p>
+    <p v-else class="wf-hint wf-hint-warn">{{ t('workflow.edge.notBackEdge') }}</p>
   </aside>
 </template>
 
@@ -102,10 +102,18 @@ function onMaxLoopsInput(v: string) {
   emit('change')
 }
 
-/** 文本框留空 = 无条件；填了文字 = 条件提示词。 */
+/** 开关开着 = 无条件（每次都走）；关着 = 条件边，条件提示词必填。 */
+const isUnconditional = computed(() => props.edge.condition.type !== 'prompt')
+
+function onUnconditionalChange(on: boolean) {
+  props.edge.condition.type = on ? 'none' : 'prompt'
+  if (on) props.edge.condition.prompt = ''
+  emit('change')
+}
+
+/** 条件边里填文字（留空 = 条件边还没写条件，保存会被拦）。 */
 function onConditionPromptInput(v: string) {
   props.edge.condition.prompt = v
-  props.edge.condition.type = v.trim() ? 'prompt' : 'none'
   emit('change')
 }
 </script>

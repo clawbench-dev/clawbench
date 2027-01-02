@@ -90,6 +90,8 @@ var dataMigrations = []namedDataMigration{
 	{migWorkflowStaleRunError, MigrateWorkflowStaleRunErrors},
 	// 删掉停在 pending 的手动运行（「待开始」状态已删，初始输入改在弹窗里填）。
 	{migWorkflowPendingRuns, MigrateWorkflowPendingRuns},
+	// 默认边整块删除：图里边上的 default 字段删掉（严格解码遇到残留键会报错）。
+	{migWorkflowEdgeDefault, MigrateWorkflowEdgeDefault},
 }
 
 // dataMigrationNames 是上表的名字集合，供测试遍历。

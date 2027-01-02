@@ -63,12 +63,12 @@ export function createNode(index = 1): FlowNodeData {
   }
 }
 
+/** 新建一条连线：默认无条件（每次都会走），要分支再关掉开关去写条件。 */
 export function createEdge(from: string, to: string): Omit<WorkflowEdge, 'id'> {
   return {
     from,
     to,
     condition: { type: 'none', prompt: '' },
-    default: false,
     label: '',
     // 0 = 跟随流程默认（画布头部齿轮里的「默认循环上限」）。
     maxLoops: 0,
@@ -192,21 +192,19 @@ export function normalizeEdgeData(e: WorkflowEdge): WorkflowEdge {
     from: e.from,
     to: e.to,
     condition,
-    default: e.default ?? false,
     label: e.label ?? '',
     maxLoops: e.maxLoops ?? 0,
   }
 }
 
-/** 边在画布上显示的文字：有名字用名字，否则用条件或「默认」。 */
-export function edgeDisplayLabel(e: WorkflowEdge, t: (key: string) => string): string {
+/** 边在画布上显示的文字：有名字用名字，否则用条件；无条件边不写字。 */
+export function edgeDisplayLabel(e: WorkflowEdge): string {
   if (e.label) return e.label
   if (e.condition?.type === 'prompt' && e.condition.prompt?.trim()) {
     const cond = e.condition.prompt.trim()
     return cond.length > 16 ? cond.slice(0, 16) + '…' : cond
   }
-  if (e.default) return t('workflow.edge.isDefault')
-  return t('workflow.edge.defaultLabel')
+  return ''
 }
 
 /**

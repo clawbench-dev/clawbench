@@ -32,7 +32,6 @@
  * 节点顶部的路线，见 edgePath.ts。
  */
 import { computed } from 'vue'
-import { useI18n } from 'vue-i18n'
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, useVueFlow, type EdgeProps } from '@vue-flow/core'
 import type { WorkflowEdge } from './api'
 import { computeBackEdges, edgeDisplayLabel, isBackEdgeToDraw } from './graphAdapter'
@@ -40,7 +39,6 @@ import { arrowPoints, loopPath, type EdgeEndDirection } from './edgePath'
 
 const props = defineProps<EdgeProps<WorkflowEdge & { traversed?: boolean; errorText?: string }>>()
 
-const { t } = useI18n()
 const { getEdges, getNodes } = useVueFlow()
 
 const allEdgePairs = computed(() =>
@@ -165,7 +163,7 @@ const arrowPointsAttr = computed(() =>
   arrowPoints(props.targetX, props.targetY, props.targetPosition as EdgeEndDirection),
 )
 
-const fallbackLabel = computed(() => (props.data ? edgeDisplayLabel(props.data, t) : ''))
+const fallbackLabel = computed(() => (props.data ? edgeDisplayLabel(props.data) : ''))
 const showLabel = computed(() => !!fallbackLabel.value || props.selected)
 
 const labelX = computed(() => pathInfo.value.labelX)

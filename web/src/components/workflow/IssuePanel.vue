@@ -50,10 +50,9 @@ defineEmits<{
 
 const { t } = useI18n()
 
-/** 每类问题的小标签：结构 / 配置 / 提醒（提醒不拦运行）。 */
+/** 每类问题的小标签：结构 / 配置。 */
 function issueBadge(issue: CheckIssue): string {
   if (issue.kind === 'config') return t('workflow.check.config')
-  if (issue.kind === 'hint') return t('workflow.check.hint')
   return t('workflow.check.structure')
 }
 </script>
@@ -134,15 +133,6 @@ function issueBadge(issue: CheckIssue): string {
 
 .wf-issue-item[data-kind='config'] .wf-issue-badge {
   color: var(--color-warning, #e08a00);
-}
-
-/* 提醒（不拦运行）：强调色标签 + 左侧一条细竖线，别跟真错误混成一类。 */
-.wf-issue-item[data-kind='hint'] .wf-issue-badge {
-  color: var(--accent-color, #458588);
-  background: color-mix(in srgb, var(--accent-color, #458588) 14%, transparent);
-}
-.wf-issue-item[data-kind='hint'] {
-  box-shadow: inset 2px 0 0 var(--accent-color, #458588);
 }
 
 .wf-issue-msg {

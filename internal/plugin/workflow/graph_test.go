@@ -119,18 +119,6 @@ func TestValidateGraph_TableDriven(t *testing.T) {
 			},
 		},
 		{
-			name: "同源多条 default",
-			g: func() Graph {
-				g := lineGraph("a", "b", "c")
-				g.Edges[0] = Edge{ID: "e1", From: "a", To: "b", Default: true}
-				g.Edges = append(g.Edges, Edge{ID: "e3", From: "a", To: "c", Default: true})
-				return g
-			}(),
-			check: func(t *testing.T, issues []Issue) {
-				assert.Contains(t, msgs(issues), "最多一条默认边")
-			},
-		},
-		{
 			// 配置缺失不拦保存：模板先建节点、用户再逐个配。运行前的
 			// checkGraphConfig 才报「未选智能体」（见 TestCheckGraphConfig）。
 			name: "agent 节点缺智能体（保存允许）",
@@ -383,7 +371,7 @@ func TestEngine_FlowDefaultMaxLoops(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestEvaluateEdges_TableDriven(t *testing.T) {
-	// 源 a 有三条出边：无条件→b、条件 x→d、默认→b。
+	// 源 a 有三条出边：无条件→b、无条件→c、条件 x→d。
 	build := func(edges []Edge) *graphIndex {
 		g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c"), node("d")}}
 		g.Edges = edges
@@ -393,7 +381,6 @@ func TestEvaluateEdges_TableDriven(t *testing.T) {
 		{ID: "ok", From: "a", To: "b"},
 		{ID: "fail", From: "a", To: "c"},
 		{ID: "routeX", From: "a", To: "d", Condition: Condition{Type: ConditionPrompt, Prompt: "选 x"}},
-		{ID: "def", From: "a", To: "b", Default: true},
 	})
 
 	tests := []struct {
@@ -432,7 +419,7 @@ func TestParseGraph_RejectsLegacyWhenKey(t *testing.T) {
 }
 
 // 启动迁移（internal/db/workflow_graph_cleanup_migrate.go 的 CleanupWorkflowGraphJSON，
-// 键清单见那里的 retiredWorkflowNodeKeys / 边的 when）洗过的老图必须能通过严格解码：
+// 键清单见那里的 retiredWorkflowNodeKeys / retiredWorkflowEdgeKeys）洗过的老图必须能通过严格解码：
 // 正向证明「迁移漏键 → 工作流列表 500」这条风险被堵住。两处的键清单要保持一致。
 func TestParseGraph_AcceptsCleanedLegacyGraph(t *testing.T) {
 	legacy := `{"version":1,"nodes":[
@@ -461,45 +448,31 @@ func TestParseGraph_AcceptsCleanedLegacyGraph(t *testing.T) {
 	assert.Equal(t, "改", g.Nodes[1].Prompt)
 	require.Len(t, g.Edges, 2)
 	assert.Equal(t, "改", g.Edges[0].Label)
-	assert.True(t, g.Edges[1].Default)
 }
 
-// 有带条件提示词的出边却没有默认边的节点：检查里给一条「只是提醒」的 hint，
-// 不进 validateGraph（保存不拦）。
-func TestGraphHints_PromptEdgesWithoutDefault(t *testing.T) {
+// 老图里的 default 字段已删除（默认边整块删）：严格解码遇到残留的 default 必须报错。
+func TestParseGraph_RejectsLegacyDefaultKey(t *testing.T) {
+	_, err := parseGraph([]byte(`{"version":1,"nodes":[{"id":"a","type":"agent"},{"id":"b","type":"agent"}],"edges":[{"id":"e1","from":"a","to":"b","condition":{"type":"none"},"default":true}]}`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unknown field")
+}
+
+func TestEvaluateEdges_UnconditionalAlwaysTaken(t *testing.T) {
 	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c")}}
 	g.Edges = []Edge{
-		{ID: "e1", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
-		{ID: "e2", From: "a", To: "c", Condition: Condition{Type: ConditionPrompt, Prompt: "不通过时"}},
-	}
-	g = g.normalized()
-	require.Empty(t, validateGraph(g), "只是提醒，保存不拦")
-	hints := graphHints(g)
-	require.Len(t, hints, 1)
-	assert.Equal(t, IssueKindHint, hints[0].Kind)
-	assert.Equal(t, "a", hints[0].NodeID)
-	assert.Contains(t, hints[0].Message, "没有默认边")
-
-	// 有默认边时不提醒。
-	g.Edges[1].Default = true
-	require.Empty(t, graphHints(g.normalized()))
-}
-
-func TestEvaluateEdges_DefaultOnlyWhenNothingElse(t *testing.T) {
-	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b")}}
-	g.Edges = []Edge{
 		{ID: "x", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "选 x"}},
-		{ID: "d", From: "a", To: "b", Default: true},
+		{ID: "u", From: "a", To: "c", Condition: Condition{Type: ConditionNone}},
 	}
 	idx := newNodeIndex(g.normalized())
 
-	got, _ := evaluateEdges(idx, "a", edgeSignal{})
+	got, gerr := evaluateEdges(idx, "a", edgeSignal{})
+	require.Nil(t, gerr)
 	require.Len(t, got, 1)
-	assert.Equal(t, "d", got[0].ID, "no route hit -> default only")
+	assert.Equal(t, "u", got[0].ID, "无条件边每次都走")
 
-	got, _ = evaluateEdges(idx, "a", edgeSignal{routes: []string{"x"}})
-	require.Len(t, got, 1)
-	assert.Equal(t, "x", got[0].ID, "route hit -> default not taken")
+	got, gerr = evaluateEdges(idx, "a", edgeSignal{routes: []string{"x"}})
+	require.Nil(t, gerr)
+	require.Len(t, got, 2, "命中的条件边与无条件边一起走")
 }
 
 func TestEvaluateEdges_NoMatchFailsSourceWithRoutes(t *testing.T) {

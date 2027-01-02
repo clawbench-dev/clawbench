@@ -272,8 +272,6 @@ func validateGraphStructure(g Graph, add issueAdder) []Issue {
 		}
 	}
 
-	// 同源最多一条 default。
-	issues = append(issues, validateEdgeConditions(idx)...)
 	// 回边区间不交叉。
 	issues = append(issues, validateBackEdgeRanges(idx)...)
 	return issues
@@ -327,6 +325,7 @@ func validateEdgeShape(e Edge) []Issue {
 	}
 	switch e.Condition.Type {
 	case ConditionNone:
+		// 无条件边：每次都会走，不需要条件提示词。
 	case ConditionPrompt:
 		if strings.TrimSpace(e.Condition.Prompt) == "" {
 			add("条件提示词不能为空")
@@ -336,57 +335,6 @@ func validateEdgeShape(e Edge) []Issue {
 	}
 	if e.MaxLoops != 0 && (e.MaxLoops < MinMaxLoops || e.MaxLoops > MaxMaxLoops) {
 		add("循环上限必须在 %d–%d 之间", MinMaxLoops, MaxMaxLoops)
-	}
-	return issues
-}
-
-// validateEdgeConditions 校验同源边的默认边唯一性。
-func validateEdgeConditions(idx *graphIndex) []Issue {
-	var issues []Issue
-	for _, src := range idx.nodeID {
-		defaultEdge := ""
-		for _, e := range idx.out[src] {
-			if e.Default {
-				if defaultEdge != "" {
-					issues = append(issues, Issue{
-						NodeID: src, EdgeID: e.ID,
-						Message: fmt.Sprintf("同一节点最多一条默认边（已有 %s）", defaultEdge),
-					})
-					continue
-				}
-				defaultEdge = e.ID
-			}
-		}
-	}
-	return issues
-}
-
-// graphHints 返回「只是提醒、不拦人」的检查项（Issue.Kind = IssueKindHint）。
-//
-// 只由 GET /api/workflows/{id}/check 返回：不进 validateGraph（保存不拦）、
-// 不进 checkGraphConfig（运行不拦）。目前只有一条：有带条件提示词的出边、却
-// 没有任何兜底边（默认边 / 无条件边）的节点——模型一个走向都没命中时，这一步
-// 会停下来等你（无人值守下会先自动催它重选，催到上限仍没命中才停）。
-func graphHints(g Graph) []Issue {
-	idx := newNodeIndex(g)
-	var issues []Issue
-	for _, src := range idx.nodeID {
-		hasPrompt, hasFallback := false, false
-		for _, e := range idx.out[src] {
-			if e.Condition.Type == ConditionPrompt {
-				hasPrompt = true
-			}
-			if e.Default || e.Condition.Type == ConditionNone || e.Condition.Type == "" {
-				hasFallback = true
-			}
-		}
-		if hasPrompt && !hasFallback {
-			issues = append(issues, Issue{
-				NodeID:  src,
-				Message: fmt.Sprintf("节点「%s」有条件边但没有默认边：模型没命中任何走向时流程会停下来等你（建议加一条默认边兜底）", nodeDisplayName(idx, src)),
-				Kind:    IssueKindHint,
-			})
-		}
 	}
 	return issues
 }
@@ -517,30 +465,21 @@ type edgeSignal struct {
 
 // evaluateEdges 判定一个源节点的所有出边，返回**走了的**边（按图中顺序）。
 //
-// 规则（规格 8.2）：
-//  1. condition：none 通过；prompt 要求源本轮提交了这条边的 id
-//  2. default 边只在所有非 default 边都没命中时走
+// 规则（规格 8.2）：condition 为 none 的边每次都走；prompt 的边要求源本轮
+// 提交了这条边的 id。命中的边可以有多条（并行全走）。
 //
-// 没有边命中且没有 default：返回空列表 + 一条 GraphError（调用方让节点落 paused
+// 一条边都没命中：返回空列表 + 一条 GraphError（调用方让节点落 paused
 // 并写原因：让模型再选一次就能恢复）。
 func evaluateEdges(idx *graphIndex, from string, sig edgeSignal) ([]*Edge, *GraphError) {
 	out := idx.out[from]
 	var matched []*Edge
-	var defaults []*Edge
 	for _, e := range out {
-		if e.Default {
-			defaults = append(defaults, e)
-			continue
-		}
 		if edgeMatches(e, sig) {
 			matched = append(matched, e)
 		}
 	}
 	if len(matched) > 0 {
 		return matched, nil
-	}
-	if len(defaults) > 0 {
-		return defaults, nil
 	}
 	// 没命中任何出边。有带条件提示词的出边时把它们点出来（方便用户改图或让
 	// 模型重新提交）。
@@ -561,7 +500,7 @@ func evaluateEdges(idx *graphIndex, from string, sig edgeSignal) ([]*Edge, *Grap
 	}
 }
 
-// edgeMatches 判定一条**非 default**边是否命中。
+// edgeMatches 判定一条出边是否命中。
 func edgeMatches(e *Edge, sig edgeSignal) bool {
 	switch e.Condition.Type {
 	case ConditionNone, "":

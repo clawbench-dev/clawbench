@@ -363,9 +363,6 @@ func handleWorkflowSub(w http.ResponseWriter, r *http.Request, project string, w
 		}
 		issues := append(validateGraph(wf.Graph), checkGraphConfig(wf.Graph)...)
 		runnable := len(issues) == 0
-		// 只是提醒、不拦人（kind = hint）：不进 validateGraph / checkGraphConfig，
-		// 只在「检查」里给提示（前端算 canRun 时排除它）。
-		issues = append(issues, graphHints(wf.Graph)...)
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"issues": issues, "runnable": runnable})
 	case "snapshots":
 		if r.Method != http.MethodGet {

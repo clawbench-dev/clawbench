@@ -26,7 +26,7 @@ func init() {
 
 // workflowConditionInput 对应 Edge.condition。
 type workflowConditionInput struct {
-	Type   string `json:"type" jsonschema:"条件类型：none（默认，无条件）或 prompt（按上一步输出是否符合提示词条件）"`
+	Type   string `json:"type" jsonschema:"条件类型：none（无条件，每次都走）或 prompt（条件边，必须填 prompt）"`
 	Prompt string `json:"prompt,omitempty" jsonschema:"prompt 时的条件：用一句白话写什么情况下走这条边，专家按它判断"`
 }
 
@@ -52,9 +52,8 @@ type workflowEdgeInput struct {
 	ID        string                  `json:"id" jsonschema:"边 id，图内唯一（如 e1）"`
 	From      string                  `json:"from" jsonschema:"起点节点 id"`
 	To        string                  `json:"to" jsonschema:"终点节点 id"`
-	Condition *workflowConditionInput `json:"condition,omitempty" jsonschema:"可选：按上一步输出走不同分支（条件提示词）；不填等于无条件"`
-	Default   bool                    `json:"default,omitempty" jsonschema:"是否默认边：上一步没命中任何出边时走这条（同源最多一条）"`
-	Label     string                  `json:"label,omitempty" jsonschema:"边上的文字（画布显示用）"`
+	Condition *workflowConditionInput `json:"condition,omitempty" jsonschema:"可选：不填等于无条件（每次都走，多条无条件边即并行全走）；填 type=prompt 加 prompt 就是条件边，prompt 必填，留空保存会 400"`
+	Label     string                  `json:"label,omitempty" jsonschema:"边上的文字（画布显示用），条件边会随条件一起给专家看"`
 	MaxLoops  int                     `json:"maxLoops,omitempty" jsonschema:"回边（指向上游的边）循环上限 1–20，默认 3"`
 }
 

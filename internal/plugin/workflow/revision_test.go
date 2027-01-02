@@ -38,7 +38,7 @@ func TestPromptCondition_InjectsAndMatchesEdgeID(t *testing.T) {
 	require.Len(t, taken, 1)
 	require.Equal(t, "e_mod", taken[0].ID)
 
-	// 都不命中且没有默认边 → 报错里点出带条件提示词的出边。
+	// 都不命中且没有无条件边 → 报错里点出带条件提示词的出边。
 	_, gerr = evaluateEdges(idx, "a", edgeSignal{})
 	require.NotNil(t, gerr)
 	require.Contains(t, gerr.Msg, "e_mod")

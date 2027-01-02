@@ -304,7 +304,6 @@ const selectedEdge = computed((): WorkflowEdge | null => {
   d.from = e.source
   d.to = e.target
   if (!d.condition) d.condition = { type: 'none', prompt: '' }
-  if (d.default === undefined) d.default = false
   if (d.label === undefined) d.label = ''
   if (d.maxLoops === undefined) d.maxLoops = 0
   return d
@@ -339,11 +338,8 @@ function isBackEdge(e: WorkflowEdge): boolean {
   return computeIsBackEdge(g, e)
 }
 
-/**
- * 只算「会拦运行」的问题（structure / config）。hint 只是提醒，不算进去：
- * 有 hint 时「运行」仍可点，检查面板里单独用提醒样式列出。
- */
-const blockingIssues = computed(() => issues.value.filter((it) => (it.kind || 'structure') !== 'hint'))
+/** 会拦运行的问题（structure / config）。 */
+const blockingIssues = computed(() => issues.value)
 const issueCount = computed(() => blockingIssues.value.length)
 
 /** Agent ids the current graph uses (dedupe, node order) — the header stack. */
@@ -749,6 +745,17 @@ async function collectIssues(): Promise<CheckIssue[]> {
       message: t('workflow.check.duplicateEdge', { from: nodeName(d.from), to: nodeName(d.to) }),
       kind: 'structure',
     })
+  }
+  // 条件边必须填条件提示词：留空直接拦在本地，别等保存被服务端打回。
+  for (const e of graph.edges) {
+    if (e.condition?.type === 'prompt' && !e.condition.prompt?.trim()) {
+      out.push({
+        nodeId: e.from,
+        edgeId: e.id,
+        message: t('workflow.check.emptyCondition', { from: nodeName(e.from), to: nodeName(e.to) }),
+        kind: 'structure',
+      })
+    }
   }
   // Clientside structure checks let the error badges show before saving; the
   // server re-checks and returns the authoritative list on save/check.

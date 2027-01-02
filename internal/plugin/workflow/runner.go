@@ -379,7 +379,7 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome { /
 	if h == nil {
 		return nodeOutcome{Status: NodePaused, Output: out, Error: reasonNoHandoff, MsgID: res.MsgID}
 	}
-	// 无人值守下走向一条都没命中（又没有默认边）：催它重选，不直接暂停。
+	// 无人值守下走向一条都没命中（又没有无条件边）：催它重选，不直接暂停。
 	if st.Unattended && e.routeMissed(st.Node.ID, h.Routes) {
 		return e.nudgeHandoff(turnCtx, st, nodeSess, res.MsgID, nil, true)
 	}
@@ -405,7 +405,7 @@ const maxHandoffNudges = 10
 // nudgeHandoff 在无人值守下模型没写交接卡时，同一节点会话里发一条系统消息告诉它
 // 怎么出这张卡，再跑一轮；最多 maxHandoffNudges 次，到顶仍没有就留「已暂停」。
 // pf 非空表示上一轮是「写了但解析失败」，催卡说明带上具体原因。
-// routeMiss 表示上一轮交出了卡但 routes 一条都没命中（又没有默认边），催它重选走向。
+// routeMiss 表示上一轮交出了卡但 routes 一条都没命中（又没有无条件边），催它重选走向。
 func (e *engine) nudgeHandoff(ctx context.Context, st nodeStart, nodeSess string, lastMsgID int64, pf *handoffParseFailure, routeMiss bool) nodeOutcome {
 	fileDir := service.ResolveFileDir(st.ProjectPath)
 	nudgeReason := ""
@@ -464,7 +464,7 @@ func (e *engine) nudgeHandoff(ctx context.Context, st nodeStart, nodeSess string
 		h, npf := handoffFromMessageDetailed(nodeSess, res.MsgID)
 		if h != nil {
 			if e.routeMissed(st.Node.ID, h.Routes) {
-				// 走向一条都没命中（又没有默认边）：不直接暂停，催它重选一条。
+				// 走向一条都没命中（又没有无条件边）：不直接暂停，催它重选一条。
 				routeMiss = true
 				nudgeReason = ""
 				lastParse = nil
@@ -505,7 +505,7 @@ func (e *engine) nudgeHandoff(ctx context.Context, st nodeStart, nodeSess string
 }
 
 // routeMissed 报告这张交接卡的 routes 在本节点的出边里一条都没命中（又没有
-// 默认边 / 无条件边兜底）：引擎会把它落成「已暂停 · 交出的走向未命中任何连线」。
+// 无条件边兜底）：引擎会把它落成「已暂停 · 交出的走向未命中任何连线」。
 func (e *engine) routeMissed(nodeID string, routes []string) bool {
 	_, gerr := evaluateEdges(e.idx, nodeID, edgeSignal{routes: filterHandoffRoutes(e.routeLabels(nodeID), routes)})
 	return gerr != nil
@@ -604,7 +604,7 @@ func (e *engine) retryAfterAskDisallowed(ctx context.Context, st nodeStart, node
 func (e *engine) outcomeFromMessage(ctx context.Context, st nodeStart, nodeSess string, msgID int64) nodeOutcome {
 	h, pf := handoffFromMessageDetailed(nodeSess, msgID)
 	if h != nil {
-		// 无人值守下走向一条都没命中（又没有默认边）：催它重选，不直接暂停。
+		// 无人值守下走向一条都没命中（又没有无条件边）：催它重选，不直接暂停。
 		if st.Unattended && e.routeMissed(st.Node.ID, h.Routes) {
 			return e.nudgeHandoff(ctx, st, nodeSess, msgID, nil, true)
 		}

@@ -47,7 +47,6 @@ export interface WorkflowEdge {
   from: string
   to: string
   condition: WorkflowCondition
-  default?: boolean
   label?: string
   /** 回边的循环上限（次）。缺省 = 跟随流程默认（WorkflowGraph.defaultMaxLoops → 3）。 */
   maxLoops?: number
@@ -221,8 +220,8 @@ export interface CheckIssue {
   nodeId?: string
   edgeId?: string
   message: string
-  /** `structure`（保存时拦）/ `config`（运行前拦）/ `hint`（只是提醒，不拦）。 */
-  kind?: 'structure' | 'config' | 'hint'
+  /** `structure`（保存时拦）/ `config`（运行前拦）。 */
+  kind?: 'structure' | 'config'
 }
 
 /** 快照下面挂的一条运行（快照列表里展开后看到的行）。 */

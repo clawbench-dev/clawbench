@@ -23,7 +23,11 @@ var retiredWorkflowNodeKeys = []string{
 // retiredWorkflowStateKeys 是 state_json 账本里随旧模型删掉的键。
 var retiredWorkflowStateKeys = []string{"rerun", "rerunWave", "rerunNote", "askCounts"}
 
-// CleanupWorkflowGraphJSON 把一份图 JSON 里退休的节点键与边的 when 删掉，返回
+// retiredWorkflowEdgeKeys 是边上的退休键：when（旧「什么时候走」）与 default
+// （默认边，已整块删除）。
+var retiredWorkflowEdgeKeys = []string{"when", "default"}
+
+// CleanupWorkflowGraphJSON 把一份图 JSON 里退休的节点键与边的退休键删掉，返回
 // 新 JSON 与是否改动过。解析失败返回 (nil, false)。不认识的键原样留着。
 func CleanupWorkflowGraphJSON(raw []byte) ([]byte, bool) {
 	var top map[string]json.RawMessage
@@ -54,9 +58,11 @@ func CleanupWorkflowGraphJSON(raw []byte) ([]byte, bool) {
 		if items, ok := rawObjectList(edgesRaw); ok {
 			ch := false
 			for _, item := range items {
-				if _, has := item["when"]; has {
-					delete(item, "when")
-					ch = true
+				for _, k := range retiredWorkflowEdgeKeys {
+					if _, has := item[k]; has {
+						delete(item, k)
+						ch = true
+					}
 				}
 			}
 			if ch {

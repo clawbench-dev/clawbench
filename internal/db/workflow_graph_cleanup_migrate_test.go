@@ -108,6 +108,8 @@ func TestMigrateWorkflowGraphCleanup(t *testing.T) {
 	for _, e := range g["edges"].([]any) {
 		_, has := e.(map[string]any)["when"]
 		require.False(t, has, "边的 when 应被删掉")
+		_, hasDef := e.(map[string]any)["default"]
+		require.False(t, hasDef, "边的 default 应被删掉")
 	}
 
 	// 解析不了的行跳过（原样留着），不影响其它行。
@@ -124,6 +126,8 @@ func TestMigrateWorkflowGraphCleanup(t *testing.T) {
 	require.False(t, hasScript)
 	_, hasWhen := sg["edges"].([]any)[0].(map[string]any)["when"]
 	require.False(t, hasWhen)
+	_, hasDef := sg["edges"].([]any)[1].(map[string]any)["default"]
+	require.False(t, hasDef, "snapshot 的 default 也应被删掉")
 
 	// 状态值归一成 paused。
 	st := func(id string) string {
@@ -183,4 +187,39 @@ func TestMigrateWorkflowGraphCleanup_Registered(t *testing.T) {
 		}
 	}
 	require.True(t, found, "MigrateWorkflowGraphCleanup 必须登记进 dataMigrations")
+}
+
+// TestMigrateWorkflowEdgeDefault：默认边整块删掉后，升级时把图里边上的 default
+// 字段洗净（严格解码遇到残留键会报错），再跑一次是空操作。
+func TestMigrateWorkflowEdgeDefault(t *testing.T) {
+	setupTestDBForMigrations(t)
+	_, err := store.WriteExec(`CREATE TABLE workflows (
+		id TEXT PRIMARY KEY, graph_json TEXT NOT NULL DEFAULT '{}'
+	)`)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`CREATE TABLE workflow_runs (
+		id TEXT PRIMARY KEY, snapshot_json TEXT NOT NULL DEFAULT '{}'
+	)`)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO workflows (id, graph_json) VALUES ('wf1', ?)`,
+		`{"version":1,"nodes":[],"edges":[{"id":"e1","from":"a","to":"b","condition":{"type":"none"},"default":true}]}`)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO workflow_runs (id, snapshot_json) VALUES ('r1', ?)`,
+		`{"version":1,"nodes":[],"edges":[{"id":"e2","from":"a","to":"b","condition":{"type":"none"},"default":true}]}`)
+	require.NoError(t, err)
+
+	require.True(t, MigrateWorkflowEdgeDefault())
+
+	var graphJSON string
+	require.NoError(t, store.ReadDB().QueryRow(`SELECT graph_json FROM workflows WHERE id = 'wf1'`).Scan(&graphJSON))
+	require.NotContains(t, graphJSON, `"default"`)
+	var snapJSON string
+	require.NoError(t, store.ReadDB().QueryRow(`SELECT snapshot_json FROM workflow_runs WHERE id = 'r1'`).Scan(&snapJSON))
+	require.NotContains(t, snapJSON, `"default"`)
+
+	// 幂等：再跑一次什么都不变。
+	require.True(t, MigrateWorkflowEdgeDefault())
+	var again string
+	require.NoError(t, store.ReadDB().QueryRow(`SELECT graph_json FROM workflows WHERE id = 'wf1'`).Scan(&again))
+	require.Equal(t, graphJSON, again)
 }
