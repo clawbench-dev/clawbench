@@ -60,8 +60,9 @@ func TestRoutes_ValidationAndMethods(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, w.Code)
 	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows/"+created.ID+"/unknown", project, nil))
 	require.Equal(t, http.StatusNotFound, w.Code)
+	// POST /check 现在接受请求体里的图（画布上未保存的修改）；空体算请求不合法。
 	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows/"+created.ID+"/check", project, nil))
-	require.Equal(t, http.StatusMethodNotAllowed, w.Code)
+	require.Equal(t, http.StatusBadRequest, w.Code)
 	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows/"+created.ID+"/run", project, nil))
 	require.Equal(t, http.StatusMethodNotAllowed, w.Code)
 	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows/"+created.ID+"/generate-name", project, nil))

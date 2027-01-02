@@ -9,17 +9,11 @@ import { readWebFile } from '@/testUtils/readWebFile'
 describe('conditional edges require a prompt', () => {
   const canvas = readWebFile('src/components/workflow/WorkflowCanvas.vue')
 
-  it('reports an empty condition prompt from the local check', () => {
-    expect(canvas).toMatch(
-      /if \(e\.condition\?\.type === 'prompt' && !e\.condition\.prompt\?\.trim\(\)\)/,
-    )
-    expect(canvas).toContain("t('workflow.check.emptyCondition'")
-  })
-
-  it('has both Chinese and English copy for the check row', () => {
-    const zh = readWebFile('src/i18n/locales/zh.ts')
-    const en = readWebFile('src/i18n/locales/en.ts')
-    expect(zh).toContain('emptyCondition:')
-    expect(en).toContain('emptyCondition:')
+  it('leaves the check to the server (single source of truth)', () => {
+    // 检查只有服务端一份；画布把未保存的图 POST 过去查，不再自己算。
+    expect(canvas).not.toContain('collectIssues')
+    expect(canvas).toContain('checkWorkflow(props.workflowId, dirty.value ? currentGraph.value : undefined)')
+    const go = readWebFile('../internal/plugin/workflow/graph.go')
+    expect(go).toContain('条件提示词不能为空')
   })
 })

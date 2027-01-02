@@ -473,16 +473,19 @@ test.describe('Workflow P7 — pending (half-finished) flow', () => {
     const card = page.locator('.workflow-card').filter({ hasText: name }).first()
     await expect(card.locator('[data-role="workflow-pending-badge"]')).toBeVisible({ timeout: 10000 })
 
-    // 画布顶部有横幅，列出问题。
+    // 画布顶部有横幅，点一下内联展开问题清单。
     await card.click()
     await expect(page.locator('.wf-canvas-shell')).toBeVisible({ timeout: 15000 })
-    const banner = page.locator('[data-action="workflow-pending-banner"]')
+    const banner = page.locator('[data-role="workflow-pending-banner"]')
     await expect(banner).toBeVisible({ timeout: 10000 })
     await expect(banner).toContainText(/还不能运行|cannot run yet/i)
-
-    // 点「运行」被拦：不弹输入框、不建运行会话，而是打开问题清单。
-    await page.locator('[data-action="workflow-run"]').click()
+    await page.locator('[data-action="workflow-pending-banner"]').click()
     await expect(page.locator('[data-role="workflow-issues"]')).toBeVisible({ timeout: 10000 })
+
+    // 点「运行」被拦：弹说明框，不建运行会话；关掉后横幅展开着。
+    await page.locator('[data-action="workflow-run"]').click()
+    await expect(page.locator('.dlg-msg')).toContainText(/配好才能运行|before this flow can run/i, { timeout: 10000 })
+    await page.locator('.dlg-ok').click()
     await expect(page.locator('.wf-run-panel')).toHaveCount(0)
 
     // 接口层面也拒绝运行（400）。

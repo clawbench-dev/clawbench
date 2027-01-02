@@ -429,12 +429,15 @@ function measure(): void {
  */
 function syncHiddenItems(): void {
   const next = hiddenEls
-    .filter(el => el.getAttribute('title') || el.getAttribute('aria-label'))
+    .filter(el => el.getAttribute('data-menu-label') || el.getAttribute('title') || el.getAttribute('aria-label'))
     .map((el, i) => {
       const children = props.submenu?.(el) || undefined
       return {
         key: i,
-        label: el.getAttribute('title') || el.getAttribute('aria-label') || '',
+        // `data-menu-label` 是给菜单用的短名字（「运行」）；`title` 是悬停说明，
+        // 可能是一整句解释（「还有 2 个问题待处理，配好才能运行」），菜单里只列
+        // 短名字，长说明留给点击后的弹框。
+        label: el.getAttribute('data-menu-label') || el.getAttribute('title') || el.getAttribute('aria-label') || '',
         iconHtml: el.querySelector('svg')?.outerHTML || '',
         disabled: (el as HTMLButtonElement).disabled === true,
         run: () => el.click(),
@@ -572,7 +575,7 @@ onMounted(() => {
     labelObserver.observe(rootRef.value, {
       attributes: true,
       subtree: true,
-      attributeFilter: ['title', 'aria-label', 'disabled'],
+      attributeFilter: ['title', 'aria-label', 'disabled', 'data-menu-label'],
     })
   }
 })

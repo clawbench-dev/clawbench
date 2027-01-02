@@ -267,6 +267,38 @@ describe('ActionBar — folding (menu mode)', () => {
     expect(wrapper.find('[data-ab-more]').exists()).toBe(true)
   })
 
+  it('lists a button by its short data-menu-label, not its long tooltip', async () => {
+    // A folded button can carry a whole sentence in `title` (a blocked "Run"
+    // explains why). The menu lists the short name from `data-menu-label`;
+    // the long text belongs in the dialog the click raises, not in a menu row.
+    const barRef = ref<{ measure: () => void } | null>(null)
+    const Comp = defineComponent({
+      render: () => h(ActionBar, { ref: barRef }, {
+        default: () => h('button', {
+          class: 'btn',
+          title: '还有 2 个问题待处理，配好才能运行',
+          'data-menu-label': '运行',
+        }, [h('span', { class: 'icon' })]),
+      }),
+    })
+    const wrapper = mount(Comp, { global: { plugins: [i18n] }, attachTo: document.body })
+    const bar = wrapper.element as HTMLElement
+    Object.defineProperty(bar, 'clientWidth', { configurable: true, value: 40 })
+    const btn = bar.querySelector('button.btn') as HTMLElement
+    btn.getBoundingClientRect = () => ({
+      width: 300, left: 0, right: 300, top: 0, bottom: 0, height: 0, x: 0, y: 0, toJSON: () => ({}),
+    }) as DOMRect
+
+    barRef.value!.measure()
+    await nextTick()
+    await wrapper.find('[data-ab-more]').trigger('click')
+    await flushPromises()
+    const labels = Array.from(document.body.querySelectorAll('.ab-menu-item')).map(el => (el.textContent ?? '').trim())
+    expect(labels).toContain('运行')
+    expect(labels.some(l => l.includes('配好才能运行'))).toBe(false)
+    wrapper.unmount()
+  })
+
   /**
    * The width arithmetic is not allowed to be the last word.
    *

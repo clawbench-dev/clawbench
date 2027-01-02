@@ -16465,11 +16465,24 @@ paths:
       - $ref: "#/components/parameters/Id"
     get:
       tags: [Workflows]
-      summary: 检查清单（结构 + 配置缺失）
+      summary: 检查清单（结构 + 配置缺失 + 变量引用）
       operationId: workflowsCheck
+      description: 查库里保存的图。
       responses:
         "200":
-          description: 问题清单
+          description: 问题清单（issues 为空 = 能跑）
+    post:
+      tags: [Workflows]
+      summary: 检查一张还没保存的图
+      operationId: workflowsCheckGraph
+      description: |
+        请求体同保存：`{graph}`。只检查、不落库——画布上有未保存修改时用它，
+        检查规则与保存后查出来的完全一致（唯一一份 checkWorkflow）。
+      responses:
+        "200":
+          description: 问题清单（issues 为空 = 能跑）
+        "400":
+          description: 缺少图
   /api/workflows/{id}/snapshots:
     parameters:
       - $ref: "#/components/parameters/Id"

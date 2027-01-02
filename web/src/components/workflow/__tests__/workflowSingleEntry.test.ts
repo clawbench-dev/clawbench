@@ -14,17 +14,17 @@ describe('single entry node', () => {
     expect(src).toMatch(/if len\(entries\) > 1 \{/)
   })
 
-  it('reports multiple entry nodes in the canvas local check', () => {
+  it('has no local check: the canvas shows exactly the server list', () => {
+    // 多入口曾因前端本地检查每个入口各报一条、再跟服务端那条合并，变成 3 行。
+    // 现在画布完全不自己检查，只把图（未保存时 POST 当前图）交给服务端。
     const canvas = readWebFile('src/components/workflow/WorkflowCanvas.vue')
-    expect(canvas).toMatch(/const entries = graph\.nodes\.filter\(\(n\) => !hasIncoming\.has\(n\.id\)\)/)
-    expect(canvas).toMatch(/else if \(entries\.length > 1\) \{/)
-    expect(canvas).toContain("t('workflow.check.multipleEntry'")
+    expect(canvas).not.toContain('collectIssues')
+    expect(canvas).not.toContain('workflow.check.multipleEntry')
+    expect(canvas).toContain('checkWorkflow(props.workflowId, dirty.value ? currentGraph.value : undefined)')
   })
 
-  it('has both Chinese and English copy for the multiple-entry check row', () => {
-    const zh = readWebFile('src/i18n/locales/zh.ts')
-    const en = readWebFile('src/i18n/locales/en.ts')
-    expect(zh).toContain('multipleEntry:')
-    expect(en).toContain('multipleEntry:')
+  it('accepts a POSTed graph on the check route (unsaved edits)', () => {
+    const routes = readWebFile('../internal/plugin/workflow/routes.go')
+    expect(routes).toMatch(/case http\.MethodPost:[\s\S]{0,300}?writeWorkflowCheck\(w, in\.Graph\.normalized\(\)\)/)
   })
 })

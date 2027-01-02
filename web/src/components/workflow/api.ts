@@ -372,9 +372,14 @@ export async function layoutWorkflow(id: string, graph: WorkflowGraph): Promise<
   return data?.positions ?? {}
 }
 
-/** 「检查」：结构 + 配置缺失。服务端 shape 为 `{ issues: [...], runnable }`。 */
-export async function checkWorkflow(id: string): Promise<CheckIssue[]> {
-  const data = await apiGet(`/api/workflows/${encodeURIComponent(id)}/check`)
+/**
+ * 「检查」：结构 + 配置缺失 + 变量引用，规则只有服务端一份（checkWorkflow）。
+ * 不带 graph 查库里保存的图（GET）；带 graph 查这张还没保存的图（POST，
+ * 画布上有未保存修改时用）。服务端 shape 为 `{ issues: [...], runnable }`。
+ */
+export async function checkWorkflow(id: string, graph?: WorkflowGraph): Promise<CheckIssue[]> {
+  const path = `/api/workflows/${encodeURIComponent(id)}/check`
+  const data = graph ? await apiPost(path, { graph }) : await apiGet(path)
   const obj = data as Record<string, unknown>
   if (Array.isArray(obj.issues)) return obj.issues as CheckIssue[]
   return []

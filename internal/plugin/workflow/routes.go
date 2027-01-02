@@ -356,16 +356,33 @@ func handleWorkflowByID(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func writeWorkflowCheck(w http.ResponseWriter, g Graph) {
+	issues := checkWorkflow(g)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"issues": issues, "runnable": len(issues) == 0})
+}
+
 func handleWorkflowSub(w http.ResponseWriter, r *http.Request, project string, wf *Workflow, sub string) {
 	switch sub {
 	case "check":
-		if r.Method != http.MethodGet {
+		// GET 查库里保存的图；POST 查请求体里带来的图（画布上还没保存的修改）。
+		// 检查只有服务端一份（checkWorkflow），前端不再自己算一份再合并——
+		// 两份措辞稍有出入就会把同一件事显示成两行。
+		switch r.Method {
+		case http.MethodGet:
+			writeWorkflowCheck(w, wf.Graph)
+		case http.MethodPost:
+			var in workflowInput
+			if !httpx.DecodeJSON(w, r, &in) {
+				return
+			}
+			if in.Graph == nil {
+				writeWorkflowError(w, r, errInvalidGraph(Issue{Message: "缺少图"}))
+				return
+			}
+			writeWorkflowCheck(w, in.Graph.normalized())
+		default:
 			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
-			return
 		}
-		issues := checkWorkflow(wf.Graph)
-		runnable := len(issues) == 0
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"issues": issues, "runnable": runnable})
 	case "snapshots":
 		if r.Method != http.MethodGet {
 			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")

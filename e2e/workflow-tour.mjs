@@ -195,7 +195,7 @@ try {
   await page.locator('[data-action="workflow-check"]').click()
   await page.locator('[data-role="workflow-issues"]').waitFor({ state: 'visible', timeout: 10000 })
   await shot('07-issues')
-  await page.locator('.wf-issue-close').click()
+  await page.locator('[data-action="workflow-pending-banner"]').click()
   await page.waitForTimeout(300)
   await page.locator('[data-action="workflow-back"]').click()
   await page.locator('.workflow-list').waitFor({ state: 'visible', timeout: 15000 })

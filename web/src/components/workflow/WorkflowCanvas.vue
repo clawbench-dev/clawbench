@@ -24,7 +24,7 @@ import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
 import '@vue-flow/minimap/dist/style.css'
-import { AlertTriangle, ArrowLeft, History, ListChecks, Map as MapIcon, Pencil, Play, Plus, RefreshCw, Save, Settings, SlidersHorizontal, Wand2, X } from 'lucide-vue-next'
+import { AlertTriangle, ArrowLeft, ChevronDown, ChevronUp, History, ListChecks, Map as MapIcon, Pencil, Play, Plus, RefreshCw, Save, Settings, SlidersHorizontal, Wand2, X } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
 import SplitDivider from '@/components/common/SplitDivider.vue'
@@ -46,7 +46,7 @@ import NodeInspector from './NodeInspector.vue'
 import WorkflowAvatarStack from './WorkflowAvatarStack.vue'
 import EdgeInspector from './EdgeInspector.vue'
 import FlowSettingsPanel from './FlowSettingsPanel.vue'
-import IssuePanel from './IssuePanel.vue'
+
 import { registerBackHandler } from '@/composables/useBackHandler'
 import WorkflowSnapshotPanel from './WorkflowSnapshotPanel.vue'
 import {
@@ -72,7 +72,6 @@ import {
   isBackEdge as computeIsBackEdge,
   newEdgeId,
   ancestorsOf,
-  duplicateDirectedEdges,
   type FlowNodeData,
 } from './graphAdapter'
 import { createEditHistory } from './editHistory'
@@ -299,10 +298,7 @@ const nodeErrors = ref<Record<string, string>>({})
 const edgeErrors = ref<Record<string, string>>({})
 
 const issues = ref<CheckIssue[]>([])
-const issuesOpen = ref(false)
-const checkBtn = ref<HTMLElement | null>(null)
-const issuePanelTop = ref(0)
-const issuePanelLeft = ref(0)
+const issuesExpanded = ref(false)
 
 // ── Derived ──
 const selectedNode = computed((): Node<FlowNodeData> | null => nodes.value.find((n) => n.id === selectedNodeId.value) ?? null)
@@ -372,6 +368,18 @@ const canRun = computed(() => {
 })
 /** Only a blocked run gets a title; a healthy one shows none (an "0 issue(s)" hint is noise). */
 const runBlockedHint = computed(() => (canRun.value ? undefined : t('workflow.canvas.fixFirst', { n: blockingIssues.value.length })))
+
+/**
+ * 点「运行」被拦：弹一个说明框，把待处理的问题逐条列出来（菜单/悬停里只放
+ * 短文案，长说明放在这里）。用户点确定后把横幅展开，方便直接跳过去改。
+ */
+async function showRunBlockedDialog() {
+  const lines = blockingIssues.value.map((it) => `· ${it.message}`).join('\n')
+  await dialog.alert(`${t('workflow.canvas.fixFirst', { n: blockingIssues.value.length })}\n\n${lines}`, {
+    title: t('workflow.canvas.runBlockedTitle'),
+  })
+  issuesExpanded.value = true
+}
 
 /** 把图里的流程级配置搬到画布状态（加载 / 撤销 / 快照页共用一处）。 */
 function applyGraphSettings(g: WorkflowGraph | undefined) {
@@ -750,53 +758,9 @@ onBeforeUnmount(() => {
 })
 
 // ── Validation ──
-async function collectIssues(): Promise<CheckIssue[]> {
-  const out: CheckIssue[] = []
-  const graph = currentGraph.value
-  const hasIncoming = new Set(graph.edges.map((e) => e.to))
-  const entries = graph.nodes.filter((n) => !hasIncoming.has(n.id))
-  if (entries.length === 0) {
-    out.push({ message: t('workflow.check.noEntry'), kind: 'structure' })
-  } else if (entries.length > 1) {
-    // 入口节点必须只有一个：多个入口会同时就绪、并行开跑，没有唯一的起点。
-    for (const n of entries) {
-      out.push({
-        nodeId: n.id,
-        message: t('workflow.check.multipleEntry', { name: n.name || n.id, count: entries.length }),
-        kind: 'structure',
-      })
-    }
-  }
-  // 同一对节点同方向只允许一条边：画布挡了拖线，但旧图/导入数据也可能带重复的，
-  // 在本地检查里也报一次，别等到保存被服务端打回才知道。
-  for (const d of duplicateDirectedEdges(graph.edges)) {
-    out.push({
-      nodeId: d.from,
-      edgeId: d.id,
-      message: t('workflow.check.duplicateEdge', { from: nodeName(d.from), to: nodeName(d.to) }),
-      kind: 'structure',
-    })
-  }
-  // 条件边必须填条件提示词：留空直接拦在本地，别等保存被服务端打回。
-  for (const e of graph.edges) {
-    if (e.condition?.type === 'prompt' && !e.condition.prompt?.trim()) {
-      out.push({
-        nodeId: e.from,
-        edgeId: e.id,
-        message: t('workflow.check.emptyCondition', { from: nodeName(e.from), to: nodeName(e.to) }),
-        kind: 'structure',
-      })
-    }
-  }
-  // Clientside structure checks let the error badges show before saving; the
-  // server re-checks and returns the authoritative list on save/check.
-  for (const n of graph.nodes) {
-    if (!n.agentId) out.push({ nodeId: n.id, message: t('workflow.check.missingAgent', { name: n.name }), kind: 'config' })
-    else if (!n.prompt?.trim()) out.push({ nodeId: n.id, message: t('workflow.check.missingPrompt', { name: n.name }), kind: 'config' })
-  }
-  return out
-}
-
+// 检查只有服务端一份（checkWorkflow）：画布不再自己算一份再合并，避免两边
+// 措辞/条数不一致（多入口曾因此显示成 3 行）。有未保存修改时把当前图 POST
+// 过去查；没改过就查库里保存的那份。
 function applyIssueMarks(list: CheckIssue[]) {
   const nErr: Record<string, string> = {}
   const eErr: Record<string, string> = {}
@@ -817,41 +781,19 @@ function applyIssueMarks(list: CheckIssue[]) {
 }
 
 async function refreshIssues() {
-  let server: CheckIssue[] = []
-  if (!dirty.value) {
-    try {
-      server = await checkWorkflow(props.workflowId)
-    } catch (err) {
-      appLog.w(TAG, 'check failed', err)
-    }
+  let list: CheckIssue[] = []
+  try {
+    list = await checkWorkflow(props.workflowId, dirty.value ? currentGraph.value : undefined)
+  } catch (err) {
+    appLog.w(TAG, 'check failed', err)
   }
-  const local = await collectIssues()
-  // Merge by (nodeId/edgeId + message) so the same gap from both sides is one row.
-  const seen = new Set<string>()
-  const merged: CheckIssue[] = []
-  for (const it of [...local, ...server]) {
-    const key = `${it.nodeId || it.edgeId || ''}|${it.message}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    merged.push(it)
-  }
-  issues.value = merged
-  applyIssueMarks(merged)
-}
-
-function positionIssuePanel() {
-  const el = checkBtn.value
-  if (!el) return
-  const r = el.getBoundingClientRect()
-  issuePanelTop.value = r.bottom + 4
-  issuePanelLeft.value = Math.max(8, Math.min(r.right - 280, window.innerWidth - 288))
+  issues.value = list
+  applyIssueMarks(list)
 }
 
 /**
- * The "check" list floats over the canvas with its own backdrop, so a back
- * press must dismiss it before anything else — the canvas's own back (the
- * leave-confirmation in requestBack) would otherwise fire while the list is
- * still on screen. In the `inFlow` tier: below any drawer, above the page.
+ * 检查清单就展开在画布顶部的横幅里（不另起浮层）：这是画布里的一个可折叠
+ * 区域，所以返回键的语义不变——有展开的清单时先收起它，再按一次才离开画布。
  *
  * Unregistered on unmount: the canvas is remounted per workflow / per snapshot
  * (`:key` in WorkflowTab), and a leaked `inFlow` handler would outrank the
@@ -859,23 +801,27 @@ function positionIssuePanel() {
  */
 const unregisterIssuesBack = registerBackHandler({
   id: 'workflow-issues',
-  canGoBack: () => panelActive.value && issuesOpen.value,
-  goBack: () => { issuesOpen.value = false },
+  canGoBack: () => panelActive.value && issuesExpanded.value,
+  goBack: () => { issuesExpanded.value = false },
   tier: 'inFlow',
 })
 
 async function toggleIssues() {
-  if (issuesOpen.value) {
-    issuesOpen.value = false
+  if (issuesExpanded.value) {
+    issuesExpanded.value = false
     return
   }
   await refreshIssues()
-  positionIssuePanel()
-  issuesOpen.value = true
+  if (issues.value.length === 0) {
+    // 没有问题时横幅根本不渲染（没什么可展开的），给一句 toast 作反馈。
+    toast.show(t('workflow.check.ok'), { type: 'success', icon: 'success', duration: 2000 })
+    return
+  }
+  issuesExpanded.value = true
 }
 
 function locateIssue(issue: CheckIssue) {
-  issuesOpen.value = false
+  issuesExpanded.value = false
   if (issue.nodeId) {
     selectedNodeId.value = issue.nodeId
     selectedEdgeId.value = null
@@ -906,18 +852,18 @@ async function save(): Promise<boolean> {
     workflowUsesInput.value = detail?.usesInput === true
     savedGraphSnapshot = saveableSnapshot()
     dirty.value = false
-    // 保存成功也可能带着问题（半成品能存）：以服务端返回的权威清单为准。
+    // 保存成功也可能带着问题（半成品能存）：以服务端返回的权威清单为准，
+    // 有问题就在横幅里展开，一眼看到还要改什么。
     issues.value = detail?.issues ?? []
     applyIssueMarks(issues.value)
+    if (issues.value.length > 0) issuesExpanded.value = true
     return true
   } catch (err) {
     const list = issuesFromError(err)
     appLog.w(TAG, 'save rejected', err)
     issues.value = list
     applyIssueMarks(list)
-    issuesOpen.value = true
-    await nextTick()
-    positionIssuePanel()
+    issuesExpanded.value = true
     return false
   } finally {
     saving.value = false
@@ -937,18 +883,14 @@ async function startRunNow() {
   if (starting.value) return
   await refreshIssues()
   if (!canRun.value) {
-    issuesOpen.value = true
-    await nextTick()
-    positionIssuePanel()
+    await showRunBlockedDialog()
     return
   }
   if (dirty.value && !(await save())) return
   // 保存后才拿到权威清单（本地检查漏了悬空边、变量引用这类问题）：
   // 半成品照样存下来了，但运行前要拦。
   if (!canRun.value) {
-    issuesOpen.value = true
-    await nextTick()
-    positionIssuePanel()
+    await showRunBlockedDialog()
     return
   }
   const input = await askWorkflowRunInput(workflowUsesInput.value)
@@ -1151,7 +1093,6 @@ defineExpose({ requestBack, confirmLeave })
           </button>
           <template v-if="!appOwned && !snapshotMode">
             <button
-              ref="checkBtn"
               type="button"
               data-action="workflow-check"
               :disabled="saving"
@@ -1176,6 +1117,7 @@ defineExpose({ requestBack, confirmLeave })
               type="button"
               class="is-primary"
               data-action="workflow-run"
+              :data-menu-label="t('workflow.canvas.run')"
               :disabled="saving"
               :title="runBlockedHint || t('workflow.canvas.run')"
               :aria-label="t('workflow.canvas.run')"
@@ -1195,18 +1137,43 @@ defineExpose({ requestBack, confirmLeave })
     </div>
 
     <div v-else class="wf-canvas-body" ref="bodyEl">
-      <!-- 半成品横幅：这条流程能保存、但不能运行。点它展开完整的问题清单。 -->
-      <button
+      <!-- 问题横幅：这条流程能保存、但不能运行。点一下在横幅内联展开清单
+           （可收缩），不另起浮层；点某一条跳到对应节点。 -->
+      <div
         v-if="!snapshotMode && issueCount > 0"
-        type="button"
         class="wf-pending-banner"
-        data-action="workflow-pending-banner"
-        @click="toggleIssues"
+        :class="{ 'is-expanded': issuesExpanded }"
+        data-role="workflow-pending-banner"
       >
-        <AlertTriangle :size="14" />
-        <span class="wf-pending-banner-text">{{ t('workflow.canvas.pendingBanner', { n: issueCount }) }} · {{ blockingIssues[0]?.message }}</span>
-        <span class="wf-pending-banner-link">{{ t('workflow.check.title') }}</span>
-      </button>
+        <button
+          type="button"
+          class="wf-pending-banner-head"
+          data-action="workflow-pending-banner"
+          :aria-expanded="issuesExpanded"
+          @click="toggleIssues"
+        >
+          <AlertTriangle :size="14" />
+          <span class="wf-pending-banner-text">{{ t('workflow.canvas.pendingBanner', { n: issueCount }) }} · {{ blockingIssues[0]?.message }}</span>
+          <!-- 展开 / 收起用箭头图标（跟运行总览里的折叠箭头同一套），文字只进悬停提示。 -->
+          <span class="wf-pending-banner-toggle" :title="issuesExpanded ? t('workflow.check.collapse') : t('workflow.check.title')" :aria-label="issuesExpanded ? t('workflow.check.collapse') : t('workflow.check.title')">
+            <ChevronUp v-if="issuesExpanded" :size="14" />
+            <ChevronDown v-else :size="14" />
+          </span>
+        </button>
+        <div v-if="issuesExpanded" class="wf-pending-issues" data-role="workflow-issues">
+          <button
+            v-for="(issue, i) in issues"
+            :key="i"
+            type="button"
+            class="wf-issue-item"
+            :data-kind="issue.kind || 'structure'"
+            @click="locateIssue(issue)"
+          >
+            <span class="wf-issue-badge" :data-kind="issue.kind || 'structure'">{{ issue.kind === 'config' ? t('workflow.check.config') : t('workflow.check.structure') }}</span>
+            <span class="wf-issue-msg">{{ issue.message }}</span>
+          </button>
+        </div>
+      </div>
       <WorkflowSnapshotPanel
         v-if="showSnapshots && !snapshotMode"
         :workflow-id="workflowId"
@@ -1365,15 +1332,6 @@ defineExpose({ requestBack, confirmLeave })
         </div>
       </div>
     </div>
-
-    <IssuePanel
-      :visible="issuesOpen"
-      :issues="issues"
-      :panel-top="issuePanelTop"
-      :panel-left="issuePanelLeft"
-      @close="issuesOpen = false"
-      @locate="locateIssue"
-    />
 
   </div>
 </template>
@@ -1576,28 +1534,45 @@ defineExpose({ requestBack, confirmLeave })
   position: relative;
 }
 
-/* 半成品横幅：贴在画布顶部居中，浮在画布之上，不挤占画布宽度。 */
+/* 问题横幅：贴在画布顶部居中，浮在画布之上，不挤占画布宽度。
+   收起时是一颗胶囊（只写「还不能运行 · N 个问题待处理 · 第一条」）；
+   点一下就地展开完整清单，再点收起——不另起浮层。 */
 .wf-pending-banner {
   position: absolute;
   top: var(--space-2);
   left: 50%;
   transform: translateX(-50%);
   z-index: 5;
-  display: inline-flex;
-  align-items: center;
-  gap: calc(6 * var(--dp));
+  display: flex;
+  flex-direction: column;
   max-width: calc(100% - 2 * var(--space-4));
-  padding: calc(5 * var(--dp)) var(--space-3);
   border: 1px solid color-mix(in srgb, var(--color-warning, #e08a00) 45%, var(--border-color));
   border-radius: var(--radius-full, 999px);
   background: color-mix(in srgb, var(--color-warning, #e08a00) 12%, var(--bg-secondary));
   color: var(--text-primary);
   font-size: var(--font-size-xs);
-  cursor: pointer;
   box-shadow: var(--shadow-sm);
+  overflow: hidden;
 }
 
-.wf-pending-banner > svg {
+.wf-pending-banner.is-expanded {
+  border-radius: var(--radius-md);
+}
+
+.wf-pending-banner-head {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--dp));
+  min-width: 0;
+  padding: calc(5 * var(--dp)) var(--space-3);
+  border: none;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  cursor: pointer;
+}
+
+.wf-pending-banner-head > svg {
   flex: none;
   color: var(--color-warning, #e08a00);
 }
@@ -1609,10 +1584,59 @@ defineExpose({ requestBack, confirmLeave })
   white-space: nowrap;
 }
 
-.wf-pending-banner-link {
+.wf-pending-banner-toggle {
   flex: none;
+  display: inline-flex;
+  align-items: center;
   color: var(--color-warning, #e08a00);
-  text-decoration: underline;
+}
+
+/* 展开的清单：横幅自己的下半截，行内滚动，最多占半屏高。 */
+.wf-pending-issues {
+  max-height: 40vh;
+  overflow-y: auto;
+  border-top: 1px solid color-mix(in srgb, var(--color-warning, #e08a00) 25%, var(--border-color));
+  padding: var(--space-1) 0;
+  background: var(--bg-secondary);
+}
+
+.wf-issue-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  width: 100%;
+  border: none;
+  background: none;
+  text-align: left;
+  padding: var(--space-1) var(--space-3);
+  cursor: pointer;
+  color: var(--text-primary);
+  font-size: var(--font-size-xs);
+}
+
+.wf-issue-item:hover {
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+
+.wf-issue-badge {
+  flex: none;
+  font-size: calc(9 * var(--dp));
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  color: var(--text-muted);
+}
+
+.wf-issue-item[data-kind='structure'] .wf-issue-badge {
+  color: var(--color-danger, #d33);
+}
+
+.wf-issue-item[data-kind='config'] .wf-issue-badge {
+  color: var(--color-warning, #e08a00);
+}
+
+.wf-issue-msg {
+  line-height: 1.4;
 }
 
 .wf-vueflow-host {
