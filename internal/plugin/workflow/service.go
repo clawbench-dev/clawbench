@@ -290,8 +290,8 @@ func startRun(run *Run, alreadyRunning bool) {
 	engineRegistry.runs[run.ID] = h
 	engineRegistry.Unlock()
 
-	// 写「运行开始」与用户输入，标 running。人工放行 / 打回后重新进调度时
-	// 再写一遍「运行开始」只会刷屏，所以只在首次启动（还没写过输入）时写。
+	// 标 running。运行会话（主会话）是壳，不写「运行开始」与用户输入那些行；
+	// 输入只存 workflow_runs.input，标题按它起名（与单聊首条消息同一套）。
 	// 状态闸门必须走在前面：从「调用方决定启动」到「协程真的起来」之间，用户
 	// 可能已经点了取消 / 暂停（CancelRun / PauseRun 看到 registry 里还没有句柄，
 	// 会走「没有调度协程」那条分支把状态落成 cancelled / paused）。这里把状态
@@ -317,13 +317,10 @@ func startRun(run *Run, alreadyRunning bool) {
 	run.Status = running
 	rememberRunUnattended(run.ID, run.Unattended)
 
-	if !emitInputOnce(run) {
-		if strings.TrimSpace(run.Input) == "" {
-			emitSystem(runProjectPath(run), run.SessionID, "运行开始")
-		} else {
-			emitSystem(runProjectPath(run), run.SessionID, fmt.Sprintf("运行开始 · 输入「%s」", clipText(run.Input, 200)))
-			emitUser(runProjectPath(run), run.SessionID, run.Input)
-		}
+	// 运行会话（主会话）只是壳：不写任何聊天记录。标题按用户填的输入起（与单聊
+	// 首条消息同一套：本地先按输入文字起，AI 改名再覆盖；已经起过就不再改）。
+	if strings.TrimSpace(run.Input) != "" {
+		service.AutoTitleFromText(run.SessionID, run.Input)
 	}
 	stopWaitTimeout(run.ID)
 	resumeClock(run)
@@ -353,21 +350,6 @@ func resetClock(run *Run) {
 	run.State.ActiveSec = 0
 	run.State.WaitStartedAt = ""
 	run.State.ActiveStartedAt = clockNow().UTC().Format(time.RFC3339)
-}
-
-// emitInputOnce 报告本次运行的输入是否已经写过（写过的返回 true）。
-//
-// 用账本而不是内存标记：进程重启后「继续」也不能重复写一遍输入。
-func emitInputOnce(run *Run) bool {
-	run.State.ensure()
-	if run.State.InputEmitted {
-		return true
-	}
-	run.State.InputEmitted = true
-	if err := updateRun(run.ID, runUpdate{State: &run.State}); err != nil {
-		slog.Warn("workflow: persist input-emitted flag failed", "run", run.ID, "err", err)
-	}
-	return false
 }
 
 // executeRun 是调度协程主体。
@@ -417,7 +399,6 @@ func executeRun(ctx context.Context, run *Run, cmds chan runCommand) { //nolint:
 		markRunningNodesPaused(run.ID, nodeReason)
 		run.Status = RunPaused
 		e.persistProgress(run, &run.State)
-		e.streamRunEnd(run, "运行已暂停")
 		stopWaitTimeout(run.ID)
 		finishPausedRun(run, res.waitReason, "")
 		return
@@ -433,20 +414,9 @@ func executeRun(ctx context.Context, run *Run, cmds chan runCommand) { //nolint:
 
 	e.persistProgress(run, &run.State)
 	switch res.status {
-	case RunCancelled:
-		e.streamRunEnd(run, "运行已取消")
-	case RunSucceeded:
-		e.streamRunEnd(run, fmt.Sprintf("运行完成 · %d 个节点执行 · %d 步跳过",
-			run.DoneNodes-run.SkippedNodes, run.SkippedNodes))
 	case RunPaused:
 		// 已暂停不是终态：等你处理 / 等你继续，不结束、不发 done。
-		reason := res.errMsg
-		if reason == "" {
-			e.streamRunEnd(run, "运行已暂停 · 已暂停，等你处理")
-		} else {
-			e.streamRunEnd(run, "运行已暂停 · "+pauseReasonMessage(reason))
-		}
-		finishPausedRun(run, res.waitReason, reason)
+		finishPausedRun(run, res.waitReason, res.errMsg)
 		return
 	}
 	stopWaitTimeout(run.ID)
@@ -549,7 +519,6 @@ func CancelRun(runID string) error {
 		}
 		if ok {
 			markRunningNodesPaused(run.ID, reasonCancelled)
-			emitSystem(runProjectPath(run), run.SessionID, "运行已取消")
 			emitRunDone(run.SessionID)
 			notifyTaskSettled(run, runResult{status: RunCancelled})
 		}
@@ -579,7 +548,6 @@ func CancelRun(runID string) error {
 	}
 	if ok {
 		markRunningNodesPaused(run.ID, reasonCancelled)
-		emitSystem(runProjectPath(run), run.SessionID, "运行已取消")
 		emitRunDone(run.SessionID)
 		notifyTaskSettled(run, runResult{status: RunCancelled})
 	}
@@ -655,11 +623,6 @@ func SetRunUnattended(runID string, on bool) error {
 	// 内存里的现取值同步改掉：正在跑的调度协程每次判断都现取它（见
 	// currentRunUnattended），「运行中切模式立即生效」靠的就是这一步。
 	setRunUnattendedMemory(runID, on)
-	if on {
-		emitSystem(runProjectPath(run), run.SessionID, "已打开无人值守：审批自动通过、不再提问、交接卡自动提交")
-	} else {
-		emitSystem(runProjectPath(run), run.SessionID, "已关闭无人值守：开着「交接前问我」的步骤会停下来等你点「提交到下一步」")
-	}
 	return nil
 }
 
@@ -712,7 +675,6 @@ func PauseRun(runID string) error {
 	}
 	// 没有调度协程（例如刚重启）：只把 running 的节点落 paused（原因保留）。
 	markRunningNodesPaused(run.ID, reasonStoppedByUser)
-	emitSystem(runProjectPath(run), run.SessionID, "运行已暂停")
 	return nil
 }
 
@@ -1015,8 +977,6 @@ func AnswerQuestion(runID, nodeID, answer string) (*Run, error) { //nolint:gocyc
 	}
 	if row, _ := latestNodeWithSession(runID, nodeID); row != nil && row.SessionID != "" {
 		emitNodeUser(runProjectPath(run), run.SessionID, row.SessionID, answer)
-	} else {
-		emitUser(runProjectPath(run), run.SessionID, answer)
 	}
 	// 把节点当前轮标记回 pending，人工补充进下一轮提示词；下一轮用短提示词续原会话。
 	// 节点这一轮交出过交接卡 → 用户是在对交接内容提意见（"chat"）；否则是回答提问。
@@ -1294,20 +1254,9 @@ func submitHandoffPaused(run *Run, nodeID string, n Node, content string, routes
 	if end {
 		// 终态 / 暂停：直接落库并广播（与 executeRun 的收尾一致）。
 		e.persistProgress(run, state)
-		switch res.status {
-		case RunSucceeded:
-			e.streamRunEnd(run, fmt.Sprintf("运行完成 · %d 个节点执行 · %d 步跳过",
-				run.DoneNodes-run.SkippedNodes, run.SkippedNodes))
-		case RunPaused:
-			reason := res.errMsg
-			if reason == "" {
-				reason = "已暂停，等你处理"
-			}
-			e.streamRunEnd(run, "运行已暂停 · "+pauseReasonMessage(reason))
+		if res.status == RunPaused {
 			finishPausedRun(run, res.waitReason, res.errMsg)
 			return ""
-		default:
-			e.streamRunEnd(run, "运行已取消")
 		}
 		stopWaitTimeout(run.ID)
 		finishEngineRun(run, res)
@@ -1406,7 +1355,6 @@ func ResumeNode(runID, nodeID, execID string) error {
 	run.Error = ""
 	run.FinishedAt = ""
 	stopWaitTimeout(run.ID)
-	emitSystem(runProjectPath(run), run.SessionID, fmt.Sprintf("继续「%s」", nodeByName(run.Snapshot, nodeID)))
 	startRun(run, true)
 	return nil
 }
@@ -1524,7 +1472,6 @@ func StartHandoff(runID, nodeID, execID string) error { //nolint:gocyclo // 一�
 				// 提交被拒（运行状态已经变了等）：这不是这一轮的暂停原因，不能写进
 				// error 列——那会把原来那句暂停原因冲掉，界面就把它当成「为什么
 				// 暂停」显示。只留一句系统说明，原暂停原因保持不动。
-				emitSystem(runProjectPath(run), run.SessionID, "没能提交交接卡："+reason)
 				return nil
 			}
 			return nil

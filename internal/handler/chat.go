@@ -249,9 +249,9 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 
 		totalCount := 0
 		// 工作流运行会话是**跨会话聚合**的：一次节点执行 = 一条普通会话，它的
-		// 消息写在节点会话自己身上，运行会话只放跨节点的东西（系统行、确认卡、
-		// 运行级提问）。总览屏要看的是这一整轮发生过什么，所以这里合并读运行
-		// 会话 + 该运行下所有节点会话（排序仍按 id，见 workflow_run_history.go）。
+		// 消息写在节点会话自己身上；运行会话（主会话）只是壳，自己没有任何聊天
+		// 记录。所以这里只合并读该运行下所有节点会话（排序仍按 id，见
+		// workflow_run_history.go）。
 		var messages []model.ChatMessage
 		var err error
 		if service.IsWorkflowRunSessionWithHistory(sessionID) {
@@ -264,9 +264,7 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 			// table is the authority. Fill it into the response.
 			// 聚合视图里每条消息来自不同会话，结算状态要按它自己那条会话查。
 			if service.IsWorkflowRunSessionWithHistory(sessionID) {
-				for _, sid := range service.WorkflowRunAggregateSessionIDs(sessionID) {
-					messages = cardsettle.AnnotateCardStates(sid, messages)
-				}
+				messages = cardsettle.AnnotateCardStatesBySession(sessionID, messages)
 			} else {
 				messages = cardsettle.AnnotateCardStates(sessionID, messages)
 			}

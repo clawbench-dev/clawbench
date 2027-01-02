@@ -1,0 +1,757 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="github-light" data-theme-base="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>工作流运行：概览头部重新设计 + 节点页只显示自己那条轴（示意；已复盘改回：概览保留执行时间轴）</title>
+<style>
+  /* ── 设计 token：照 web/css/variables.css 的 github-light 主题 ── */
+  :root {
+    --dp: calc(1rem / 15);
+    --space-1: calc(2 * var(--dp));
+    --space-2: calc(4 * var(--dp));
+    --space-3: calc(6 * var(--dp));
+    --space-4: calc(8 * var(--dp));
+    --space-5: calc(10 * var(--dp));
+    --space-6: calc(12 * var(--dp));
+    --space-7: calc(16 * var(--dp));
+    --space-8: calc(20 * var(--dp));
+    --radius-xs: calc(3 * var(--dp));
+    --radius-sm: calc(6 * var(--dp));
+    --radius-md: calc(10 * var(--dp));
+    --radius-lg: calc(14 * var(--dp));
+    --radius-full: 999px;
+    --font-size-2xs: calc(10 * var(--dp));
+    --font-size-xs: calc(11 * var(--dp));
+    --font-size-sm: calc(12 * var(--dp));
+    --font-size-md: calc(13 * var(--dp));
+    --font-size-lg: calc(15 * var(--dp));
+    --font-weight-medium: 500;
+    --font-weight-semibold: 600;
+    --line-height-snug: 1.45;
+    --chat-content-max-width: calc(900 * var(--dp));
+    --chat-content-inset: max(0px, (100% - var(--chat-content-max-width)) / 2);
+    --duration-base: 0.15s;
+
+    --bg-primary: #ffffff;
+    --bg-secondary: #f8f9fa;
+    --bg-tertiary: #e9ecef;
+    --bg-elevated: #ffffff;
+    --bg-hover: rgba(0,0,0,0.04);
+    --text-primary: #212529;
+    --text-secondary: #495057;
+    --text-muted: #6c757d;
+    --text-hint: #9aa4af;
+    --border-color: #dee2e6;
+    --border-strong: #6c757d;
+    --accent-color: #4a90d9;
+    --user-msg-color: #5b8fbf;
+    --color-success: #16a34a;
+    --color-warning: #a16207;
+    --color-danger: #dc2626;
+    --shadow-sm: 0 1px 3px rgba(0,0,0,0.08);
+    font-size: 15px;
+  }
+  [data-theme-base="dark"] {
+    --bg-primary: #0d1117;
+    --bg-secondary: #161b22;
+    --bg-tertiary: #21262d;
+    --bg-elevated: #21262d;
+    --bg-hover: rgba(255,255,255,0.05);
+    --text-primary: #c9d1d9;
+    --text-secondary: #8b949e;
+    --text-muted: #6e7681;
+    --text-hint: #59626d;
+    --border-color: #30363d;
+    --border-strong: #8b949e;
+    --accent-color: #58a6ff;
+    --user-msg-color: #3a6288;
+    --color-success: #3fb950;
+    --color-warning: #e3b341;
+    --color-danger: #f85149;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px 16px 48px;
+    background: #f1f3f5; color: var(--text-primary);
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  [data-theme-base="dark"] body { background: #010409; }
+  main { max-width: 1040px; margin: 0 auto; }
+  h1 { font-size: 19px; margin: 0 0 6px; }
+  .sub { color: var(--text-muted); font-size: 13px; margin: 0 0 20px; }
+
+  .board {
+    background: var(--bg-primary); border: 1px solid var(--border-color);
+    border-radius: var(--radius-md); overflow: hidden; margin-bottom: 22px;
+    box-shadow: var(--shadow-sm);
+  }
+  .board-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding: 10px 16px 8px; border-bottom: 1px solid var(--border-color); }
+  .board-title b { font-size: 14px; }
+  .board-title span { color: var(--text-muted); font-size: 12.5px; }
+  .tag { display: inline-block; font-size: 11px; border-radius: 999px; padding: 1px 8px; background: var(--bg-secondary); color: var(--text-muted); border: 1px solid var(--border-color); }
+  .tag.accent { color: var(--accent-color); border-color: var(--accent-color); }
+  .tag.warn { color: var(--color-warning); border-color: var(--color-warning); }
+  .why { padding: 10px 16px 12px; font-size: 12.5px; color: var(--text-muted); border-top: 1px solid var(--border-color); }
+  .why b { color: var(--text-primary); font-weight: 500; }
+
+  /* ══════════════════════════════════════════════════════════
+     头部：照 WorkflowStageHeader.vue 的真实样式
+     ══════════════════════════════════════════════════════════ */
+  .wf-stage-head {
+    position: sticky; top: 0; z-index: 4; flex: none;
+    display: flex; flex-direction: column; gap: var(--space-3);
+    padding: var(--space-3) var(--space-6) var(--space-4);
+    background: var(--bg-primary);
+    border-bottom: 1px solid var(--border-color);
+    min-width: 0;
+  }
+  .wf-stage-nav { display: flex; align-items: center; gap: var(--space-5); min-width: 0; }
+  .wf-stage-back {
+    flex: none; display: inline-flex; align-items: center; justify-content: center;
+    width: calc(24 * var(--dp)); height: calc(24 * var(--dp));
+    padding: 0; border: 1px solid var(--border-color); border-radius: var(--radius-full);
+    background: var(--bg-primary); color: var(--text-secondary); cursor: pointer;
+  }
+  .wf-stage-stepper { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .wf-stage-stepper::-webkit-scrollbar { display: none; }
+  .wf-stage-track { display: flex; align-items: center; width: max-content; min-width: 100%; min-height: calc(28 * var(--dp)); }
+  .wf-stage-col { flex: none; display: flex; align-items: center; gap: var(--space-1); padding: 0 2px; }
+  /* 相邻两列之间一小段连线 */
+  .wf-stage-col + .wf-stage-col::before {
+    content: ''; width: calc(14 * var(--dp)); height: 1px; margin-right: 2px;
+    background: var(--border-strong); flex: none;
+  }
+  .wf-stage-chip {
+    display: inline-flex; align-items: center; gap: var(--space-2);
+    height: calc(22 * var(--dp)); padding: 0 var(--space-4);
+    border: 1px solid transparent; border-radius: var(--radius-full);
+    background: transparent; color: var(--text-muted);
+    font: inherit; font-size: var(--font-size-sm); white-space: nowrap;
+  }
+  button.wf-stage-chip { cursor: pointer; }
+  button.wf-stage-chip:hover { background: var(--bg-hover); }
+  .wf-stage-dot { flex: none; width: calc(6 * var(--dp)); height: calc(6 * var(--dp)); border-radius: 50%; background: var(--border-strong); }
+  .wf-stage-chip[data-status="succeeded"] { color: var(--text-primary); }
+  .wf-stage-chip[data-status="succeeded"] .wf-stage-dot { background: var(--color-success); }
+  .wf-stage-chip[data-status="paused"] { color: var(--color-warning); }
+  .wf-stage-chip[data-status="paused"] .wf-stage-dot { background: var(--color-warning); }
+  .wf-stage-chip[data-status="pending"] { opacity: 0.55; }
+  .wf-stage-chip[data-status="pending"] .wf-stage-dot { background: transparent; border: 1px solid var(--border-strong); }
+  .wf-stage-chip[data-status="skipped"] { opacity: 0.55; }
+  .wf-stage-chip[data-status="skipped"] .wf-stage-chip-name { text-decoration: line-through; }
+  .wf-stage-chip[data-status="skipped"] .wf-stage-dot { background: transparent; border: 1px solid var(--border-strong); }
+  .wf-stage-chip[data-status="running"],
+  .wf-stage-chip[data-status="paused"] {
+    color: var(--color-warning); font-weight: var(--font-weight-medium);
+    background: color-mix(in srgb, var(--color-warning) 12%, var(--bg-primary));
+  }
+  .wf-stage-chip[data-status="running"] .wf-stage-dot,
+  .wf-stage-chip[data-status="paused"] .wf-stage-dot { background: var(--color-warning); }
+  .wf-stage-chip[data-status="running"] { animation: wf-stage-breathe 1.6s ease-in-out infinite; }
+  @keyframes wf-stage-breathe {
+    0%, 100% { background-color: color-mix(in srgb, var(--color-warning) 12%, var(--bg-primary)); border-color: transparent; }
+    50% { background-color: color-mix(in srgb, var(--color-warning) 32%, var(--bg-primary)); border-color: color-mix(in srgb, var(--color-warning) 60%, transparent); }
+  }
+  .wf-stage-chip.is-viewed { outline: 1.5px solid var(--accent-color); outline-offset: 0; }
+  .wf-stage-tag {
+    font-size: var(--font-size-2xs); font-weight: normal; padding: 0 var(--space-2);
+    line-height: calc(14 * var(--dp)); border: 1px solid var(--border-strong);
+    border-radius: var(--radius-full); color: var(--text-muted);
+  }
+  .wf-stage-loop {
+    display: inline-flex; align-items: center; gap: var(--space-2); flex: none;
+    padding: 0 var(--space-3); font-size: var(--font-size-xs); color: var(--text-muted); white-space: nowrap;
+  }
+  .wf-stage-loop-arrow { color: var(--accent-color); }
+
+  /* 流程快照胶囊（概览视图才有，靠右） */
+  .wf-stage-snapshot {
+    flex: none; display: inline-flex; align-items: center; gap: var(--space-2);
+    height: calc(28 * var(--dp)); padding: 0 var(--space-4);
+    border: 1px solid var(--border-color); border-radius: var(--radius-full);
+    background: var(--bg-primary); color: var(--text-secondary);
+    font: inherit; font-size: var(--font-size-sm); white-space: nowrap; cursor: pointer;
+  }
+  .wf-stage-snapshot:hover { color: var(--text-primary); border-color: var(--text-muted); }
+  .wf-stage-snapshot svg { width: 12px; height: 12px; }
+
+  /* 命令组（节点视图的本步动作），靠右 */
+  .wf-stage-commands { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-3); }
+  .fbtn {
+    display: inline-flex; align-items: center; justify-content: center; gap: var(--space-3);
+    height: calc(24 * var(--dp)); padding: 0 var(--space-5);
+    border-radius: var(--radius-sm);
+    border: 1px solid color-mix(in srgb, var(--text-secondary) 40%, transparent);
+    background: var(--bg-tertiary); color: var(--text-secondary);
+    font: inherit; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium);
+    white-space: nowrap; cursor: pointer;
+  }
+  .fbtn-primary { background: var(--accent-color); border-color: color-mix(in srgb, var(--accent-color) 72%, black); color: #fff; }
+  .fbtn-danger { background: color-mix(in srgb, #ef4444 10%, var(--bg-tertiary)); border-color: color-mix(in srgb, #ef4444 55%, #b91c1c); color: #b91c1c; }
+  .fbtn-warn { background: color-mix(in srgb, #ca8a04 15%, var(--bg-tertiary)); border-color: color-mix(in srgb, #ca8a04 55%, #b45309); color: #a16207; }
+  [data-theme-base="dark"] .fbtn-danger { color: #fca5a5; }
+  [data-theme-base="dark"] .fbtn-warn { color: #fbbf24; }
+  .fbtn--lg { height: calc(28 * var(--dp)); padding: 0 var(--space-6); font-size: var(--font-size-md); }
+
+  /* 第二行：整条运行的状态（只有概览视图有） */
+  .wf-stage-status { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: var(--font-size-xs); color: var(--text-secondary); min-width: 0; }
+  .wf-run-dot { width: calc(7 * var(--dp)); height: calc(7 * var(--dp)); border-radius: 50%; background: var(--text-muted); flex: none; }
+  .wf-stage-status[data-tone="running"] .wf-run-dot,
+  .wf-stage-status[data-tone="waiting"] .wf-run-dot { background: var(--color-warning); }
+  .wf-stage-status[data-tone="ok"] .wf-run-dot { background: var(--color-success); }
+  .wf-run-status-text { font-weight: var(--font-weight-medium); color: var(--text-primary); }
+  .wf-stage-status[data-tone="running"] .wf-run-status-text,
+  .wf-stage-status[data-tone="waiting"] .wf-run-status-text { color: var(--color-warning); }
+  .wf-stage-status[data-tone="ok"] .wf-run-status-text { color: var(--color-success); }
+  .wf-run-meta { white-space: nowrap; }
+
+  /* 提示横幅 */
+  .wf-stage-hint { display: flex; align-items: center; gap: var(--space-3); font-size: var(--font-size-sm); color: var(--text-muted); }
+  .wf-stage-hint-banner {
+    flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: var(--space-2);
+    padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm);
+    background: var(--bg-secondary); color: var(--text-secondary); line-height: 1.5;
+  }
+  .wf-stage-hint-icon { flex-shrink: 0; margin-top: 2px; color: var(--accent-color); }
+  .wf-stage-hint[data-tone="waiting"] .wf-stage-hint-banner {
+    background: color-mix(in srgb, var(--color-warning) 10%, var(--bg-primary)); color: var(--text-primary);
+  }
+  .wf-stage-hint[data-tone="waiting"] .wf-stage-hint-icon { color: var(--color-warning); }
+
+  /* ══════════════════════════════════════════════════════════
+     新增：概览头部（删掉阶段条之后重新设计）
+     没有阶段条了，头部只讲「这次运行现在怎么样」：
+     一行状态 + 计数，右端流程快照胶囊；下面一条分段进度。
+     ══════════════════════════════════════════════════════════ */
+  .wf-ov-head {
+    flex: none;
+    display: flex; flex-direction: column; gap: var(--space-4);
+    padding: var(--space-5) var(--space-6) var(--space-5);
+    background: var(--bg-primary);
+    border-bottom: 1px solid var(--border-color);
+    min-width: 0;
+  }
+  .wf-ov-line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); min-width: 0; }
+  .wf-ov-line .wf-run-status-text { font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); }
+  .wf-ov-line .wf-run-meta { font-size: var(--font-size-xs); color: var(--text-secondary); }
+  /* 右端那颗流程快照胶囊复用 .wf-stage-snapshot，靠右 */
+  .wf-ov-line .wf-stage-snapshot { margin-left: auto; }
+  /* 分段进度：一段 = 一类状态，宽度按节点数占比；段间留 2dp 缝 */
+  .wf-ov-progress {
+    display: flex; align-items: center; gap: var(--space-1);
+    height: calc(4 * var(--dp)); border-radius: var(--radius-full);
+    background: var(--bg-tertiary); overflow: hidden;
+  }
+  .wf-ov-seg { height: 100%; border-radius: var(--radius-full); flex: none; }
+  .wf-ov-seg.is-ok { background: var(--color-success); }
+  .wf-ov-seg.is-skipped { background: var(--border-strong); }
+  .wf-ov-seg.is-paused { background: var(--color-warning); }
+  .wf-ov-seg.is-running {
+    background: color-mix(in srgb, var(--color-warning) 70%, transparent);
+    animation: wf-ov-pulse 1.4s ease-in-out infinite;
+  }
+  .wf-ov-seg.is-pending { background: transparent; }
+  @keyframes wf-ov-pulse { 50% { opacity: 0.35; } }
+  .wf-ov-progress-row { display: flex; align-items: center; gap: var(--space-3); }
+  .wf-ov-progress { flex: 1; min-width: 0; }
+  .wf-ov-count {
+    flex: none; font-size: var(--font-size-xs); color: var(--text-muted);
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  /* 状态色（复用 .wf-stage-status 那套 tone 口径） */
+  .wf-ov-head[data-tone="running"] .wf-run-status-text,
+  .wf-ov-head[data-tone="waiting"] .wf-run-status-text { color: var(--color-warning); }
+  .wf-ov-head[data-tone="ok"] .wf-run-status-text { color: var(--color-success); }
+  .wf-ov-head[data-tone="running"] .wf-run-dot,
+  .wf-ov-head[data-tone="waiting"] .wf-run-dot { background: var(--color-warning); }
+  .wf-ov-head[data-tone="waiting"] .wf-run-dot { animation: wf-pulse 1.2s ease-in-out infinite; }
+  .wf-ov-head[data-tone="ok"] .wf-run-dot { background: var(--color-success); }
+  @keyframes wf-pulse { 50% { opacity: 0.35; } }
+  .wf-ov-head .wf-stage-hint { padding: 0; }
+
+  /* ══════════════════════════════════════════════════════════
+     新增：节点视图的「自己那条轴」
+     ══════════════════════════════════════════════════════════ */
+  /* 未知下游：一段虚线往右渐隐 + 末尾两个淡字「待定」（同阶段条一格高 22dp） */
+  .wf-chain-unknown {
+    flex: none; display: inline-flex; align-items: center;
+    height: calc(22 * var(--dp));
+    color: var(--text-muted); font-size: var(--font-size-sm); white-space: nowrap;
+    opacity: 0.85;
+  }
+  /* 折叠起来的中间段：「… 还有 N 个」，可点展开 */
+  .wf-chain-fold {
+    flex: none; display: inline-flex; align-items: center; gap: var(--space-2);
+    height: calc(22 * var(--dp)); padding: 0 var(--space-4);
+    border-radius: var(--radius-full); background: var(--bg-secondary);
+    color: var(--text-muted); font-size: var(--font-size-sm); white-space: nowrap;
+  }
+  /* 未知下游前面那一小段：虚线往右渐隐（mask），像路在往前延伸但看不见了 */
+  .wf-chain-dash {
+    flex: none; width: calc(34 * var(--dp)); height: 1px; margin-right: var(--space-2);
+    background: repeating-linear-gradient(to right, var(--border-strong) 0 4px, transparent 4px 8px);
+    -webkit-mask-image: linear-gradient(to right, #000 0%, transparent 100%);
+    mask-image: linear-gradient(to right, #000 0%, transparent 100%);
+  }
+  /* 已确定但还没轮到的那一段：实线但用弱色（区分「走了」和「还没走」） */
+  .wf-chain-line {
+    flex: none; width: calc(14 * var(--dp)); height: 1px; margin-right: 2px;
+    background: var(--border-strong); flex: none;
+  }
+
+  /* ══════════════════════════════════════════════════════════
+     内容：照 ChatMessageList / ChatMessageItem 的真实样式
+     ══════════════════════════════════════════════════════════ */
+  .chat-messages {
+    padding: var(--space-6) max(0px, var(--chat-content-inset)) var(--space-6) var(--chat-content-inset);
+    display: flex; flex-direction: column; min-height: 0; overflow-y: auto;
+  }
+  .chat-messages-list { display: flex; flex-direction: column; gap: var(--space-8); }
+  .chat-message { display: flex; flex-direction: column; font-size: var(--font-size-md); line-height: var(--line-height-snug); min-width: 0; }
+  .msg-speaker { display: flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-4) var(--space-2); font-size: var(--font-size-lg); color: var(--text-secondary); }
+  .msg-speaker-name { font-weight: var(--font-weight-semibold); color: var(--text-primary); }
+  .msg-card { padding: var(--space-4) var(--space-6); min-width: 0; max-width: 100%; }
+  .chat-message.assistant .msg-card { background: var(--bg-tertiary); border-radius: var(--radius-lg); }
+  .chat-message.user .msg-card { background: var(--user-msg-color); border-radius: calc(20 * var(--dp)) calc(20 * var(--dp)) 0 calc(20 * var(--dp)); margin-right: var(--space-5); max-width: calc(100% - calc(20 * var(--dp))); color: #fff; }
+  .chat-message.user { align-items: flex-end; }
+  .chat-system-row { font-size: var(--font-size-xs); color: var(--text-muted); text-align: center; padding: var(--space-2) 0; }
+  .streaming-caret { display: inline-block; width: 6px; height: 12px; margin-left: 2px; background: var(--text-muted); vertical-align: text-bottom; animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  /* 节点视图的输入栏（照 ChatInputBar 的岛形外壳，只画示意） */
+  .composer { padding: var(--space-3) var(--space-4) var(--space-4); border-top: 1px solid var(--border-color); background: var(--bg-primary); }
+  .composer-box {
+    display: flex; align-items: center; gap: var(--space-3);
+    border: 1px solid var(--border-color); border-radius: var(--radius-md);
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-5);
+    color: var(--text-muted); font-size: var(--font-size-md);
+  }
+  .composer-send {
+    margin-left: auto; width: calc(26 * var(--dp)); height: calc(26 * var(--dp));
+    border-radius: 50%; background: var(--accent-color); color: #fff;
+    display: grid; place-items: center; font-size: 12px; flex: none;
+  }
+
+  /* ══════════════════════════════════════════════════════════
+     底栏：照 WorkflowRunFooter.vue 的真实样式
+     ══════════════════════════════════════════════════════════ */
+  .wf-run-footer {
+    display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between;
+    gap: var(--space-3); flex: none;
+    padding: var(--space-3) var(--space-4);
+    border-top: 1px solid var(--border-color);
+    background: var(--bg-primary); overflow: hidden;
+  }
+  .wf-run-footer-left { display: inline-flex; align-items: center; gap: var(--space-2); flex: none; min-width: 0; }
+  .wf-run-footer-cmds { display: inline-flex; align-items: center; gap: var(--space-3); flex: none; margin-left: auto; }
+  /* SessionListPill 的 lg 档（中性款：文字色混进底色） */
+  .chat-primary-pill--lg {
+    display: inline-flex; align-items: center; gap: var(--space-3);
+    height: calc(28 * var(--dp)); padding: 0 var(--space-6);
+    border: none; border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+    color: var(--text-primary);
+    font: inherit; font-size: var(--font-size-md); font-weight: var(--font-weight-semibold);
+    cursor: pointer;
+  }
+  .chat-primary-pill--lg svg { width: 12px; height: 12px; }
+  .wf-run-footer-mode.is-on {
+    background: color-mix(in srgb, #ca8a04 15%, var(--bg-tertiary));
+    border-color: color-mix(in srgb, #ca8a04 55%, #b45309);
+    color: #a16207;
+  }
+  [data-theme-base="dark"] .wf-run-footer-mode.is-on { color: #fbbf24; }
+</style>
+</head>
+<body>
+<main>
+  <h1>工作流运行：概览不要时间轴，节点页只显示「自己那条轴」</h1>
+  <p class="sub">同一张图：起草 →（评审·论据 / 评审·文风）→ 论据再分（事实核查 / 引用核查）、文风再分（错别字 / 语气）→ 汇总。<br>样式照当前组件（WorkflowStageHeader / ChatMessageList / WorkflowRunFooter）的真实 CSS，只画新增的「自己那条轴」。</p>
+
+  <!-- ① 概览 · 运行中 -->
+  <section class="board">
+    <div class="board-title">
+      <b>① 概览 · 运行中</b>
+      <span>阶段条也一起删掉：概览头部重新设计成「状态 + 进度 + 快照」</span>
+      <span class="tag accent">删 RunStructure + 阶段条</span>
+    </div>
+    <div class="wf-ov-head" data-role="workflow-run-header" data-tone="running">
+      <div class="wf-ov-line">
+        <span class="wf-run-dot"></span>
+        <span class="wf-run-status-text">运行中</span>
+        <span class="wf-run-meta">· 第 1 轮</span>
+        <button type="button" class="wf-stage-snapshot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>流程快照</button>
+      </div>
+      <div class="wf-ov-progress-row">
+        <div class="wf-ov-progress" aria-hidden="true">
+          <span class="wf-ov-seg is-ok" style="width:16.6%"></span>
+          <span class="wf-ov-seg is-running" style="width:16.6%"></span>
+          <span class="wf-ov-seg is-pending" style="width:66.8%"></span>
+        </div>
+        <span class="wf-ov-count">已完成 1 / 6 节点</span>
+      </div>
+    </div>
+    <div class="chat-messages">
+      <div class="chat-messages-list">
+        <div class="chat-system-row">— 起草 已完成，交接到 评审·论据、评审·文风 —</div>
+        <div class="chat-message assistant">
+          <div class="msg-speaker"><span class="msg-speaker-name">起草</span></div>
+          <div class="msg-card">本周接口联调已完成，下面两条评审线并行推进。</div>
+        </div>
+        <div class="chat-message assistant">
+          <div class="msg-speaker"><span class="msg-speaker-name">评审·论据</span></div>
+          <div class="msg-card">论据 3 条里第 2 条缺少出处，建议补<span class="streaming-caret"></span></div>
+        </div>
+        <div class="chat-message assistant">
+          <div class="msg-speaker"><span class="msg-speaker-name">评审·文风</span></div>
+          <div class="msg-card">第二段偏口语，建议改成书面语<span class="streaming-caret"></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="wf-run-footer" data-role="workflow-run-footer">
+      <div class="wf-run-footer-left">
+        <button type="button" class="chat-primary-pill--lg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>会话列表</button>
+      </div>
+      <div class="wf-run-footer-cmds">
+        <button type="button" class="fbtn fbtn--lg fbtn-warn">暂停</button>
+        <button type="button" class="fbtn fbtn--lg fbtn-danger">中止</button>
+        <button type="button" class="fbtn fbtn--lg wf-run-footer-mode">交互式</button>
+      </div>
+    </div>
+    <div class="why"><b>改动</b>：概览里两条「时间轴」都删了——下面的结构时间轴（<code>RunStructure.vue</code>）整块不渲染，头部的横向阶段条也不再出现在概览里。头部只剩：状态点 + 状态字 + 轮次 + 右端「流程快照」胶囊，下面一条<b>分段进度条</b>（绿 = 成功、橙闪 = 正在跑、橙常亮 = 已暂停、灰 = 跳过、空 = 待执行，按<b>快照里的节点数</b>占宽）+ 右端「已完成 X / Y 节点」。<b>不叫「跑了多少步」</b>：有循环时同一个节点会跑多轮（节点数不变），有分支时分母是整张图的节点数、走不到的分支算「已跳过」。要看整张图和每个节点的状态，点「流程快照」。</div>
+  </section>
+
+  <!-- ①b 概览 · 部分暂停 -->
+  <section class="board">
+    <div class="board-title">
+      <b>①b 概览 · 部分暂停（等你处理）</b>
+      <span>同一个头部：状态变「部分暂停 · 等你处理」，进度条里多一段橙色，下面挂提示横幅</span>
+      <span class="tag warn">部分暂停</span>
+    </div>
+    <div class="wf-ov-head" data-role="workflow-run-header" data-tone="waiting">
+      <div class="wf-ov-line">
+        <span class="wf-run-dot"></span>
+        <span class="wf-run-status-text">部分暂停 · 等你处理</span>
+        <span class="wf-run-meta">· 第 1 轮</span>
+        <button type="button" class="wf-stage-snapshot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>流程快照</button>
+      </div>
+      <div class="wf-ov-progress-row">
+        <div class="wf-ov-progress" aria-hidden="true">
+          <span class="wf-ov-seg is-ok" style="width:16.6%"></span>
+          <span class="wf-ov-seg is-ok" style="width:16.6%"></span>
+          <span class="wf-ov-seg is-paused" style="width:16.6%"></span>
+          <span class="wf-ov-seg is-running" style="width:16.6%"></span>
+          <span class="wf-ov-seg is-pending" style="width:33.6%"></span>
+        </div>
+        <span class="wf-ov-count">已完成 2 / 6 节点</span>
+      </div>
+      <div class="wf-stage-hint" data-tone="waiting">
+        <div class="wf-stage-hint-banner" role="note"><span class="wf-stage-hint-icon">ⓘ</span><span class="wf-stage-hint-text">已暂停 · 等你处理「评审·论据」：超时（别的分支还在跑）</span></div>
+      </div>
+    </div>
+    <div class="chat-messages">
+      <div class="chat-messages-list">
+        <div class="chat-message assistant">
+          <div class="msg-speaker"><span class="msg-speaker-name">评审·论据</span></div>
+          <div class="msg-card">第 2 条论据找不到出处，你希望我删掉还是换成别的来源？</div>
+        </div>
+        <div class="chat-message assistant">
+          <div class="msg-speaker"><span class="msg-speaker-name">评审·文风</span></div>
+          <div class="msg-card">第二段偏口语，建议改成书面语<span class="streaming-caret"></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="wf-run-footer" data-role="workflow-run-footer">
+      <div class="wf-run-footer-left">
+        <button type="button" class="chat-primary-pill--lg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>会话列表</button>
+      </div>
+      <div class="wf-run-footer-cmds">
+        <button type="button" class="fbtn fbtn--lg fbtn-warn">全部暂停</button>
+        <button type="button" class="fbtn fbtn--lg fbtn-danger">中止</button>
+        <button type="button" class="fbtn fbtn--lg wf-run-footer-mode">交互式</button>
+      </div>
+    </div>
+    <div class="why"><b>为什么这样设计</b>：删掉阶段条后，头部少掉一整行「哪几步、什么状态」，光靠一行小字（成功 N · 跳过 N · 待执行 N）太弱。分段进度条把计数变成一条一眼能看完的图形，颜色口径跟阶段条/画布一致（绿成功、橙暂停/在跑、灰跳过、空待执行）；「哪一步在等你」由提示横幅说。</div>
+  </section>
+
+
+  <!-- ①c 概览 · 循环多轮 + 节点很多 -->
+  <section class="board">
+    <div class="board-title">
+      <b>①c 概览 · 循环多轮 + 节点很多（12 个节点，已经跑到第 4 轮）</b>
+      <span>进度条按「节点」画，不按「轮次」画：12 个节点就 12 段，循环不会让它变长</span>
+      <span class="tag warn">循环</span>
+    </div>
+    <div class="wf-ov-head" data-role="workflow-run-header" data-tone="running">
+      <div class="wf-ov-line">
+        <span class="wf-run-dot"></span>
+        <span class="wf-run-status-text">运行中</span>
+        <span class="wf-run-meta">· 第 4 轮</span>
+        <button type="button" class="wf-stage-snapshot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>流程快照</button>
+      </div>
+      <div class="wf-ov-progress-row">
+        <div class="wf-ov-progress" aria-hidden="true">
+          <span class="wf-ov-seg is-ok" style="width:8.3%"></span>
+          <span class="wf-ov-seg is-ok" style="width:8.3%"></span>
+          <span class="wf-ov-seg is-ok" style="width:8.3%"></span>
+          <span class="wf-ov-seg is-running" style="width:8.3%"></span>
+          <span class="wf-ov-seg is-pending" style="width:33.2%"></span>
+          <span class="wf-ov-seg is-skipped" style="width:33.6%"></span>
+        </div>
+        <span class="wf-ov-count">已完成 3 / 12 节点</span>
+      </div>
+    </div>
+    <div class="chat-messages">
+      <div class="chat-messages-list">
+        <div class="chat-system-row">— 第 4 轮 · 起草 → 评审 → 修改 —</div>
+        <div class="chat-message assistant">
+          <div class="msg-speaker"><span class="msg-speaker-name">修改</span></div>
+          <div class="msg-card">按评审意见改了第二段（第 4 轮）。<span class="streaming-caret"></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="wf-run-footer" data-role="workflow-run-footer">
+      <div class="wf-run-footer-left">
+        <button type="button" class="chat-primary-pill--lg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>会话列表</button>
+      </div>
+      <div class="wf-run-footer-cmds">
+        <button type="button" class="fbtn fbtn--lg fbtn-warn">暂停</button>
+        <button type="button" class="fbtn fbtn--lg fbtn-danger">中止</button>
+        <button type="button" class="fbtn fbtn--lg wf-run-footer-mode">交互式</button>
+      </div>
+    </div>
+    <div class="why">
+      <b>循环时这三个数字是什么</b>：<br>
+      · 「<b>第 4 轮</b>」= 快照里所有节点跑到的最大轮次（<code>run.round</code>），循环每走一圈 +1；<br>
+      · 「<b>已完成 3 / 12 节点</b>」= 12 是快照里的节点数（固定）；3 是此刻状态为「成功」或「已跳过」的节点数。
+      <b>循环会让节点回到「还没轮到」再跑一遍</b>（走回边时目标节点状态重置、轮次 +1），所以这个数<b>会往回退</b>（比如上一轮 8/12，回到环里又变成 3/12）——它是「此刻的完成度」，不是累计进度；<br>
+      · 进度条同理：绿 = 现在成功的、橙闪 = 现在在跑的、灰 = 现在跳过的、空 = 还没轮到。12 个节点永远 12 段，轮次再多也不会变长。<br>
+      <b>所以循环时它表达的是「这一刻整体走到哪了」，不是「一共跑了多少」</b>；累计跑了多少轮看「第 N 轮」，每次执行的历史看「流程快照」里的执行记录。
+    </div>
+  </section>
+
+  <!-- ② 节点视图：正在运行 -->
+  <section class="board">
+    <div class="board-title">
+      <b>② 节点视图 · 当前节点在跑</b>
+      <span>阶段条换成「评审·论据 自己那条轴」：起草 → 评审·论据 → 虚线「··· 待定」</span>
+      <span class="tag warn">下游不确定</span>
+    </div>
+    <div class="wf-stage-head" data-role="workflow-run-header">
+      <div class="wf-stage-nav">
+        <button type="button" class="wf-stage-back" title="返回全景" aria-label="返回全景">←</button>
+        <div class="wf-stage-stepper"><div class="wf-stage-track">
+          <span class="wf-stage-chip" data-status="succeeded"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">起草</span></span>
+          <span class="wf-chain-line"></span>
+          <span class="wf-stage-chip is-viewed" data-status="running"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">评审·论据</span></span>
+          <span class="wf-chain-dash"></span>
+          <span class="wf-chain-unknown">待定</span>
+        </div></div>
+      </div>
+    </div>
+    <div class="chat-messages">
+      <div class="chat-messages-list">
+        <div class="chat-message user"><div class="msg-card">评审这一稿的论据是否站得住。</div></div>
+        <div class="chat-message assistant">
+          <div class="msg-speaker"><span class="msg-speaker-name">评审·论据</span></div>
+          <div class="msg-card">论据 3 条里第 2 条缺少出处，建议补<span class="streaming-caret"></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="composer"><div class="composer-box">接着和这一步说…<span class="composer-send">↑</span></div></div>
+    <div class="why"><b>轴怎么取</b>：只取「这一条线上已跑过的上游」+ 当前节点 +「已跑过的下游」。别的分支（评审·文风 → 错别字 → 语气）不出现。这一步还没结束，走哪条出边要等它交接才知道 → 后面一段虚线 + 渐隐虚线 + 「待定」。</div>
+  </section>
+
+  <!-- ③ 节点视图：已完成，下游已跑过 -->
+  <section class="board">
+    <div class="board-title">
+      <b>③ 节点视图 · 这一步已成功，下游也跑过了</b>
+      <span>轴变完整：起草 → 评审·论据 → 事实核查 → 汇总</span>
+      <span class="tag accent">完整一条轴</span>
+    </div>
+    <div class="wf-stage-head" data-role="workflow-run-header">
+      <div class="wf-stage-nav">
+        <button type="button" class="wf-stage-back" title="返回全景" aria-label="返回全景">←</button>
+        <div class="wf-stage-stepper"><div class="wf-stage-track">
+          <span class="wf-stage-chip" data-status="succeeded"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">起草</span></span>
+          <span class="wf-chain-line"></span>
+          <span class="wf-stage-chip is-viewed" data-status="succeeded"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">评审·论据</span></span>
+          <span class="wf-chain-line"></span>
+          <span class="wf-stage-chip" data-status="succeeded"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">事实核查</span></span>
+          <span class="wf-chain-line"></span>
+          <span class="wf-stage-chip" data-status="succeeded"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">汇总</span></span>
+        </div></div>
+      </div>
+    </div>
+    <div class="chat-messages">
+      <div class="chat-messages-list">
+        <div class="chat-message user"><div class="msg-card">评审这一稿的论据是否站得住。</div></div>
+        <div class="chat-message assistant">
+          <div class="msg-speaker"><span class="msg-speaker-name">评审·论据</span></div>
+          <div class="msg-card">结论：论据基本成立，第 2 条需要补出处。</div>
+        </div>
+      </div>
+    </div>
+    <div class="composer"><div class="composer-box">接着和这一步说…<span class="composer-send">↑</span></div></div>
+    <div class="why"><b>之后跑过的节点</b>接在右边；这一段走过了，连线是实线。「你在看的这一格」是强调色外圈（<code>.is-viewed</code>，和原来的口径一致）。</div>
+  </section>
+
+  <!-- ④ 节点视图：已确定但还没轮到 -->
+  <section class="board">
+    <div class="board-title">
+      <b>④ 节点视图 · 已交接，下游确定了但还没轮到</b>
+      <span>实线接过去、格子淡显（<code>data-status="pending"</code>），再往后虚线「··· 待定」</span>
+      <span class="tag">已确定未跑</span>
+    </div>
+    <div class="wf-stage-head" data-role="workflow-run-header">
+      <div class="wf-stage-nav">
+        <button type="button" class="wf-stage-back" title="返回全景" aria-label="返回全景">←</button>
+        <div class="wf-stage-stepper"><div class="wf-stage-track">
+          <span class="wf-stage-chip" data-status="succeeded"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">起草</span></span>
+          <span class="wf-chain-line"></span>
+          <span class="wf-stage-chip is-viewed" data-status="succeeded"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">评审·文风</span></span>
+          <span class="wf-chain-line"></span>
+          <span class="wf-stage-chip" data-status="pending"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">错别字</span></span>
+          <span class="wf-chain-dash"></span>
+          <span class="wf-chain-unknown">待定</span>
+        </div></div>
+      </div>
+    </div>
+    <div class="chat-messages">
+      <div class="chat-messages-list">
+        <div class="chat-message user"><div class="msg-card">看看这一稿的行文。</div></div>
+        <div class="chat-message assistant">
+          <div class="msg-speaker"><span class="msg-speaker-name">评审·文风</span></div>
+          <div class="msg-card">第二段偏口语，建议改成书面语。</div>
+        </div>
+      </div>
+    </div>
+    <div class="composer"><div class="composer-box">接着和这一步说…<span class="composer-send">↑</span></div></div>
+    <div class="why"><b>这一段和 ② 的区别</b>：② 里当前节点还没交接，不知道往哪走 → 渐隐的「待定」；这里已经交接、下一格是谁已确定（淡显空心点），但它自己还没跑完，它再往后的路还不知道 → 后面再接一段「待定」。</div>
+  </section>
+
+  <!-- ⑤ 节点视图：等你处理 -->
+  <section class="board">
+    <div class="board-title">
+      <b>⑤ 节点视图 · 这一步停在「等你处理」</b>
+      <span>轴同 ②，加提示横幅与「现在交接 / 继续这一步」命令组</span>
+      <span class="tag warn">等你处理</span>
+    </div>
+    <div class="wf-stage-head" data-role="workflow-run-header">
+      <div class="wf-stage-nav">
+        <button type="button" class="wf-stage-back" title="返回全景" aria-label="返回全景">←</button>
+        <div class="wf-stage-stepper"><div class="wf-stage-track">
+          <span class="wf-stage-chip" data-status="succeeded"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">起草</span></span>
+          <span class="wf-chain-line"></span>
+          <span class="wf-stage-chip is-viewed" data-status="paused"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">评审·论据</span></span>
+          <span class="wf-chain-dash"></span>
+          <span class="wf-chain-unknown">待定</span>
+        </div></div>
+        <div class="wf-stage-commands">
+          <button type="button" class="fbtn">现在交接</button>
+          <button type="button" class="fbtn fbtn-primary">继续这一步</button>
+        </div>
+      </div>
+      <div class="wf-stage-hint" data-tone="waiting">
+        <div class="wf-stage-hint-banner" role="note"><span class="wf-stage-hint-icon">ⓘ</span><span class="wf-stage-hint-text">已暂停 · 等你处理「评审·论据」：超时</span></div>
+      </div>
+    </div>
+    <div class="chat-messages">
+      <div class="chat-messages-list">
+        <div class="chat-message assistant">
+          <div class="msg-speaker"><span class="msg-speaker-name">评审·论据</span></div>
+          <div class="msg-card">第 2 条论据找不到出处，你希望我删掉还是换成别的来源？</div>
+        </div>
+      </div>
+    </div>
+    <div class="composer"><div class="composer-box">回复它…<span class="composer-send">↑</span></div></div>
+    <div class="why"><b>同上</b>：只要当前节点还没交接（在跑 / 已暂停 / 已取消），它后面的路就不确定，统一画虚线 +「··· 待定」。</div>
+  </section>
+
+  <!-- ⑥ 节点视图：循环很多轮（轴太长）—— 默认收起 -->
+  <section class="board">
+    <div class="board-title">
+      <b>⑥ 节点视图 · 循环跑到第 3 轮，轴里有 9 个格子</b>
+      <span>默认<b>收起</b>：只显示当前节点前面 3 个 + 自己 + 后面 3 个，两端折成「… 还有 N 个」</span>
+      <span class="tag warn">默认收起</span>
+    </div>
+    <div class="wf-stage-head" data-role="workflow-run-header">
+      <div class="wf-stage-nav">
+        <button type="button" class="wf-stage-back" title="返回全景" aria-label="返回全景">←</button>
+        <div class="wf-stage-stepper"><div class="wf-stage-track">
+          <span class="wf-chain-fold">… 还有 5 个</span>
+          <span class="wf-chain-line"></span>
+          <span class="wf-stage-chip" data-status="succeeded"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">修改</span><span class="wf-stage-tag">第 2 轮</span></span>
+          <span class="wf-chain-line"></span>
+          <span class="wf-stage-chip" data-status="succeeded"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">起草</span><span class="wf-stage-tag">第 3 轮</span></span>
+          <span class="wf-chain-line"></span>
+          <span class="wf-stage-chip" data-status="succeeded"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">评审</span><span class="wf-stage-tag">第 3 轮</span></span>
+          <span class="wf-chain-line"></span>
+          <span class="wf-stage-chip is-viewed" data-status="running"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">修改</span><span class="wf-stage-tag">第 3 轮</span></span>
+          <span class="wf-chain-dash"></span>
+          <span class="wf-chain-unknown">待定</span>
+        </div></div>
+      </div>
+    </div>
+    <div class="chat-messages">
+      <div class="chat-messages-list">
+        <div class="chat-message assistant">
+          <div class="msg-speaker"><span class="msg-speaker-name">修改</span></div>
+          <div class="msg-card">按评审意见改完第二段，第 3 轮提交。</div>
+        </div>
+      </div>
+    </div>
+    <div class="composer"><div class="composer-box">接着和这一步说…<span class="composer-send">↑</span></div></div>
+    <div class="why"><b>循环怎么进轴</b>：轴是按「一次执行一格」排的，所以 <code>起草→评审→修改</code> 这个环跑 3 轮，轴里就是 9 格（起草① 评审① 修改① 起草② 评审② 修改② 起草③ 评审③ 修改③），同一个节点出现多次，靠格子上的「第 N 轮」标签区分。<b>默认收起</b>：只显示当前节点前面 3 格 + 自己 + 后面 3 格，两端折成「… 还有 N 个」（点它展开）。当前节点永远在中间、不会被滚出可视区。</div>
+  </section>
+
+  <!-- ⑥b 展开 -->
+  <section class="board">
+    <div class="board-title">
+      <b>⑥b 同一刻 · 点了「… 还有 5 个」展开之后</b>
+      <span>展开就全列出来（这里是 9 格），横向滚动；点「收起」回到 ⑥</span>
+      <span class="tag accent">展开</span>
+    </div>
+    <div class="wf-stage-head" data-role="workflow-run-header">
+      <div class="wf-stage-nav">
+        <button type="button" class="wf-stage-back" title="返回全景" aria-label="返回全景">←</button>
+        <div class="wf-stage-stepper"><div class="wf-stage-track">
+          <span class="wf-chain-fold">收起</span>
+          <span class="wf-chain-line"></span>
+          <span class="wf-stage-chip" data-status="succeeded"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">起草</span><span class="wf-stage-tag">第 1 轮</span></span>
+          <span class="wf-chain-line"></span>
+          <span class="wf-stage-chip" data-status="succeeded"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">评审</span><span class="wf-stage-tag">第 1 轮</span></span>
+          <span class="wf-chain-line"></span>
+          <span class="wf-stage-chip" data-status="succeeded"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">修改</span><span class="wf-stage-tag">第 1 轮</span></span>
+          <span class="wf-chain-line"></span>
+          <span class="wf-stage-chip" data-status="succeeded"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">起草</span><span class="wf-stage-tag">第 2 轮</span></span>
+          <span class="wf-chain-line"></span>
+          <span class="wf-stage-chip" data-status="succeeded"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">评审</span><span class="wf-stage-tag">第 2 轮</span></span>
+          <span class="wf-chain-line"></span>
+          <span class="wf-stage-chip" data-status="succeeded"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">修改</span><span class="wf-stage-tag">第 2 轮</span></span>
+          <span class="wf-chain-line"></span>
+          <span class="wf-stage-chip" data-status="succeeded"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">起草</span><span class="wf-stage-tag">第 3 轮</span></span>
+          <span class="wf-chain-line"></span>
+          <span class="wf-stage-chip" data-status="succeeded"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">评审</span><span class="wf-stage-tag">第 3 轮</span></span>
+          <span class="wf-chain-line"></span>
+          <span class="wf-stage-chip is-viewed" data-status="running"><span class="wf-stage-dot"></span><span class="wf-stage-chip-name">修改</span><span class="wf-stage-tag">第 3 轮</span></span>
+          <span class="wf-chain-dash"></span>
+          <span class="wf-chain-unknown">待定</span>
+        </div></div>
+      </div>
+    </div>
+    <div class="chat-messages">
+      <div class="chat-messages-list">
+        <div class="chat-message assistant">
+          <div class="msg-speaker"><span class="msg-speaker-name">修改</span></div>
+          <div class="msg-card">按评审意见改完第二段，第 3 轮提交。</div>
+        </div>
+      </div>
+    </div>
+    <div class="composer"><div class="composer-box">接着和这一步说…<span class="composer-send">↑</span></div></div>
+    <div class="why"><b>收起 / 展开的开关</b>：折叠胶囊本身就是按钮（「… 还有 N 个」↔「收起」），点一下切换。默认收起，记住这次会话的选择；格子总数 ≤ 7 时不出现折叠。</div>
+  </section>
+</main>
+</body>
+</html>

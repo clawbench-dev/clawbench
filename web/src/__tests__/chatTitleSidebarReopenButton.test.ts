@@ -93,7 +93,7 @@ describe('chat title bar session-sidebar re-open button', () => {
 
 describe('workflow run overview: controls split by kind (state / view / command / input)', () => {
   // 运行会话把输入栏整块藏掉之后，会话列表入口在聊天输入栏的 ActionBar 上（胶囊）。
-  // 概览页：头部第一行是阶段条 + 流程快照胶囊（交互式/无人值守在底栏最右端）；
+  // 概览页：头部第一行是状态行 + 分段进度条 + 流程快照胶囊（交互式/无人值守在底栏最右端）；
   // 底部命令栏（排在 ChatInputBar 之后，整块面板最底部）最左侧是会话列表入口
   // （跟输入栏同一个 SessionListPill 组件），右侧是命令（暂停/继续/中止）与
   // 无人值守开关；待开始的输入在时间轴顶部卡片。
@@ -140,7 +140,7 @@ describe('workflow run overview: controls split by kind (state / view / command 
   it('puts the flow-snapshot pill in the stage header top row (overview only)', () => {
     const header = readWebFile('src/components/workflow/WorkflowStageHeader.vue')
     expect(header).toContain('data-action="workflow-view-snapshot"')
-    expect(header).toMatch(/v-if="isOverview && showSnapshot"\s+type="button"\s+class="wf-stage-snapshot"/)
+    expect(header).toMatch(/v-if="showSnapshot"\s+type="button"\s+class="wf-stage-snapshot"/)
     expect(header).not.toContain('data-action="workflow-unattended"')
     // 整条运行的命令不在头部（在底栏）。
     for (const action of ['workflow-run-pause', 'workflow-run-resume', 'workflow-run-cancel']) {
@@ -149,15 +149,15 @@ describe('workflow run overview: controls split by kind (state / view / command 
     // 节点视图的命令组还在（现在交接 / 继续这一步）。
     expect(header).toContain('data-role="workflow-run-commands"')
     expect(header).toContain('data-action="workflow-start-handoff"')
-    // 概览视图的头部有状态行（原来 WorkflowRunPanel 的那条吸顶状态条挪进头部）；节点视图没有。
+    // 概览视图的头部是「状态行 + 分段进度条」；节点视图没有状态行。
     expect(header).toContain('data-role="workflow-statusbar"')
-    expect(header).toMatch(/v-if="isOverview"\s+class="wf-stage-status"/)
-    expect(header).toContain('wf-run-breakdown')
-    // 概览视图没有返回按钮：返回圆钮只在节点视图（`v-if="!isOverview"`）渲染。
-    expect(header).toMatch(/v-if="!isOverview"\s+type="button"\s+class="wf-stage-back"/)
-    // 运行面板自己不再挂状态条（旧 .wf-run-statusbar 只剩「运行详情还没到」的回退条）。
+    expect(header).toContain('wf-ov-progress')
+    expect(header).toContain('wf-ov-count')
+    // 概览视图没有返回按钮：返回圆钮只在节点视图渲染。
+    expect(header).toContain('class="wf-stage-back"')
+    // 运行面板自己不再挂状态条。
     const panel = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
-    expect(panel).not.toContain('wf-run-breakdown')
+    expect(panel).not.toContain('wf-ov-progress')
     expect(panel).not.toContain('wf-run-hint')
   })
 
@@ -176,9 +176,10 @@ describe('workflow run overview: controls split by kind (state / view / command 
     expect(readWebFile('src/i18n/locales/zh.ts')).not.toContain('chattingWith')
     expect(readWebFile('src/i18n/locales/en.ts')).not.toContain('chattingWith')
     const header = readWebFile('src/components/workflow/WorkflowStageHeader.vue')
-    // 阶段条一列 = 一个阶段，并排即并行；窄栏收成一行、点开看整条流程。
-    expect(header).toContain('wf-stage-col')
+    // 节点视图的轴只画当前节点那条线；窄栏收成一行、点开看这条轴。
+    expect(header).toContain('wf-stage-stepper')
     expect(header).toContain('wf-stage-mprogress')
+    expect(header).toContain('wf-chain-unknown')
     expect(header).toMatch(/@container chat-pane \(max-width: 40rem\)/)
   })
 })

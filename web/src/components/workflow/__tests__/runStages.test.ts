@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildRunStages, displayNodeStatus, isWaitingNode, latestExecOf, layerizeGraph, waitingAnswerTargetOf } from '@/components/workflow/runStages'
+import { buildNodeChain, displayNodeStatus, isWaitingNode, latestExecOf, layerizeGraph, waitingAnswerTargetOf } from '@/components/workflow/runStages'
 import type { NodeStatus, RunNode, WorkflowGraph, WorkflowRun } from '@/components/workflow/api'
 
 function exec(over: Partial<RunNode> & { nodeId: string }): RunNode {
@@ -92,95 +92,6 @@ describe('layerizeGraph', () => {
   })
 })
 
-describe('buildRunStages', () => {
-  it('builds one column per layer with statuses from nodeStatuses', () => {
-    const stages = buildRunStages(
-      run({
-        nodeStatuses: {
-          n1: 'succeeded',
-          n2: 'running',
-          n3: 'running',
-          n4: 'skipped',
-          n5: 'pending',
-          n6: 'pending',
-        },
-        nodes: [exec({ nodeId: 'n1', status: 'succeeded' })],
-      }),
-    )
-    expect(stages.columns.map((c) => c.nodes.map((n) => n.nodeId))).toEqual([
-      ['n1'],
-      ['n2', 'n3', 'n4'],
-      ['n5'],
-      ['n6'],
-    ])
-    const byId = new Map(stages.columns.flatMap((c) => c.nodes).map((n) => [n.nodeId, n]))
-    expect(byId.get('n1')?.status).toBe('succeeded')
-    expect(byId.get('n4')?.status).toBe('skipped')
-    expect(stages.layerOf.n3).toBe(1)
-    expect(stages.layerOf.n6).toBe(3)
-  })
-
-  it('falls back to the latest execution status when nodeStatuses is empty', () => {
-    const stages = buildRunStages(
-      run({
-        nodes: [
-          exec({ nodeId: 'n1', status: 'succeeded' }),
-          exec({ nodeId: 'n2', status: 'paused' }),
-          exec({ nodeId: 'n2', iteration: 1, status: 'running' }),
-        ],
-      }),
-    )
-    const byId = new Map(stages.columns.flatMap((c) => c.nodes).map((n) => [n.nodeId, n]))
-    expect(byId.get('n2')?.status).toBe('running')
-    expect(byId.get('n2')?.showRound).toBe(true)
-    expect(byId.get('n2')?.round).toBe(1)
-    expect(byId.get('n1')?.showRound).toBe(false)
-    // 一条执行记录都没有的节点是「还没轮到」。
-    expect(byId.get('n6')?.status).toBe('pending')
-  })
-
-  it('returns nothing when the run has no snapshot graph', () => {
-    expect(buildRunStages(run({ graph: undefined })).columns).toEqual([])
-    expect(buildRunStages(null).columns).toEqual([])
-  })
-
-  // 回边（循环）不画线：进 loops 表，带边的文字与「走过了没有」。
-  it('collects loop back edges (including self loops) with their label and fired state', () => {
-    const loopGraph: WorkflowGraph = {
-      version: 1,
-      nodes: [
-        { id: 'a', type: 'agent', name: '起草', x: 0, y: 0 },
-        { id: 'b', type: 'agent', name: '评审', x: 200, y: 0 },
-      ],
-      edges: [
-        { id: 'e1', from: 'a', to: 'b', condition: { type: 'none' } },
-        { id: 'e2', from: 'b', to: 'a', condition: { type: 'none' }, label: '不通过' },
-        { id: 'e3', from: 'b', to: 'b', condition: { type: 'none' } },
-      ],
-    }
-    const notFired = buildRunStages(run({
-      graph: loopGraph,
-      nodeStatuses: { a: 'succeeded', b: 'running' },
-      nodes: [exec({ nodeId: 'a' }), exec({ nodeId: 'b', status: 'running' })],
-    }))
-    expect(notFired.loops.map((l) => `${l.from}>${l.to}`)).toEqual(['b>a', 'b>b'])
-    expect(notFired.loops[0]).toMatchObject({ label: '不通过', toName: '起草', fired: false })
-
-    const fired = buildRunStages(run({
-      graph: loopGraph,
-      nodeStatuses: { a: 'running', b: 'succeeded' },
-      nodes: [
-        exec({ nodeId: 'a', iteration: 0 }),
-        exec({ nodeId: 'b', iteration: 0 }),
-        exec({ nodeId: 'a', iteration: 1, status: 'running' }),
-      ],
-    }))
-    expect(fired.loops.find((l) => l.from === 'b' && l.to === 'a')?.fired).toBe(true)
-    // 前行边不进 loops。
-    expect(fired.loops.some((l) => l.from === 'a' && l.to === 'b')).toBe(false)
-  })
-})
-
 describe('latestExecOf', () => {
   it('picks the highest iteration, then the highest execSeq', () => {
     const r = run({
@@ -258,19 +169,111 @@ describe('displayNodeStatus', () => {
     expect(displayNodeStatus(run({ status: 'running' }), 'paused')).toBe('paused')
   })
 
-  it('builds stage chips with the cancelled display status', () => {
-    const r = run({
-      status: 'cancelled',
-      nodeStatuses: { n1: 'succeeded', n2: 'paused' },
-      graph: { version: 1, nodes: [{ id: 'n1', type: 'agent', name: '起草', x: 0, y: 0 }, { id: 'n2', type: 'agent', name: '评审', x: 0, y: 0 }], edges: [{ id: 'e1', from: 'n1', to: 'n2', condition: { type: 'none' } }] },
-    })
-    const stages = buildRunStages(r)
-    const all = stages.columns.flatMap((c) => c.nodes)
-    expect(all.find((n) => n.nodeId === 'n1')?.status).toBe('succeeded')
-    expect(all.find((n) => n.nodeId === 'n2')?.status).toBe('cancelled')
-  })
 })
 
 // 类型守卫：这里用到的状态都落在 NodeStatus 里（编译期，不需运行）。
 const _statuses: NodeStatus[] = ['pending', 'running', 'paused', 'succeeded', 'skipped', 'cancelled']
 void _statuses
+
+describe('buildNodeChain', () => {
+  // 起草 →（评审·论据 / 评审·文风 / 直接发布）→ 汇总修改 → 收尾
+  const lineRun = (over: Partial<WorkflowRun> = {}) => run({
+    nodes: [
+      exec({ nodeId: 'n1', startedAt: '2026-01-01T00:00:00Z' }),
+      exec({ nodeId: 'n2', startedAt: '2026-01-01T00:00:05Z', status: 'running', sessionId: 's-n2' }),
+    ],
+    nodeStatuses: { n1: 'succeeded', n2: 'running', n3: 'running', n4: 'skipped', n5: 'pending', n6: 'pending' },
+    ...over,
+  })
+
+  it('keeps only the current node’s own line (parallel siblings are excluded)', () => {
+    const chain = buildNodeChain(lineRun(), { nodeId: 'n2', execId: 'e-n2-0' })
+    expect(chain.entries.map((e) => e.nodeId)).toEqual(['n1', 'n2'])
+    expect(chain.currentIndex).toBe(1)
+    // 这一步还没交接 → 后面接「待定」。
+    expect(chain.tailUnknown).toBe(true)
+  })
+
+  it('appends the single determined next step as pending and still marks the tail unknown', () => {
+    const r = run({
+      graph: {
+        version: 1,
+        nodes: [
+          { id: 'a', type: 'agent', name: '起草', x: 0, y: 0 },
+          { id: 'b', type: 'agent', name: '评审', x: 200, y: 0 },
+          { id: 'c', type: 'agent', name: '收尾', x: 400, y: 0 },
+        ],
+        edges: [
+          { id: 'e1', from: 'a', to: 'b', condition: { type: 'none' } },
+          { id: 'e2', from: 'b', to: 'c', condition: { type: 'none' } },
+        ],
+      },
+      nodes: [
+        exec({ nodeId: 'a', startedAt: '2026-01-01T00:00:00Z' }),
+        exec({ nodeId: 'b', startedAt: '2026-01-01T00:00:05Z' }),
+      ],
+      nodeStatuses: { a: 'succeeded', b: 'succeeded', c: 'pending' },
+    })
+    const chain = buildNodeChain(r, { nodeId: 'b' })
+    expect(chain.entries.map((e) => e.nodeId)).toEqual(['a', 'b', 'c'])
+    expect(chain.entries[2].status).toBe('pending')
+    expect(chain.tailUnknown).toBe(true)
+  })
+
+  it('has no pending tail once the line ends at a succeeded terminal node', () => {
+    const r = run({
+      graph: {
+        version: 1,
+        nodes: [{ id: 'a', type: 'agent', name: '起草', x: 0, y: 0 }],
+        edges: [],
+      },
+      nodes: [exec({ nodeId: 'a' })],
+      nodeStatuses: { a: 'succeeded' },
+      status: 'succeeded',
+    })
+    const chain = buildNodeChain(r, { nodeId: 'a' })
+    expect(chain.tailUnknown).toBe(false)
+  })
+
+  it('lists one entry per execution so a loop repeats its nodes with round tags', () => {
+    const loopGraph: WorkflowGraph = {
+      version: 1,
+      nodes: [
+        { id: 'a', type: 'agent', name: '起草', x: 0, y: 0 },
+        { id: 'b', type: 'agent', name: '评审', x: 200, y: 0 },
+      ],
+      edges: [
+        { id: 'e1', from: 'a', to: 'b', condition: { type: 'none' } },
+        { id: 'e2', from: 'b', to: 'a', condition: { type: 'none' }, label: '不通过' },
+      ],
+    }
+    const r = run({
+      graph: loopGraph,
+      nodes: [
+        exec({ nodeId: 'a', iteration: 0, startedAt: '2026-01-01T00:00:00Z' }),
+        exec({ nodeId: 'b', iteration: 0, startedAt: '2026-01-01T00:00:01Z' }),
+        exec({ nodeId: 'a', iteration: 1, startedAt: '2026-01-01T00:00:02Z', status: 'running', sessionId: 's-a1' }),
+      ],
+      nodeStatuses: { a: 'running', b: 'succeeded' },
+    })
+    const chain = buildNodeChain(r, { nodeId: 'a', execId: 'e-a-1' })
+    expect(chain.entries.map((e) => `${e.nodeId}#${e.round}`)).toEqual(['a#0', 'b#0', 'a#1'])
+    expect(chain.entries[2].showRound).toBe(true)
+    expect(chain.currentIndex).toBe(2)
+    // 回边走过了（a 到了第 2 轮）。
+    expect(chain.loops.map((l) => `${l.from}>${l.to}`)).toEqual(['b>a'])
+    expect(chain.loops[0].fired).toBe(true)
+  })
+
+  it('draws the node itself as pending when it has never run', () => {
+    const chain = buildNodeChain(lineRun({ nodes: [] }), { nodeId: 'n5' })
+    expect(chain.entries).toHaveLength(1)
+    expect(chain.entries[0].nodeId).toBe('n5')
+    expect(chain.entries[0].status).toBe('pending')
+  })
+
+  it('returns an empty chain without a viewed node or a run', () => {
+    expect(buildNodeChain(null, { nodeId: 'a' }).entries).toEqual([])
+    expect(buildNodeChain(lineRun(), null).entries).toEqual([])
+  })
+})

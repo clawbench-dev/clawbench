@@ -392,7 +392,7 @@
          reads as one continuous thing. The rows come from the message list's own
          composable, so it can never disagree with the index drawer. -->
     <ChatMessageRail
-      v-if="messageListRef"
+      v-if="messageListRef && (!isWorkflowSession || nodeViewActive)"
       :messages="messageListRef.userMsgIndexList"
       :active-id="messageListRef.railActiveId"
       :resolve-speaker="messageListRef.getRailSpeakerResolver()"

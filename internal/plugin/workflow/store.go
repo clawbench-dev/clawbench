@@ -140,9 +140,6 @@ type RunState struct {
 	ActiveSec int `json:"activeSec,omitempty"`
 	// ActiveStartedAt 是当前这段 active 计时的起点（结算后刷新）。
 	ActiveStartedAt string `json:"activeStartedAt,omitempty"`
-	// InputEmitted 表示运行输入那条用户消息已经写过（放行 / 打回后重进调度
-	// 不能再写一遍）。
-	InputEmitted bool `json:"inputEmitted,omitempty"`
 	// Manual 是待拼进下一轮提示词的人工补充（用户的回答 / 接着聊的内容），按节点 id 存。
 	// 从 Run 的内存字段挪进来：不落库的话服务一重启就丢。
 	Manual map[string]string `json:"manual,omitempty"`

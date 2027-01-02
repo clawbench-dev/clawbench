@@ -3037,19 +3037,15 @@ func SettleWorkflowTaskRun(runID, status, errMsg string) {
 	}
 	// Pin the execution to the run's LAST assistant reply so the execution
 	// detail page has something to show. A workflow run writes many replies
-	// (one per node) into ONE session, so there is no single "this run's
-	// reply" the way a prompt task has; the last one carries the conclusion
-	// (or the judge's verdict on a failure). Without the pin the detail page
-	// renders a bare "No text output" over a run that answered at length.
+	// (one per node), each in its own node session — the run session is a shell
+	// with no chat_history of its own — so there is no single "this run's reply"
+	// the way a prompt task has; the last one carries the conclusion (or the
+	// judge's verdict on a failure). Without the pin the detail page renders a
+	// bare "No text output" over a run that answered at length.
 	// Fills an EMPTY pin only: the run never gets a retry pinned elsewhere,
 	// and re-pinning on a settle would overwrite a live view's anchor.
 	if sessionID != "" {
-		var lastMsgID int64
-		_ = store.ReadDB().QueryRow(
-			`SELECT id FROM chat_history WHERE session_id = ? AND role = 'assistant' AND streaming = 0 ORDER BY id DESC LIMIT 1`,
-			sessionID,
-		).Scan(&lastMsgID)
-		pinExecutionStart(execID, lastMsgID)
+		pinExecutionStart(execID, lastWorkflowRunAssistantMessageID(sessionID))
 	}
 	if GlobalScheduler != nil {
 		GlobalScheduler.runningExecutions.Delete(fmt.Sprintf("%d", execID))
@@ -3064,6 +3060,26 @@ func SettleWorkflowTaskRun(runID, status, errMsg string) {
 			slog.Int64("task_id", taskID), slog.String("run_id", runID), slog.String("status", status), slog.String("err", errMsg))
 	}
 	emitTaskEvent(fmt.Sprintf("%d", taskID), status, fmt.Sprintf("%d", execID), sessionID, projectPath, name)
+}
+
+// lastWorkflowRunAssistantMessageID returns the newest finalized assistant
+// message across a workflow run's node sessions (0 when there is none).
+//
+// The run session itself holds no chat rows: every node execution writes to its
+// own node session, and workflow_run_nodes records which sessions the run used
+// (internal/wfhistory). The newest message id is the last node's conclusion.
+func lastWorkflowRunAssistantMessageID(runSessionID string) int64 {
+	var lastMsgID int64
+	for _, sid := range WorkflowRunAggregateSessionIDs(runSessionID) {
+		var id int64
+		if err := store.ReadDB().QueryRow(
+			`SELECT id FROM chat_history WHERE session_id = ? AND role = 'assistant' AND streaming = 0 ORDER BY id DESC LIMIT 1`,
+			sid,
+		).Scan(&id); err == nil && id > lastMsgID {
+			lastMsgID = id
+		}
+	}
+	return lastMsgID
 }
 
 // startWorkflowTask is the scheduler-side half of a workflow trigger. It records

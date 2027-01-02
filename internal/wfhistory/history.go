@@ -1,6 +1,7 @@
 package wfhistory
 
-// wfhistory 聚合一次工作流运行的全部消息（运行会话 + 它用过的所有节点会话）。
+// wfhistory 聚合一次工作流运行的全部消息（它用过的所有节点会话；运行会话是壳，
+// 自己没有任何聊天记录，不参与聚合）。
 //
 // 为什么单独一个包：这组查询不碰会话运行时（不起回合、不管取消、不写 chat_history），
 // 按 internal/archguard 的规则 5（internal/service 只放会话运行时）它不该待在
@@ -17,9 +18,8 @@ import (
 // workflow_run_history.go 聚合一次工作流运行的全部消息。
 //
 // 一次节点执行 = 一条普通会话（`chat_sessions.session_type = 'workflow_node'`），
-// 它的消息写在自己那条会话里；运行会话（`workflow`）只放跨节点的东西——系统行、
-// 流转确认卡、运行级提问。运行总览屏要看到的是「这一整轮运行发生过什么」，所以
-// 它必须把运行会话 + 该运行下所有节点会话的消息合起来读。
+// 它的消息写在自己那条会话里。运行会话（`workflow`）只是壳：自己一条聊天记录
+// 都不写（写入口有守卫），所以聚合只读该运行下所有节点会话的消息。
 //
 // **排序按 `chat_history.id`**：id 是全局 AUTOINCREMENT（不是每个会话各自计数），
 // 所以跨会话时它仍然严格跟着写入先后走。设计稿里预留的「按时间戳升序、同毫秒按
@@ -180,7 +180,10 @@ func scanChatMessageWithSession(scan func(dest ...any) error) (model.ChatMessage
 	return msg, nil
 }
 
-// GetWorkflowRunHistoryPaged 读一次运行的全部消息：运行会话 + 它的所有节点会话。
+// GetWorkflowRunHistoryPaged 读一次运行的全部消息：它的所有节点会话。
+//
+// 运行会话（主会话）是壳：它自己一条聊天记录都不写（见 service 写入口的守卫），
+// 所以这里**不读运行会话**，只聚合节点会话。
 //
 // 分页语义与 GetChatHistoryPaged 完全相同（limit=0 不限量；before_id 是游标；
 // 返回按 id 升序），所以前端那条消息渲染 / 懒加载管线一行都不用改。
@@ -189,7 +192,10 @@ func GetWorkflowRunHistoryPaged(projectPath, sessionID string, limit int, before
 	if idErr != nil {
 		return []model.ChatMessage{}, 0, idErr
 	}
-	sessions := append([]string{sessionID}, NodeSessions(sessionID)...)
+	sessions := NodeSessions(sessionID)
+	if len(sessions) == 0 {
+		return []model.ChatMessage{}, 0, nil
+	}
 	// 占位符：IN (...) 里每个会话一个。
 	in := "(" + placeholders(len(sessions)) + ")"
 	args := make([]any, 0, len(sessions)+3)
@@ -272,13 +278,10 @@ func GetWorkflowRunHistoryPaged(projectPath, sessionID string, limit int, before
 }
 
 // WorkflowRunAggregateSessionIDs 是 GetWorkflowRunHistoryPaged 读的那批会话 id
-// （运行会话 + 节点会话），供调用方按会话补状态（卡片结算、未读等）。
+// （只有节点会话——运行会话是壳，不读它的聊天记录），供调用方按会话补状态
+// （卡片结算等）。
 func WorkflowRunAggregateSessionIDs(runSessionID string) []string {
-	nodes := NodeSessions(runSessionID)
-	out := make([]string, 0, len(nodes)+1)
-	out = append(out, runSessionID)
-	out = append(out, nodes...)
-	return out
+	return NodeSessions(runSessionID)
 }
 
 // sessionType 读一条会话的 session_type（空串表示查不到）。

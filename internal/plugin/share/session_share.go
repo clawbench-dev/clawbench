@@ -284,6 +284,12 @@ func serveSessionShareCreate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// 工作流运行会话（主会话）是壳：自己没有任何聊天记录（正文都在节点会话里），
+	// 没有可分享的时间线。明说 409，不要落到下面「没有可分享内容」的 400。
+	if service.IsWorkflowRunSession(req.SessionID) {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusConflict, "WorkflowRunNotAllowed")
+		return
+	}
 
 	// Only the SELECTION is resolved and stored — the payload is assembled on
 	// every public read, so creating a share never builds the whole conversation

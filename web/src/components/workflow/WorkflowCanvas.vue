@@ -339,7 +339,9 @@ const flowSettings = computed(() => ({
   defaultMaxLoops: flowDefaultMaxLoops.value,
 }))
 function toggleFlowSettings() {
-  if (locked.value) return
+  // 快照页是只读页，但流程配置仍要能点开看（面板内控件由 locked 锁住）；
+  // 来自应用的只读流程连看配置的入口也不给（它没有可改的流程配置）。
+  if (appOwned.value) return
   showFlowSettings.value = !showFlowSettings.value
   if (showFlowSettings.value) {
     selectedNodeId.value = null
@@ -1141,12 +1143,13 @@ defineExpose({ requestBack, confirmLeave })
           >
             <History :size="14" />
           </button>
+          <!-- 快照页也能看流程配置（只读）：面板里的控件被 locked 锁住，
+               作用域行在快照页隐藏（快照里没有作用域数据）。 -->
           <button
-            v-if="!snapshotMode"
             type="button"
             :class="{ active: showFlowSettings }"
             data-action="workflow-flow-settings"
-            :disabled="locked"
+            :disabled="appOwned"
             :aria-pressed="showFlowSettings"
             :title="t('workflow.settings.title')"
             :aria-label="t('workflow.settings.title')"
@@ -1356,6 +1359,7 @@ defineExpose({ requestBack, confirmLeave })
           :settings="flowSettings"
           :readonly="locked"
           :scope="scope"
+          :hide-scope="snapshotMode"
           @change="markDirty"
           @toggle-scope="toggleScope"
           @close="showFlowSettings = false"

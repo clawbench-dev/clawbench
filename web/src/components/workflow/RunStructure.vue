@@ -111,7 +111,7 @@
                 </span>
                 <div class="wf-structure-row-actions">
                   <button
-                    v-if="row.waiting"
+                    v-if="row.waiting && row.sessionId"
                     type="button"
                     class="wf-go-handle-btn"
                     data-action="workflow-go-handle"

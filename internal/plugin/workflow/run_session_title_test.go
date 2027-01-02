@@ -18,8 +18,6 @@ import (
 func TestRunSessionAutoTitleFromInput(t *testing.T) {
 	useWorkflowRunDB(t)
 	quietStreamsAll(t)
-	// 运行会话的用户消息要真写库（自动起名就在写入时发生）。
-	streamHooks.user = defaultUserMessage
 	useFakeAgents(t)
 	project := newProjectDir(t)
 	projectID, err := store.ProjectIDForPath(project)
@@ -82,7 +80,6 @@ func TestRunSessionAutoTitleFromInput(t *testing.T) {
 func TestRunSessionTitle_SecondRunKeepsFirstTitle(t *testing.T) {
 	useWorkflowRunDB(t)
 	quietStreamsAll(t)
-	streamHooks.user = defaultUserMessage
 	useFakeAgents(t)
 	project := newProjectDir(t)
 	projectID, err := store.ProjectIDForPath(project)
@@ -111,4 +108,33 @@ func TestRunSessionTitle_SecondRunKeepsFirstTitle(t *testing.T) {
 	wf, err := getWorkflow("wf_title2")
 	require.NoError(t, err)
 	require.Equal(t, "流程 2", wf.Name, "流程名不被运行输入改")
+}
+
+// AI 改名关着时，运行会话的本地标题仍按用户填的输入起（不再靠往主会话写
+// 一条用户消息来触发改名）。
+func TestRunSessionLocalTitleFromInput(t *testing.T) {
+	useWorkflowRunDB(t)
+	quietStreamsAll(t)
+	useFakeAgents(t)
+	project := newProjectDir(t)
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+
+	oldEnabled := model.ChatAutoRenameEnabled
+	t.Cleanup(func() { model.ChatAutoRenameEnabled = oldEnabled })
+	model.ChatAutoRenameEnabled = false
+
+	require.NoError(t, insertWorkflow(&Workflow{
+		ID: "wf_title_local", ProjectID: projectID, Name: "流程 本地",
+		Graph: agentGraph("a"),
+	}))
+
+	run, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: "wf_title_local", Input: "把周报整理成一页要点"})
+	require.NoError(t, err)
+	require.Equal(t, "流程 本地", titleForSession(t, run.SessionID), "建出来先是流程名")
+
+	StartRun(run)
+	waitRunSettled(t, run.ID)
+
+	require.Equal(t, "把周报整理成一页要点", titleForSession(t, run.SessionID), "本地标题按输入起名")
 }

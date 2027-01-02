@@ -241,8 +241,6 @@ func (f *fakeExec) started() []nodeStart {
 func quietStreams(t *testing.T) {
 	t.Helper()
 	old := streamHooks
-	streamHooks.system = func(_, _, _ string) {}
-	streamHooks.user = func(_, _, _ string) {}
 	streamHooks.done = func(string) {}
 	streamHooks.finup = func(string, int64) {}
 	t.Cleanup(func() { streamHooks = old })
@@ -524,16 +522,12 @@ func TestEngine_SkippedNodeReactivatesWhenEdgeTaken(t *testing.T) {
 		},
 	}
 	e := newFakeEngine(t, run, exec)
-	var systems []string
-	streamHooks.system = func(_, _, text string) { systems = append(systems, text) }
-
 	res := e.drive(context.Background(), run)
 	require.Equal(t, RunSucceeded, res.status)
 	require.Equal(t, NodeSucceeded, run.State.NodeStatuses["final"], "定稿最终必须执行，不能停在 skipped")
 	require.Equal(t, 0, run.SkippedNodes, "定稿最终执行了，不再计为跳过")
 	require.Contains(t, exec.called(), "final")
 	require.Equal(t, "final", exec.called()[len(exec.called())-1], "定稿在评审通过后才执行")
-	require.Contains(t, systems, "第 4 步 · final 重新进入")
 }
 
 func TestEngine_ProgressNeverDecreases(t *testing.T) {

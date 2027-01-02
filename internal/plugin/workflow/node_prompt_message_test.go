@@ -25,8 +25,6 @@ func TestRunner_AgentNodeWritesPromptAsNodeUserMessage(t *testing.T) {
 	}
 	var got []call
 	old := streamHooks
-	streamHooks.system = func(_, _, _ string) {}
-	streamHooks.user = func(_, _, _ string) {}
 	streamHooks.done = func(string) {}
 	streamHooks.finup = func(string, int64) {}
 	streamHooks.nodePrompt = func(_, runSession, nodeSess, text string) int64 {

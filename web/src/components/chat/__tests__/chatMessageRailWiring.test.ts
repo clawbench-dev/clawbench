@@ -25,6 +25,12 @@ function fnBody(src: string, name: string): string {
 }
 
 describe('chat message rail — in-flight node wiring', () => {
+  // 工作流运行会话的概览不渲染消息列表（它是执行时间轴），也没有主会话的聊天
+  // 记录可索引：那条编号轴只在普通会话 / 节点视图里挂。
+  it('mounts the rail only where there are messages to index (not the workflow overview)', () => {
+    expect(PANEL).toMatch(/<ChatMessageRail\s+v-if="messageListRef && \(!isWorkflowSession \|\| nodeViewActive\)"/)
+  })
+
   it('binds select-pending on the rail, not just select', () => {
     // The pending slot has no index row, so `select` cannot carry it.
     expect(PANEL).toMatch(/<ChatMessageRail[\s\S]*?@select-pending="handleRailSelectPending"/)

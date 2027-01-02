@@ -92,6 +92,10 @@ var dataMigrations = []namedDataMigration{
 	{migWorkflowPendingRuns, MigrateWorkflowPendingRuns},
 	// 默认边整块删除：图里边上的 default 字段删掉（严格解码遇到残留键会报错）。
 	{migWorkflowEdgeDefault, MigrateWorkflowEdgeDefault},
+	// 工作流运行会话（主会话）只是壳：它自己名下不该有聊天记录。老版本写进去的
+	// 系统行与初始输入那一行全删掉（输入另存 workflow_runs.input；节点对话在
+	// 各自的节点会话里，一条不动）。只删主会话自己的行，幂等。
+	{migWorkflowRunShellSessions, MigrateWorkflowRunShellSessions},
 }
 
 // dataMigrationNames 是上表的名字集合，供测试遍历。

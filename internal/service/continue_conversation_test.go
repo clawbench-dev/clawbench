@@ -1149,9 +1149,7 @@ func TestContinueFromExecution_WorkflowRunCopiesNodeSessions(t *testing.T) {
 	service.PersistModePick(node2, "plan")
 	require.NoError(t, service.UpdateSessionAutoApprove(node2, true))
 
-	// 运行会话：调度系统行；节点会话：提示词 + 正文。
-	_, err = service.AddChatMessage(project, "workflow", runSess, "system", "运行开始", nil, false, "")
-	require.NoError(t, err)
+	// 运行会话是壳（一条聊天记录都不写）；节点会话：提示词 + 正文。
 	_, err = service.AddChatMessageWithAgent(project, "workflow", node1, "user", "写一篇爽文", nil, false, "", node1, service.MessageSourceWorkflowPrompt)
 	require.NoError(t, err)
 	_, err = service.AddChatMessageWithAgent(project, "builtin", node1, "assistant", "草稿正文", nil, false, "", node1)
@@ -1160,12 +1158,11 @@ func TestContinueFromExecution_WorkflowRunCopiesNodeSessions(t *testing.T) {
 	require.NoError(t, err)
 	_, err = service.AddChatMessageWithAgent(project, "builtin", node2, "assistant", "定稿正文", nil, false, "", node2)
 	require.NoError(t, err)
-	_, err = service.AddChatMessage(project, "workflow", runSess, "system", "运行完成", nil, false, "")
-	require.NoError(t, err)
 
 	pid, err := store.ProjectIDForPath(project)
 	require.NoError(t, err)
-	_, err = store.WriteExec(`INSERT INTO workflow_runs (id, workflow_id, project_id, snapshot_json, status, session_id) VALUES ('wfr1', 'wf1', ?, '{}', 'succeeded', ?)`, pid, runSess)
+	// 用户填的初始输入只存在 workflow_runs.input（主会话是壳，没有聊天记录）。
+	_, err = store.WriteExec(`INSERT INTO workflow_runs (id, workflow_id, project_id, snapshot_json, status, session_id, input) VALUES ('wfr1', 'wf1', ?, '{}', 'succeeded', ?, '写一篇爽文')`, pid, runSess)
 	require.NoError(t, err)
 	_, err = store.WriteExec(`INSERT INTO workflow_run_nodes (id, run_id, node_id, status, session_id) VALUES ('n1', 'wfr1', 'a', 'succeeded', ?), ('n2', 'wfr1', 'b', 'succeeded', ?)`, node1, node2)
 	require.NoError(t, err)
@@ -1187,13 +1184,13 @@ func TestContinueFromExecution_WorkflowRunCopiesNodeSessions(t *testing.T) {
 
 	msgs, err := store.GetMessagesBySessionIDRaw(newID)
 	require.NoError(t, err)
-	require.Len(t, msgs, 6, "运行会话 + 两条节点会话的全部消息按顺序合并")
-	assert.Equal(t, "运行开始", msgs[0].Content)
+	require.Len(t, msgs, 5, "初始输入（来自 workflow_runs.input）+ 两条节点会话的全部消息按顺序合并")
+	assert.Equal(t, "写一篇爽文", msgs[0].Content, "用户填的初始输入补成首条用户消息")
+	assert.Equal(t, "user", msgs[0].Role)
 	assert.Equal(t, "写一篇爽文", msgs[1].Content)
 	assert.Equal(t, "草稿正文", msgs[2].Content)
 	assert.Equal(t, "请定稿", msgs[3].Content)
 	assert.Equal(t, "定稿正文", msgs[4].Content)
-	assert.Equal(t, "运行完成", msgs[5].Content)
 	assert.Equal(t, service.MessageSourceWorkflowPrompt, msgs[1].Source, "prompt tag follows the message")
 	for _, m := range msgs {
 		assert.Empty(t, m.AgentID, "节点会话的发言人 id 不该带进普通单聊")
@@ -1231,8 +1228,6 @@ func TestContinueFromExecution_WorkflowRunWithoutNodeSessions(t *testing.T) {
 
 	taskID := helperCreateScheduledTask(t, "爽文", "builtin")
 	runSess, err := service.CreateSession("/project", "workflow", "爽文", "", "", "workflow", store.SessionTypeWorkflowCron)
-	require.NoError(t, err)
-	_, err = service.AddChatMessage("/project", "workflow", runSess, "system", "运行失败", nil, false, "")
 	require.NoError(t, err)
 	execID := helperCreateTaskExecution(t, taskID, runSess, "failed")
 
@@ -1298,8 +1293,6 @@ func TestContinueFromExecution_WorkflowRunFallsBackToVisibleAgent(t *testing.T) 
 	taskID := helperCreateScheduledTask(t, "爽文", "usable")
 	runSess, err := service.CreateSession("/project", "workflow", "爽文", "", "", "workflow", store.SessionTypeWorkflowCron)
 	require.NoError(t, err)
-	_, err = service.AddChatMessage("/project", "workflow", runSess, "system", "运行失败", nil, false, "")
-	require.NoError(t, err)
 	execID := helperCreateTaskExecution(t, taskID, runSess, "failed")
 
 	newID, _, err := service.ContinueFromExecution(execID, "/project")
@@ -1320,8 +1313,6 @@ func TestContinueFromExecution_WorkflowRunNoUsableAgentLeavesEmpty(t *testing.T)
 
 	taskID := helperCreateScheduledTask(t, "爽文", "all-disabled")
 	runSess, err := service.CreateSession("/project", "workflow", "爽文", "", "", "workflow", store.SessionTypeWorkflowCron)
-	require.NoError(t, err)
-	_, err = service.AddChatMessage("/project", "workflow", runSess, "system", "运行失败", nil, false, "")
 	require.NoError(t, err)
 	execID := helperCreateTaskExecution(t, taskID, runSess, "failed")
 

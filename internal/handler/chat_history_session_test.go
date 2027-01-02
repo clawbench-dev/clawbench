@@ -1456,3 +1456,30 @@ func TestServeGlobalSessions_AttachesWorkflowRunStateAcrossProjects(t *testing.T
 	}
 	assert.True(t, got, "the other project's workflow session must be listed")
 }
+
+// 工作流运行会话（主会话）是壳，自己恒为 0 条聊天记录，但它背后关联整次运行
+// 与所有节点会话：归档它必须走软归档（destroyed=false），绝不能被当成「空会话」
+// 硬删（那会把 task_executions 与运行脱钩）。
+func TestArchiveSession_WorkflowRunSessionIsSoftArchived(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sid, err := service.CreateSession(env.ProjectDir, "workflow", "流程运行", "", "", "workflow", "workflow")
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodDelete, "/api/ai/session/archive?session_id="+sid, nil)
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ArchiveSession, req)
+	assertOK(t, w)
+
+	var resp struct {
+		OK        bool `json:"ok"`
+		Destroyed bool `json:"destroyed"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.False(t, resp.Destroyed, "运行会话不能被当成空会话硬删")
+
+	var archived int
+	require.NoError(t, store.ReadDB().QueryRow("SELECT archived FROM chat_sessions WHERE id = ?", sid).Scan(&archived))
+	assert.Equal(t, 1, archived, "行还在，只是被归档")
+}

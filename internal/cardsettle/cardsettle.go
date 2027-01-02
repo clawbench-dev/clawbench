@@ -359,6 +359,45 @@ func AnnotateCardStates(sessionID string, messages []model.ChatMessage) []model.
 	return messages
 }
 
+// AnnotateCardStatesBySession is AnnotateCardStates for a message list that
+// spans SEVERAL sessions (a workflow run's aggregated timeline): each message
+// is settled against the session it came from (model.ChatMessage.SessionID),
+// and each session's settlements are loaded once — not once per session over
+// the whole list, which is quadratic on long runs.
+//
+// Messages without a SessionID fall back to fallbackSessionID.
+func AnnotateCardStatesBySession(fallbackSessionID string, messages []model.ChatMessage) []model.ChatMessage {
+	if len(messages) == 0 || !store.ReadDBReady() {
+		return messages
+	}
+	settlementsBySession := map[string]map[string]CardSettlement{}
+	for i := range messages {
+		sid := messages[i].SessionID
+		if sid == "" {
+			sid = fallbackSessionID
+		}
+		if sid == "" || !strings.Contains(messages[i].Content, `"type":"card"`) {
+			continue
+		}
+		settlements, seen := settlementsBySession[sid]
+		if !seen {
+			var err error
+			settlements, err = GetCardSettlements(sid)
+			if err != nil {
+				settlements = nil
+			}
+			settlementsBySession[sid] = settlements
+		}
+		if len(settlements) == 0 {
+			continue
+		}
+		if patched, changed := annotateCardContent(messages[i].Content, settlements); changed {
+			messages[i].Content = patched
+		}
+	}
+	return messages
+}
+
 // annotateCardContent returns the content with the card blocks' state/answers
 // filled in past.
 func annotateCardContent(content string, settlements map[string]CardSettlement) (string, bool) {

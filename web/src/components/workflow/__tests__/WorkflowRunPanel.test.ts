@@ -68,7 +68,7 @@ describe('WorkflowRunPanel', () => {
     expect(wrapper.find('[data-role="workflow-run-header"]').exists()).toBe(false)
   })
 
-  it('shows the unified header (stage strip + status + flow-snapshot pill) once the run is loaded', async () => {
+  it('shows the unified header (segmented progress + status + flow-snapshot pill) once the run is loaded', async () => {
     const wrapper = mountPanel({ run: makeRun() })
     await flushPromises()
     // 概览视图与节点视图共用同一个头部（WorkflowStageHeader）。
@@ -107,10 +107,21 @@ describe('WorkflowRunPanel', () => {
     wrapper.unmount()
   })
 
-  it('opens on the node-graph overview, not the chat timeline', () => {
-    const wrapper = mountPanel({ enabled: true })
-    // 默认是全景视图：不直接渲染聊天消息插槽，等用户点节点再进入会话。
+  it('opens on the execution timeline overview, not the chat message list', () => {
+    const wrapper = mountPanel({ enabled: true, run: makeRun() })
+    // 默认是执行时间轴（RunStructure）：不渲染聊天消息插槽，等用户点节点再进会话。
+    expect(wrapper.find('.wf-structure').exists()).toBe(true)
     expect(wrapper.find('.messages-stub').exists()).toBe(false)
+  })
+
+  // 运行详情刷新（如从快照页返回后重新拉取）后仍是时间轴，不会被换成消息列表。
+  it('keeps the timeline when the run detail is refreshed', async () => {
+    const wrapper = mountPanel({ enabled: true, run: makeRun() })
+    expect(wrapper.find('.wf-structure').exists()).toBe(true)
+    await wrapper.setProps({ run: makeRun({ status: 'succeeded' }) })
+    expect(wrapper.find('.wf-structure').exists()).toBe(true)
+    expect(wrapper.find('.messages-stub').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   // 运行详情还没到时概览页用骨架屏占位，不再只显示一行「正在读取运行…」；
@@ -164,9 +175,8 @@ describe('WorkflowRunPanel', () => {
     wrapper.unmount()
   })
 
-  // 状态、进度、轮次、成功/跳过/已暂停/待执行明细只在顶部吸顶条说一次，只读；整条运行级的
-  // 操作都在概览页底部 Footer 上（WorkflowRunPanel）。
-  it('keeps the progress breakdown in the sticky status bar only', async () => {
+  // 概览头部只讲整条运行：状态行 + 分段进度条 +「已完成 X / Y 节点」；明细不再单列。
+  it('shows the segmented progress and the done/total node count in the overview header', async () => {
     const wrapper = mountPanel({
       run: makeRun({
         status: 'succeeded',
@@ -179,19 +189,10 @@ describe('WorkflowRunPanel', () => {
     })
     await flushPromises()
     const bar = wrapper.find('[data-role="workflow-statusbar"]')
-    expect(bar.find('.wf-run-breakdown').exists()).toBe(true)
-    expect(wrapper.findAll('.wf-run-breakdown').length).toBe(1)
-    // 进度明细的占位符必须都被填上（缺 paused 参数会原样渲染 `{paused}`）。
-    const breakdown = bar.find('.wf-run-breakdown').text()
-    expect(breakdown).toContain('成功 3')
-    expect(breakdown).toContain('跳过 1')
-    expect(breakdown).toContain('已暂停 1')
-    expect(breakdown).toContain('待执行 0')
-    expect(breakdown).not.toContain('{paused}')
-    expect(breakdown).not.toContain('{ok}')
-    // 有环路的图里「n/m 步」的分母（固定节点数）会和实际执行步数对不上，
-    // 所以状态条不再显示这个计数，只看按节点分类的明细。
-    expect(bar.text()).not.toContain('workflow.run.steps')
+    expect(bar.find('.wf-ov-progress').exists()).toBe(true)
+    expect(bar.find('.wf-ov-count').text()).toContain('已完成 4 / 5 节点')
+    // 旧的分类明细（成功 N · 跳过 N …）已删：进度改成按节点数画的一条进度条。
+    expect(wrapper.find('.wf-run-breakdown').exists()).toBe(false)
     wrapper.unmount()
   })
 

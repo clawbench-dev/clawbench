@@ -70,6 +70,10 @@ func scanChatMessageRows(rows *sql.Rows, sessionID string) ([]model.ChatMessage,
 // GetChatHistory retrieves all chat messages for a given project path, backend, and session.
 // Returns full content (no stripping). Used by non-chat-panel callers (fork, RAG, etc.).
 func GetChatHistory(projectPath, backend, sessionID string) ([]model.ChatMessage, error) {
+	// 工作流运行会话（主会话）是壳，自己没有聊天记录：别从这里拿它的行。
+	if workflowRunSessionOwnHistoryEmpty(sessionID) {
+		return []model.ChatMessage{}, nil
+	}
 	projectID, err := store.ProjectIDForPath(projectPath)
 	if err != nil {
 		return nil, err
@@ -103,6 +107,10 @@ func GetChatHistory(projectPath, backend, sessionID string) ([]model.ChatMessage
 // so the total and the returned rows are both pure conversation history — the
 // caller no longer has to subtract a queued count to compute hasMore.
 func GetChatHistoryPaged(projectPath, backend, sessionID string, limit int, beforeID int) ([]model.ChatMessage, int, error) {
+	// 工作流运行会话（主会话）是壳，自己没有聊天记录：聚合读走 GetWorkflowRunHistoryPaged。
+	if workflowRunSessionOwnHistoryEmpty(sessionID) {
+		return []model.ChatMessage{}, 0, nil
+	}
 	projectID, idErr := store.ProjectIDForPath(projectPath)
 	if idErr != nil {
 		return []model.ChatMessage{}, 0, idErr
@@ -166,8 +174,24 @@ func scanMessages(rows *sql.Rows, sessionID string) ([]model.ChatMessage, error)
 	return scanChatMessageRows(rows, sessionID)
 }
 
+// workflowRunSessionOwnHistoryEmpty 报告这条会话是不是工作流运行会话（主会话）——
+// 主会话只是壳：它关联一次运行的所有节点会话，自己**一条 chat_history 都不该有**
+// （节点的提示词、追问、回答、产出全在各自的节点会话里；运行进度、暂停原因、
+// 哪一步在跑全在 workflow_runs / workflow_run_nodes）。
+//
+// 两条防线：写入口（insertChatMessageTx）直接拒绝往主会话写消息；下面这几个
+// 读入口对主会话返回空——想拿主会话的聊天记录「干活」的代码拿不到东西，只能走
+// GetWorkflowRunHistoryPaged（聚合节点会话）或运行详情。加新读路径时用这个函数
+// 判断，别自己查 chat_history。
+func workflowRunSessionOwnHistoryEmpty(sessionID string) bool {
+	return IsWorkflowRunSession(sessionID)
+}
+
 // GetChatMessageCount returns the number of messages in a session (including streaming).
 func GetChatMessageCount(sessionID string) (int, error) {
+	if workflowRunSessionOwnHistoryEmpty(sessionID) {
+		return 0, nil
+	}
 	var count int
 	if err := store.ReadDB().QueryRow("SELECT COUNT(*) FROM chat_history WHERE session_id = ?", sessionID).Scan(&count); err != nil {
 		return 0, err
@@ -178,6 +202,9 @@ func GetChatMessageCount(sessionID string) (int, error) {
 // GetFinalizedMessageCount returns the number of finalized (non-streaming) messages in a session.
 // Used to determine whether a session has real content worth preserving for RAG.
 func GetFinalizedMessageCount(sessionID string) (int, error) {
+	if workflowRunSessionOwnHistoryEmpty(sessionID) {
+		return 0, nil
+	}
 	var count int
 	if err := store.ReadDB().QueryRow("SELECT COUNT(*) FROM chat_history WHERE session_id = ? AND streaming = 0", sessionID).Scan(&count); err != nil {
 		return 0, err
@@ -205,6 +232,9 @@ const indexSummaryMaxRunes = 200
 // Queued messages are absent by construction: they live in queued_messages
 // until they are dequeued into chat_history.
 func GetConversationIndex(sessionID string) ([]model.ChatMessage, error) {
+	if workflowRunSessionOwnHistoryEmpty(sessionID) {
+		return []model.ChatMessage{}, nil
+	}
 	// Resolve the session's group-chat policy ONCE, before the rows cursor is
 	// opened: IsGroupSession issues its own query, and calling it inside the
 	// loop would need a second read connection while the cursor still holds the
@@ -318,6 +348,9 @@ func GetMessageByID(id int64) (*model.ChatMessage, error) {
 // queued messages are absent by construction (they live in queued_messages
 // until dequeued), so no queued filter is needed.
 func GetMessagesBySessionID(sessionID string) ([]model.ChatMessage, error) {
+	if workflowRunSessionOwnHistoryEmpty(sessionID) {
+		return []model.ChatMessage{}, nil
+	}
 	rows, err := store.ReadDB().Query(
 		"SELECT "+chatMessageColumns+" FROM chat_history WHERE session_id = ? AND streaming = 0 ORDER BY id ASC",
 		sessionID,
@@ -336,6 +369,9 @@ func GetMessagesBySessionID(sessionID string) ([]model.ChatMessage, error) {
 // selection, not the bodies — loading every content blob just to check membership
 // read megabytes it never used.
 func GetFinalizedMessageIDs(sessionID string) ([]int64, error) {
+	if workflowRunSessionOwnHistoryEmpty(sessionID) {
+		return []int64{}, nil
+	}
 	rows, err := store.ReadDB().Query(
 		"SELECT id FROM chat_history WHERE session_id = ? AND streaming = 0 ORDER BY id ASC",
 		sessionID,
@@ -444,6 +480,9 @@ type AssistantRawContent struct {
 // GetAssistantRawContentsWithIDs is GetAssistantRawContents plus each row's id,
 // same ordering (newest first) and same limit.
 func GetAssistantRawContentsWithIDs(sessionID string) ([]AssistantRawContent, error) {
+	if workflowRunSessionOwnHistoryEmpty(sessionID) {
+		return nil, nil
+	}
 	rows, err := store.ReadDB().Query(
 		"SELECT id, content FROM chat_history WHERE session_id = ? AND role = 'assistant' AND streaming = 0 ORDER BY id DESC LIMIT ?",
 		sessionID, previewAssistantContentLimit,
@@ -685,10 +724,26 @@ func insertChatMessageTx(tx *sql.Tx, projectID int64, backend, sessionID, role, 
 	// The conversation index reads this line instead of parsing the message
 	// body. Only assistant replies need it; resolve the group policy from the
 	// session row inside the same transaction.
+	//
+	// 工作流运行会话（主会话）只是壳，**一条聊天记录都不该写**：节点对话都在
+	// 各自的节点会话里，运行进度看 workflow_runs / workflow_run_nodes。这里
+	// 是唯一的写入口，所以守卫就放在这：任何路径想往主会话写一条消息都会被
+	// 拒绝，而不是悄悄写进去、又变成「主会话里怎么有聊天记录」。
 	preview := ""
+	var sessionType string
+	if serr := tx.QueryRow("SELECT COALESCE(session_type, '') FROM chat_sessions WHERE id = ?", sessionID).Scan(&sessionType); serr != nil && !errors.Is(serr, sql.ErrNoRows) {
+		// Fail closed: a failed lookup must never let a write slip into a run
+		// session just because its type could not be read. The one exception is
+		// a minimal schema without the column (test fixtures) — there is no run
+		// session type to be fooled about, so treat it as an ordinary session.
+		if !strings.Contains(serr.Error(), "no such column") {
+			return 0, false, fmt.Errorf("read session type for %s: %w", sessionID, serr)
+		}
+	}
+	if sessionType == store.SessionTypeWorkflow || sessionType == store.SessionTypeWorkflowCron {
+		return 0, false, fmt.Errorf("workflow run session %s has no chat history of its own", sessionID)
+	}
 	if role == "assistant" {
-		var sessionType string
-		_ = tx.QueryRow("SELECT COALESCE(session_type, '') FROM chat_sessions WHERE id = ?", sessionID).Scan(&sessionType)
 		preview = ChatMessagePreview(content, IsGroupSessionType(sessionType))
 	}
 	result, txErr := tx.Exec(
@@ -859,6 +914,37 @@ func applyAutoTitle(sessionID, content string, files []model.FileEntry, fallback
 		return false, err
 	}
 	return titled, tx.Commit()
+}
+
+// AutoTitleFromText names a placeholder-titled session from a piece of text that
+// is NOT a chat message — a workflow run session has no chat rows of its own
+// (the run input lives in workflow_runs.input), but the run session is still
+// titled the way a single chat is named by its first message: locally from the
+// text first, then (when enabled) overwritten by the AI rename. Only a
+// placeholder title is touched; a title the user renamed stays.
+func AutoTitleFromText(sessionID, text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	tx, err := store.WriteBegin()
+	if err != nil {
+		slog.Warn("auto-title: begin tx failed", slog.String("session", sessionID), slog.String("err", err.Error()))
+		return
+	}
+	defer store.WriteUnlock()
+	defer tx.Rollback()
+	titled, err := maybeAutoTitleSessionTx(tx, sessionID, text, nil, "")
+	if err != nil {
+		slog.Warn("auto-title: failed", slog.String("session", sessionID), slog.String("err", err.Error()))
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		slog.Warn("auto-title: commit failed", slog.String("session", sessionID), slog.String("err", err.Error()))
+		return
+	}
+	if titled {
+		ScheduleAutoRename(sessionID, text, nil)
+	}
 }
 
 // titleFromFileEntries builds a session title from file entries by extracting

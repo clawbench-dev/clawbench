@@ -33,8 +33,8 @@ func setupDB(t *testing.T) {
 }
 
 // 工作流运行会话的历史是**跨会话聚合**的：一次节点执行 = 一条普通会话，它的
-// 消息写在节点会话自己身上，运行会话只放跨节点的东西。总览屏读到的必须是两边
-// 合起来的、按写入先后排好的那一串。
+// 消息写在节点会话自己身上；运行会话（主会话）是壳，一条聊天记录都没有，所以
+// 聚合**只读节点会话**。总览屏读到的必须是按写入先后排好的那一串。
 func TestGetWorkflowRunHistoryPaged_AggregatesNodeSessions(t *testing.T) {
 	setupDB(t)
 
@@ -45,16 +45,14 @@ func TestGetWorkflowRunHistoryPaged_AggregatesNodeSessions(t *testing.T) {
 	other := helperCreateSessionWithType(t, "chat")
 	helperCreateWorkflowRunTables(t, runSid, []string{nodeA1, nodeA2})
 
-	// 交错写入：运行会话系统行 → 节点1 的用户/助手 → 运行会话确认卡 → 节点2。
-	_, err := service.AddChatMessage("/project", "workflow", runSid, "system", "第 1 步 · 甲", nil, false, "")
-	require.NoError(t, err)
-	_, err = service.AddChatMessageWithAgent("/project", "workflow", nodeA1, "user", "开始干活", nil, false, "", nodeA1)
+	// 交错写入：节点1 的用户/助手 → 节点2 → 节点1 的追问。
+	_, err := service.AddChatMessageWithAgent("/project", "workflow", nodeA1, "user", "开始干活", nil, false, "", nodeA1)
 	require.NoError(t, err)
 	_, err = service.AddChatMessageWithAgent("/project", "workflow", nodeA1, "assistant", "干完了", nil, false, "", nodeA1)
 	require.NoError(t, err)
-	_, err = service.AddChatMessage("/project", "workflow", runSid, "assistant", "确认卡", nil, false, "")
-	require.NoError(t, err)
 	_, err = service.AddChatMessageWithAgent("/project", "workflow", nodeA2, "user", "再来一遍", nil, false, "", nodeA2)
+	require.NoError(t, err)
+	_, err = service.AddChatMessageWithAgent("/project", "workflow", nodeA1, "user", "追问", nil, false, "", nodeA1)
 	require.NoError(t, err)
 	// 别的会话（不在这个运行里）的消息绝不能混进来。
 	_, err = service.AddChatMessage("/project", "claude", other, "user", "无关会话", nil, false, "")
@@ -62,22 +60,21 @@ func TestGetWorkflowRunHistoryPaged_AggregatesNodeSessions(t *testing.T) {
 
 	msgs, total, err := wfhistory.GetWorkflowRunHistoryPaged("/project", runSid, 0, 0)
 	require.NoError(t, err)
-	require.Equal(t, 5, total)
-	require.Len(t, msgs, 5)
-	assert.Equal(t, []string{"第 1 步 · 甲", "开始干活", "干完了", "确认卡", "再来一遍"},
-		[]string{msgs[0].Content, msgs[1].Content, msgs[2].Content, msgs[3].Content, msgs[4].Content})
+	require.Equal(t, 4, total)
+	require.Len(t, msgs, 4)
+	assert.Equal(t, []string{"开始干活", "干完了", "再来一遍", "追问"},
+		[]string{msgs[0].Content, msgs[1].Content, msgs[2].Content, msgs[3].Content})
 
 	// 每条消息都带着它自己那条会话的 id（前端据此归属节点）。
-	assert.Equal(t, runSid, msgs[0].SessionID)
+	assert.Equal(t, nodeA1, msgs[0].SessionID)
 	assert.Equal(t, nodeA1, msgs[1].SessionID)
-	assert.Equal(t, nodeA1, msgs[2].SessionID)
-	assert.Equal(t, runSid, msgs[3].SessionID)
-	assert.Equal(t, nodeA2, msgs[4].SessionID)
+	assert.Equal(t, nodeA2, msgs[2].SessionID)
+	assert.Equal(t, nodeA1, msgs[3].SessionID)
 
 	// 分页游标：id < 游标取最近 2 条。
-	page, total, err := wfhistory.GetWorkflowRunHistoryPaged("/project", runSid, 2, int(msgs[3].ID))
+	page, total, err := wfhistory.GetWorkflowRunHistoryPaged("/project", runSid, 2, int(msgs[2].ID))
 	require.NoError(t, err)
-	require.Equal(t, 5, total)
+	require.Equal(t, 4, total)
 	require.Len(t, page, 2)
 	assert.Equal(t, []string{"开始干活", "干完了"}, []string{page[0].Content, page[1].Content})
 
@@ -85,7 +82,77 @@ func TestGetWorkflowRunHistoryPaged_AggregatesNodeSessions(t *testing.T) {
 	latest, _, err := wfhistory.GetWorkflowRunHistoryPaged("/project", runSid, 2, 0)
 	require.NoError(t, err)
 	require.Len(t, latest, 2)
-	assert.Equal(t, []string{"确认卡", "再来一遍"}, []string{latest[0].Content, latest[1].Content})
+	assert.Equal(t, []string{"再来一遍", "追问"}, []string{latest[0].Content, latest[1].Content})
+
+	// 运行会话（主会话）自己一条聊天记录都没有：聚合里不会出现它名下的行。
+	assert.Equal(t, 0, countRowsFor(t, runSid))
+
+	// 就算库里真的躺着一条主会话名下的旧行（老版本写的 / 迁移漏掉的），
+	// 聚合也必须读不到它 —— 只读节点会话。
+	_, err = store.WriteExec(
+		`INSERT INTO chat_history (project_id, role, content, session_id, backend, streaming) VALUES (?, 'system', '旧系统行', ?, 'workflow', 0)`,
+		projectIDForTest(t), runSid)
+	require.NoError(t, err)
+	msgs2, total2, err := wfhistory.GetWorkflowRunHistoryPaged("/project", runSid, 0, 0)
+	require.NoError(t, err)
+	require.Equal(t, 4, total2, "主会话名下的旧行不计入聚合")
+	for _, m := range msgs2 {
+		assert.NotEqual(t, runSid, m.SessionID, "聚合结果里不能有主会话的消息")
+	}
+}
+
+// 运行会话是壳：往它写聊天记录会被 service 的写入口直接拒绝。
+func TestWorkflowRunSessionRejectsChatWrites(t *testing.T) {
+	setupDB(t)
+	runSid := helperCreateSessionWithType(t, "workflow")
+
+	_, err := service.AddChatMessage("/project", "workflow", runSid, "system", "运行开始", nil, false, "")
+	require.Error(t, err)
+	_, err = service.AddChatMessageWithAgent("/project", "workflow", runSid, "user", "输入", nil, false, "", "")
+	require.Error(t, err)
+	assert.Equal(t, 0, countRowsFor(t, runSid))
+
+	// 读入口也拿不到（守卫）：只有聚合节点会话那条路。
+	msgs, err := service.GetMessagesBySessionID(runSid)
+	require.NoError(t, err)
+	assert.Empty(t, msgs)
+	paged, total, err := service.GetChatHistoryPaged("/project", "workflow", runSid, 0, 0)
+	require.NoError(t, err)
+	assert.Empty(t, paged)
+	assert.Equal(t, 0, total)
+	all, err := service.GetChatHistory("/project", "workflow", runSid)
+	require.NoError(t, err)
+	assert.Empty(t, all)
+	n, err := service.GetChatMessageCount(runSid)
+	require.NoError(t, err)
+	assert.Equal(t, 0, n)
+	finalized, err := service.GetFinalizedMessageCount(runSid)
+	require.NoError(t, err)
+	assert.Equal(t, 0, finalized)
+	idx, err := service.GetConversationIndex(runSid)
+	require.NoError(t, err)
+	assert.Empty(t, idx)
+	ids, err := service.GetFinalizedMessageIDs(runSid)
+	require.NoError(t, err)
+	assert.Empty(t, ids)
+	raw, err := service.GetAssistantRawContentsWithIDs(runSid)
+	require.NoError(t, err)
+	assert.Empty(t, raw)
+}
+
+// projectIDForTest 拿 /project 的项目 id（聚合测试里的项目路径）。
+func projectIDForTest(t *testing.T) int64 {
+	t.Helper()
+	pid, err := store.ProjectIDForPath("/project")
+	require.NoError(t, err)
+	return pid
+}
+
+func countRowsFor(t *testing.T, sessionID string) int {
+	t.Helper()
+	var n int
+	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM chat_history WHERE session_id = ?", sessionID).Scan(&n))
+	return n
 }
 
 // 普通会话不走聚合（只读它自己），免得把无关会话的消息拉进来。

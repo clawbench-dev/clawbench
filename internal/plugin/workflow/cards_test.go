@@ -360,7 +360,7 @@ func TestSubmitHandoff_OldCardStillClickable(t *testing.T) {
 	waitRunSettled(t, "r3")
 }
 
-// 无人值守催卡：模型没写交接卡就发系统消息催它写，写出来才往下走。
+// 无人值守催卡：模型没写交接卡就在节点会话里发催卡提示，写出来才往下走。
 func TestHandoff_UnattendedNudgesUntilCardAppears(t *testing.T) {
 	useFixtureDB(t)
 	insertWorkflowChatTables(t)
@@ -369,10 +369,6 @@ func TestHandoff_UnattendedNudgesUntilCardAppears(t *testing.T) {
 	require.NoError(t, insertRun(run))
 
 	e := newEngine(run, "/tmp/proj", "sess-run")
-	var nudges []string
-	old := streamHooks.user
-	streamHooks.user = func(_, _, text string) { nudges = append(nudges, text) }
-	t.Cleanup(func() { streamHooks.user = old })
 	e.mu.Lock()
 	e.state = &run.State
 	e.mu.Unlock()

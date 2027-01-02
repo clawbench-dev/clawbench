@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"strings"
 	"time"
 
@@ -161,56 +160,6 @@ func handoffParseReason(detail string) string {
 // noAgentReason 拼「专家不存在」的原因（带 id）。
 func noAgentReason(agentID string) string {
 	return withDetail(reasonNoAgent, agentID)
-}
-
-// pauseReasonMessage 把原因代码翻成中文短句：只给写进会话的系统消息用
-// （界面上的暂停原因由前端按当前语言翻译）。
-func pauseReasonMessage(reason string) string { //nolint:gocyclo // 原因代码到中文短句的穷举映射，拆开反而看不出全貌
-	code, detail := splitReason(reason)
-	switch code {
-	case reasonStoppedByUser:
-		return "已暂停（你点的）"
-	case reasonTimeout:
-		return "超时"
-	case reasonProcessExit:
-		return "进程异常退出"
-	case reasonRestart:
-		return "服务重启打断"
-	case reasonAsked:
-		return "等你回答"
-	case reasonHandoffConfirm:
-		return "等你确认交接"
-	case reasonNoHandoff:
-		return "还没写出交接卡"
-	case reasonHandoffParse:
-		return "交接卡格式不对：" + handoffParseDetailText(detail)
-	case reasonNoEdge:
-		return "交出的走向没有命中任何连线"
-	case reasonNoAgent:
-		return "专家不存在：" + detail + "（改图或补专家）"
-	case reasonCancelled:
-		return "已取消"
-	case reasonWaitTimeout:
-		return "等待超时，无人应答"
-	case reasonRunTimeout:
-		return "运行超时"
-	case reasonLoopLimit:
-		return "超过循环上限：" + detail
-	case reasonStuck:
-		return "调度卡住：没有任何节点可以推进"
-	case reasonNodeBusy:
-		return "节点会话正忙，拒绝并发执行"
-	case reasonSessionCreate:
-		return "创建节点会话失败：" + detail
-	case reasonRecordFailed:
-		return "写节点记录失败：" + detail
-	case reasonPromptVar:
-		return "提示词引用了不存在的节点：" + detail
-	case reasonBackendFailed:
-		return "智能体出错：" + detail
-	default:
-		return reason
-	}
 }
 
 // runAgentNode 执行智能体节点。
@@ -494,23 +443,18 @@ func (e *engine) nudgeHandoff(ctx context.Context, st nodeStart, nodeSess string
 		lastMsgID = res.MsgID
 	}
 	// 催到上限仍不写交接卡 / 一直写坏 / 走向始终没命中：留「已暂停」并写原因（由
-	// 定时运行的等待超时兜底收尾），并在会话里留一条系统说明。走向没命中时把最后
-	// 那张卡照常交回去，由引擎按「交出的走向未命中任何连线」落暂停。
-	msg := "模型没有写出交接卡（已催促 " + strconv.Itoa(maxHandoffNudges) + " 次）"
+	// 定时运行的等待超时兜底收尾）。走向没命中时把最后那张卡照常交回去，由引擎
+	// 按「交出的走向未命中任何连线」落暂停。
 	pauseReason := reasonNoHandoff
 	if routeMiss {
-		msg = "交出的走向没有命中任何连线（已催促 " + strconv.Itoa(maxHandoffNudges) + " 次）"
-		emitSystem(st.ProjectPath, st.RunSessionID, msg)
 		if lastHandoff != nil {
 			return nodeOutcome{Status: NodeSucceeded, Output: lastHandoff.Content, MsgID: lastMsgID, Handoff: lastHandoff}
 		}
 		return nodeOutcome{Status: NodePaused, Error: reasonNoEdge, MsgID: lastMsgID}
 	}
 	if lastParse != nil {
-		msg = "交接卡格式不对（已催促 " + strconv.Itoa(maxHandoffNudges) + " 次）：" + lastParse.Reason
 		pauseReason = handoffParseReason(lastParse.Code)
 	}
-	emitSystem(st.ProjectPath, st.RunSessionID, msg)
 	return nodeOutcome{Status: NodePaused, Error: pauseReason, MsgID: lastMsgID}
 }
 

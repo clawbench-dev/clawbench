@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { mount } from '@vue/test-utils'
 import WorkflowStageHeader from '@/components/workflow/WorkflowStageHeader.vue'
 import type { WorkflowGraph, WorkflowRun } from '@/components/workflow/api'
 import { readWebFile } from '@/testUtils/readWebFile'
@@ -78,156 +78,133 @@ describe('WorkflowStageHeader', () => {
     mockStartHandoff.mockResolvedValue(undefined)
   })
 
-  // 一列 = 一个阶段：并行节点同列，列数 = 图的分层数。
-  it('renders one column per stage with parallel nodes in the same column', () => {
-    const w = mountHeader(makeRun())
-    const cols = w.findAll('.wf-stage-col')
-    expect(cols).toHaveLength(3)
-    expect(cols[1].findAll('.wf-stage-chip')).toHaveLength(2)
-    expect(w.findAll('.wf-stage-chip[data-node-id="n3"]').length).toBeGreaterThan(0)
-    w.unmount()
-  })
+  // ── 节点视图：只画「自己那条轴」 ──
 
-  // 状态并进阶段条：下面那行状态不再单起一行，正在跑的那一格整格呼吸 + 状态圆点。
-  it('shows the viewed step status on the stage strip, without a separate status line', () => {
+  // 一条线 = 已跑过的上游 + 自己 + 已跑过的下游；并行的兄弟分支不出现。
+  it('draws only the current node’s own line (siblings on other branches are absent)', () => {
     const w = mountHeader(makeRun())
-    expect(w.find('.wf-stage-line').exists()).toBe(false)
-    expect(w.find('.wf-stage-name').exists()).toBe(false)
-    expect(w.find('.wf-stage-meta').exists()).toBe(false)
-    // 状态圆点只剩窄栏胶囊里那一颗，不再单独起一行。
-    expect(w.findAll('[data-role="workflow-stage-badge"]')).toHaveLength(1)
-    expect(w.find('.wf-stage-mprogress [data-role="workflow-stage-badge"]').attributes('data-status')).toBe('running')
+    const ids = w.findAll('.wf-stage-chip').map((c) => c.attributes('data-node-id'))
+    expect(ids).toContain('n1')
+    expect(ids).toContain('n2')
+    // 评审·文风 是并行的兄弟分支，不在这条线上。
+    expect(ids).not.toContain('n3')
+    // 当前节点高亮。
     expect(w.find('.wf-stage-chip.is-viewed').attributes('data-node-id')).toBe('n2')
     expect(w.find('.wf-stage-chip.is-viewed').attributes('data-status')).toBe('running')
-    expect(w.text()).toContain('workflow.run.stageParallelShort:{"n":2}')
     w.unmount()
   })
 
-  // 窄栏收成一行：状态圆点长在胶囊按钮上，文字仍只写「第 N / M 阶段 · 节点名」。
-  it('puts the status dot into the narrow bar pill', () => {
+  // 当前节点还没交接：后面接一段渐隐虚线 + 「待定」。
+  it('appends a faded dashed tail with the pending label while the step has not handed off', () => {
     const w = mountHeader(makeRun())
-    const pill = w.find('[data-action="workflow-stage-toggle"]')
-    expect(pill.find('.wf-stage-mdot').attributes('data-status')).toBe('running')
-    expect(pill.attributes('data-status')).toBe('running')
-    expect(pill.find('.wf-stage-mlabel').text()).toBe('workflow.run.stageCompact:{"n":2,"total":3}')
-    expect(pill.find('.wf-stage-msub').text()).toBe('评审·论据 · workflow.run.stageParallelShort:{"n":2}')
+    expect(w.find('.wf-chain-dash').exists()).toBe(true)
+    const unknown = w.find('[data-role="workflow-chain-unknown"]')
+    expect(unknown.exists()).toBe(true)
+    expect(unknown.text()).toBe('workflow.run.chainPending')
     w.unmount()
   })
 
-  // 没走的分支留在原位划掉（data-status=skipped，名字走删除线）；还没轮到的是 pending。
-  it('keeps skipped branches in place and marks pending nodes', () => {
-    const w = mountHeader(makeRun({ nodeStatuses: { n1: 'succeeded', n2: 'running', n3: 'skipped', n4: 'pending' } }))
-    const skipped = w.find('.wf-stage-chip[data-node-id="n3"]')
-    expect(skipped.attributes('data-status')).toBe('skipped')
-    expect(skipped.find('.wf-stage-chip-name').text()).toBe('评审·文风')
-    expect(w.find('.wf-stage-chip[data-node-id="n4"]').attributes('data-status')).toBe('pending')
-    w.unmount()
-  })
-
-  // 你正在看旧节点、引擎已经走到下一步：下面多一行说明（当前格已经是黄色 + 圆点）。
-  it('explains when the engine has moved on from the viewed step', () => {
-    const w = mountHeader(makeRun(), { nodeId: 'n1', name: '起草', execId: 'x1', sessionId: 's-n1' })
-    const hint = w.find('[data-role="workflow-stage-hint"]')
-    expect(hint.exists()).toBe(true)
-    expect(hint.text()).toContain('workflow.run.stageViewingOther')
-    expect(w.find('.wf-stage-chip[data-node-id="n2"]').attributes('data-status')).toBe('running')
-    w.unmount()
-  })
-
-  // 已暂停：提示行照旧（原因是节点 error，没有就退回固定提示），窄栏圆点变橙。
-  it('surfaces the paused state on the viewed step', () => {
-    const w = mountHeader(makeRun(), { nodeId: 'n3', name: '评审·文风', execId: 'x3', sessionId: 's-n3' })
-    expect(w.find('[data-role="workflow-stage-badge"]').attributes('data-status')).toBe('paused')
-    expect(w.find('.wf-stage-chip.is-viewed').attributes('data-status')).toBe('paused')
-    expect(w.find('[data-role="workflow-stage-hint"]').text()).toBe('workflow.run.stageWaitingHint')
-    w.unmount()
-  })
-
-  // 暂停时只有一个「现在交接」按钮（「继续」已删：想接着聊直接在下面输入框说），
-  // 信息区是一条带图标的横幅，按钮带 v-tip 说明；按钮在头部右侧的命令组里。
-  it('shows one handoff button with a tooltip and an info banner on pause', () => {
-    const w = mountHeader(
-      makeRun({ status: 'paused' }),
-      { nodeId: 'n3', name: '评审·文风', execId: 'x3', sessionId: 's-n3' },
-    )
-    const hint = w.find('[data-role="workflow-stage-hint"]')
-    const banner = hint.find('.wf-stage-hint-banner')
-    expect(banner.exists()).toBe(true)
-    expect(banner.find('.wf-stage-hint-icon').exists()).toBe(true)
-    expect(banner.find('.wf-stage-hint-text').text()).toBe('workflow.run.stageWaitingHint')
-    expect(w.find('[data-action="workflow-resume-node"]').exists()).toBe(false)
-    const commands = w.find('[data-role="workflow-run-commands"]')
-    const btn = commands.find('[data-action="workflow-start-handoff"]')
-    expect(btn.exists()).toBe(true)
-    expect(btn.attributes('title')).toBe('workflow.run.startHandoffTip')
-    w.unmount()
-  })
-
-  // 横幅一律不缩进：两个视图都从最左排起（不跟返回圆钮 / 阶段条对齐）。
-  it('never indents the hint banner', () => {
-    const overview = mount(WorkflowStageHeader, { props: { run: makeRun({ status: 'paused' }), viewed: null } })
-    expect(overview.find('[data-role="workflow-stage-hint"]').classes()).not.toContain('is-indented')
-    overview.unmount()
-    const nodeView = mountHeader(makeRun({ status: 'paused' }), { nodeId: 'n3', name: '评审·文风', execId: 'x3', sessionId: 's-n3' })
-    expect(nodeView.find('[data-role="workflow-stage-hint"]').classes()).not.toContain('is-indented')
-    nodeView.unmount()
-    const src = readWebFile('src/components/workflow/WorkflowStageHeader.vue')
-    const rule = src.match(/^\.wf-stage-hint\s*\{([^}]*)\}/m)?.[1] ?? ''
-    expect(rule).not.toMatch(/padding-left/)
-  })
-
-  // 节点视图只讲这一步：没有整条运行的状态行，也没有整条运行的命令（暂停/继续/中止）。
-  it('keeps the node view to this step only: no run status line, no run-level commands', () => {
-    const w = mountHeader(makeRun())
-    expect(w.find('[data-role="workflow-statusbar"]').exists()).toBe(false)
-    expect(w.find('[data-action="workflow-run-pause"]').exists()).toBe(false)
-    expect(w.find('[data-action="workflow-run-resume"]').exists()).toBe(false)
-    expect(w.find('[data-action="workflow-run-cancel"]').exists()).toBe(false)
-    // 这一步暂停了才有「现在交接」，那是本步的事。
-    const paused = mountHeader(
-      makeRun({ status: 'paused' }),
-      { nodeId: 'n3', name: '评审·文风', execId: 'x3', sessionId: 's-n3' },
-    )
-    expect(paused.find('[data-action="workflow-start-handoff"]').exists()).toBe(true)
-    expect(paused.find('[data-action="workflow-run-cancel"]').exists()).toBe(false)
-    paused.unmount()
-    w.unmount()
-  })
-
-  // 概览视图的状态行只留状态 + 轮次 + 进度明细：「当前节点」和「N 个已暂停」都不再重复。
-  it('drops the duplicated current node and paused count from the overview status line', () => {
-    const w = mount(WorkflowStageHeader, {
-      props: { run: makeRun({ status: 'paused', pausedCount: 2, currentNode: '评审·论据' }), viewed: null },
+  // 这一步已成功且下游跑过：轴变完整，没有「待定」。
+  it('shows the full line without a pending tail once the step succeeded and downstream ran', () => {
+    const run = makeRun({
+      nodeStatuses: { n1: 'succeeded', n2: 'succeeded', n4: 'succeeded' },
+      nodes: [
+        { id: 'x1', runId: 'r1', nodeId: 'n1', nodeName: '起草', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'succeeded', sessionId: 's-n1', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:00Z', finishedAt: '' },
+        { id: 'x2', runId: 'r1', nodeId: 'n2', nodeName: '评审·论据', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'succeeded', sessionId: 's-n2', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:06Z', finishedAt: '' },
+        { id: 'x4', runId: 'r1', nodeId: 'n4', nodeName: '收尾', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'succeeded', sessionId: 's-n4', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:09Z', finishedAt: '' },
+      ],
     })
-    const bar = w.find('[data-role="workflow-statusbar"]')
-    expect(bar.exists()).toBe(true)
-    expect(bar.text()).not.toContain('评审·论据')
-    expect(w.find('[data-role="workflow-run-paused-count"]').exists()).toBe(false)
-    expect(w.find('.wf-run-breakdown').exists()).toBe(true)
+    const w = mountHeader(run, { nodeId: 'n2', name: '评审·论据', execId: 'x2', sessionId: 's-n2' })
+    expect(w.findAll('.wf-stage-chip').map((c) => c.attributes('data-node-id'))).toEqual(['n1', 'n2', 'n4'])
+    expect(w.find('[data-role="workflow-chain-unknown"]').exists()).toBe(false)
     w.unmount()
   })
 
-  // 节点视图已暂停且有原因：横幅写「这一步已暂停：原因。在下方输入框回复，或点「现在交接」」。
-  it('puts the pause reason into the node-view banner', () => {
-    const run = makeRun({ status: 'paused' })
-    run.nodes![2].error = 'stopped_by_user'
-    const w = mountHeader(run, { nodeId: 'n3', name: '评审·文风', execId: 'x3', sessionId: 's-n3' })
-    expect(w.find('[data-role="workflow-stage-hint"]').text())
-      .toBe('workflow.run.stageStoppedHint:{"reason":"workflow.pauseReason.stopped_by_user:{}"}')
+  // 已交接、唯一出边、目标还没跑：那个待执行节点补进轴里，后面再接「待定」。
+  it('shows the single determined next step as a dim chip before the pending tail', () => {
+    const run = makeRun({
+      nodeStatuses: { n1: 'succeeded', n2: 'succeeded', n3: 'skipped', n4: 'pending' },
+    })
+    // n2 成功 → 唯一出边 n4（n4 还没跑过）。
+    const w = mountHeader(run, { nodeId: 'n2', name: '评审·论据', execId: 'x2', sessionId: 's-n2' })
+    const chips = w.findAll('.wf-stage-chip')
+    const last = chips[chips.length - 1]
+    expect(last.attributes('data-node-id')).toBe('n4')
+    expect(last.attributes('data-status')).toBe('pending')
+    expect(w.find('[data-role="workflow-chain-unknown"]').exists()).toBe(true)
     w.unmount()
   })
 
-  // ── 概览视图（viewed 为空）：同一个头部，概览页没有返回按钮 ──
-  it('renders the overview header without a back button and highlights the node the engine is on', () => {
+  // 循环：同一个节点跑几轮就有几格，格子带「第 N 轮」；默认收起，只露前后各 3 格。
+  it('collapses a long looping line to the current node ±3 with a fold chip', async () => {
+    const loopGraph: WorkflowGraph = {
+      version: 1,
+      nodes: [
+        { id: 'a', type: 'agent', name: '起草', x: 0, y: 0 },
+        { id: 'b', type: 'agent', name: '评审', x: 200, y: 0 },
+        { id: 'c', type: 'agent', name: '修改', x: 400, y: 0 },
+      ],
+      edges: [
+        { id: 'e1', from: 'a', to: 'b', condition: { type: 'none' } },
+        { id: 'e2', from: 'b', to: 'c', condition: { type: 'none' } },
+        { id: 'e3', from: 'c', to: 'a', condition: { type: 'none' }, label: '不通过', maxLoops: 3 },
+      ],
+    }
+    const nodes = []
+    for (let it = 0; it < 3; it += 1) {
+      for (const id of ['a', 'b', 'c']) {
+        nodes.push({
+          id: `x-${id}-${it}`, runId: 'r1', nodeId: id, nodeName: id, nodeType: 'agent', agentId: 'ag', model: '',
+          iteration: it, attempt: 0, execSeq: 0, status: 'succeeded', sessionId: `s-${id}-${it}`, messageId: 0,
+          inputPrompt: '', output: '', error: '', startedAt: `2026-01-01T00:0${it}:0${id === 'a' ? 1 : id === 'b' ? 2 : 3}Z`, finishedAt: '',
+        })
+      }
+    }
+    const run = makeRun({ graph: loopGraph, nodes, nodeStatuses: { a: 'succeeded', b: 'succeeded', c: 'running' } })
+    const w = mountHeader(run, { nodeId: 'c', name: 'c', execId: 'x-c-2', sessionId: 's-c-2' })
+    // 9 格、当前是最后一格：只露当前格 + 前面 3 格，前面折成「… 还有 5 个」。
+    expect(w.findAll('.wf-stage-chip')).toHaveLength(4)
+    const fold = w.find('[data-action="workflow-chain-expand"]')
+    expect(fold.exists()).toBe(true)
+    expect(fold.text()).toBe('workflow.run.chainFold:{"n":5}')
+    // 当前格带「第 3 轮」。
+    expect(w.find('.wf-stage-chip.is-viewed .wf-stage-tag').text()).toBe('workflow.run.round:{"n":3}')
+    // 回边小字挂在轴尾。
+    const loops = w.findAll('[data-role="workflow-stage-loop"]')
+    expect(loops).toHaveLength(1)
+    expect(loops[0].text()).toContain('workflow.run.stageLoopBack:{"node":"起草"}')
+    // 展开后全部列出。
+    await fold.trigger('click')
+    expect(w.findAll('.wf-stage-chip')).toHaveLength(9)
+    expect(w.find('[data-action="workflow-chain-collapse"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  // 已取消的运行里残留的 paused 显示成「已取消」，不再催你。
+  it('shows a leftover paused step as cancelled on a cancelled run', () => {
+    const run = makeRun({
+      status: 'cancelled',
+      nodeStatuses: { n1: 'succeeded', n2: 'paused', n3: 'pending', n4: 'pending' },
+      pausedCount: 0,
+    })
+    const w = mountHeader(run, { nodeId: 'n2', name: '评审·论据', execId: 'x2', sessionId: 's-n2' })
+    expect(w.find('.wf-stage-chip.is-viewed').attributes('data-status')).toBe('cancelled')
+    w.unmount()
+  })
+
+  // ── 概览视图 ──
+
+  it('renders the overview header without a back button and with no stage strip', () => {
     const w = mount(WorkflowStageHeader, { props: { run: makeRun(), viewed: null } })
     expect(w.find('[data-action="workflow-node-back"]').exists()).toBe(false)
-    // 概览高亮引擎现在停的那一步（n2 running）。
-    expect(w.find('.wf-stage-chip.is-viewed').attributes('data-node-id')).toBe('n2')
+    expect(w.find('.wf-stage-stepper').exists()).toBe(false)
     expect(w.find('[data-role="workflow-statusbar"]').exists()).toBe(true)
+    expect(w.find('.wf-ov-progress').exists()).toBe(true)
+    expect(w.find('.wf-ov-count').text()).toContain('workflow.run.progressCount')
     w.unmount()
   })
 
-  it('carries the flow-snapshot pill in the top row and no run-level commands (they live in the footer)', () => {
+  it('carries the flow-snapshot pill in the overview header and no run-level commands', () => {
     const w = mount(WorkflowStageHeader, { props: { run: makeRun(), viewed: null } })
     const chip = w.find('[data-action="workflow-view-snapshot"]')
     expect(chip.exists()).toBe(true)
@@ -275,10 +252,105 @@ describe('WorkflowStageHeader', () => {
       props: { run: makeRun({ status: 'running', pausedCount: 1, phase: 'waiting' }), viewed: null },
     })
     expect(w.find('.wf-run-status-text').text()).toBe('workflow.status.waiting')
-    // 状态点要呼吸：data-tone 按 phase（waiting）走，不是按 status（running）。
     const bar = w.find('[data-role="workflow-statusbar"]')
     expect(bar.attributes('data-tone')).toBe('waiting')
     expect(bar.find('.wf-run-dot').classes()).toContain('pulse')
+    w.unmount()
+  })
+
+  // 分段进度条：一段 = 一类状态，宽度按节点数占比；「已完成 X / Y 节点」。
+  it('renders one progress segment per non-empty status bucket', () => {
+    const w = mount(WorkflowStageHeader, { props: { run: makeRun(), viewed: null } })
+    const segs = w.findAll('.wf-ov-seg')
+    const classes = segs.map((s) => s.classes().find((c) => c.startsWith('is-')))
+    expect(classes).toEqual(['is-ok', 'is-running', 'is-paused', 'is-pending'])
+    expect(w.find('.wf-ov-count').text()).toBe('workflow.run.progressCount:{"done":1,"total":4}')
+    w.unmount()
+  })
+
+  // 已取消的运行不把残留 paused 算成「已暂停」。
+  it('presents a cancelled run as stopped-not-asking', () => {
+    const w = mount(WorkflowStageHeader, {
+      props: {
+        run: makeRun({
+          status: 'cancelled',
+          nodeStatuses: { n1: 'succeeded', n2: 'paused', n3: 'pending', n4: 'pending' },
+          pausedCount: 0,
+        }),
+        viewed: null,
+      },
+    })
+    expect(w.find('[data-role="workflow-stage-hint"]').text()).toBe('workflow.run.cancelledHint')
+    expect(w.find('.wf-ov-seg.is-paused').exists()).toBe(false)
+    w.unmount()
+  })
+
+  // ── 提示横幅 ──
+
+  // 横幅一律不缩进：两个视图都从最左排起。
+  it('never indents the hint banner', () => {
+    const overview = mount(WorkflowStageHeader, { props: { run: makeRun({ status: 'paused' }), viewed: null } })
+    expect(overview.find('[data-role="workflow-stage-hint"]').classes()).not.toContain('is-indented')
+    overview.unmount()
+    const nodeView = mountHeader(makeRun({ status: 'paused' }), { nodeId: 'n3', name: '评审·文风', execId: 'x3', sessionId: 's-n3' })
+    expect(nodeView.find('[data-role="workflow-stage-hint"]').classes()).not.toContain('is-indented')
+    nodeView.unmount()
+    const src = readWebFile('src/components/workflow/WorkflowStageHeader.vue')
+    const rule = src.match(/^\.wf-stage-hint\s*\{([^}]*)\}/m)?.[1] ?? ''
+    expect(rule).not.toMatch(/padding-left/)
+  })
+
+  // 节点视图只讲这一步：没有整条运行的状态行，也没有整条运行的命令。
+  it('keeps the node view to this step only: no run status line, no run-level commands', () => {
+    const w = mountHeader(makeRun())
+    expect(w.find('[data-role="workflow-statusbar"]').exists()).toBe(false)
+    expect(w.find('[data-action="workflow-run-pause"]').exists()).toBe(false)
+    expect(w.find('[data-action="workflow-run-resume"]').exists()).toBe(false)
+    expect(w.find('[data-action="workflow-run-cancel"]').exists()).toBe(false)
+    // 这一步暂停了才有「现在交接」，那是本步的事。
+    const paused = mountHeader(
+      makeRun({ status: 'paused' }),
+      { nodeId: 'n3', name: '评审·文风', execId: 'x3', sessionId: 's-n3' },
+    )
+    expect(paused.find('[data-action="workflow-start-handoff"]').exists()).toBe(true)
+    expect(paused.find('[data-action="workflow-run-cancel"]').exists()).toBe(false)
+    paused.unmount()
+    w.unmount()
+  })
+
+  // 你正在看旧节点、引擎已经走到下一步：提示横幅说明。
+  it('explains when the engine has moved on from the viewed step', () => {
+    const w = mountHeader(makeRun(), { nodeId: 'n1', name: '起草', execId: 'x1', sessionId: 's-n1' })
+    const hint = w.find('[data-role="workflow-stage-hint"]')
+    expect(hint.exists()).toBe(true)
+    expect(hint.text()).toContain('workflow.run.stageViewingOther')
+    w.unmount()
+  })
+
+  // 已暂停：横幅写固定提示（没有原因时），窄栏圆点变橙。
+  it('surfaces the paused state on the viewed step', () => {
+    const w = mountHeader(makeRun(), { nodeId: 'n3', name: '评审·文风', execId: 'x3', sessionId: 's-n3' })
+    expect(w.find('[data-role="workflow-stage-badge"]').attributes('data-status')).toBe('paused')
+    expect(w.find('.wf-stage-chip.is-viewed').attributes('data-status')).toBe('paused')
+    expect(w.find('[data-role="workflow-stage-hint"]').text()).toBe('workflow.run.stageWaitingHint')
+    w.unmount()
+  })
+
+  // 暂停时给「现在交接」按钮（带 v-tip），信息区是一条带图标的横幅。
+  it('shows the handoff button with a tooltip and an info banner on pause', () => {
+    const w = mountHeader(
+      makeRun({ status: 'paused' }),
+      { nodeId: 'n3', name: '评审·文风', execId: 'x3', sessionId: 's-n3' },
+    )
+    const hint = w.find('[data-role="workflow-stage-hint"]')
+    const banner = hint.find('.wf-stage-hint-banner')
+    expect(banner.exists()).toBe(true)
+    expect(banner.find('.wf-stage-hint-icon').exists()).toBe(true)
+    expect(banner.find('.wf-stage-hint-text').text()).toBe('workflow.run.stageWaitingHint')
+    const commands = w.find('[data-role="workflow-run-commands"]')
+    const btn = commands.find('[data-action="workflow-start-handoff"]')
+    expect(btn.exists()).toBe(true)
+    expect(btn.attributes('title')).toBe('workflow.run.startHandoffTip')
     w.unmount()
   })
 
@@ -293,42 +365,7 @@ describe('WorkflowStageHeader', () => {
     w.unmount()
   })
 
-  // 取消后的展示口径：提示横幅、进度明细不把残留 paused 算成「已暂停」、阶段格显示「已取消」、
-  // 概览不高亮任何一格（引擎没停在任何一步）。
-  it('presents a cancelled run as stopped-not-asking', () => {
-    const w = mount(WorkflowStageHeader, {
-      props: {
-        run: makeRun({
-          status: 'cancelled',
-          nodeStatuses: { n1: 'succeeded', n2: 'paused', n3: 'pending', n4: 'pending' },
-          nodes: [
-            { id: 'x2', runId: 'r1', nodeId: 'n2', nodeName: '评审·论据', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'paused', sessionId: 's-n2', messageId: 0, inputPrompt: '', output: '', error: 'cancelled', startedAt: '', finishedAt: '' },
-          ],
-          pausedCount: 0,
-        }),
-        viewed: null,
-      },
-    })
-    expect(w.find('[data-role="workflow-stage-hint"]').text()).toBe('workflow.run.cancelledHint')
-    const breakdown = w.find('.wf-run-breakdown').text()
-    expect(breakdown).not.toContain('已暂停 1')
-    expect(w.find('.wf-stage-chip[data-node-id="n2"]').attributes('data-status')).toBe('cancelled')
-    expect(w.find('.wf-stage-chip.is-viewed').exists()).toBe(false)
-    w.unmount()
-  })
-
-  // 窄栏胶囊（手机 / 窄窗格）：已取消的运行没有「现在停在哪一步」，胶囊写整条
-  // 运行的状态「已取消」，不能退回第一格写成「还没轮到」。
-  it('does not show the first stage as not-reached on a cancelled overview (narrow bar)', () => {
-    const w = mount(WorkflowStageHeader, { props: { run: makeRun({ status: 'cancelled' }), viewed: null } })
-    const btn = w.find('[data-action="workflow-stage-toggle"]')
-    expect(btn.attributes('data-status')).toBe('cancelled')
-    expect(btn.attributes('title')).toBe('workflow.status.cancelled')
-    expect(btn.find('.wf-stage-msub').text()).toBe('')
-    w.unmount()
-  })
-
-  // 节点视图里的中止也给一句提示（命令组不在节点视图给「继续」）。
+  // 节点视图里的中止也给一句提示。
   it('shows the cancelled hint in the node view too', () => {
     const w = mountHeader(makeRun({ status: 'cancelled' }), { nodeId: 'n3', name: '评审·文风', execId: 'x3', sessionId: 's-n3' })
     expect(w.find('[data-role="workflow-stage-hint"]').text()).toBe('workflow.run.cancelledHint')
@@ -336,7 +373,7 @@ describe('WorkflowStageHeader', () => {
     w.unmount()
   })
 
-  // 概览视图的提示（暂停原因 / 待开始提示）与节点视图的提示共用同一条横幅。
+  // 概览视图的提示（暂停原因）与节点视图的提示共用同一条横幅。
   it('shows the paused-node hint banner in the overview', () => {
     const w = mount(WorkflowStageHeader, {
       props: {
@@ -357,69 +394,39 @@ describe('WorkflowStageHeader', () => {
     w.unmount()
   })
 
-  // 点阶段条里另一个已执行过的节点 → 打开它的会话（带上那次执行的 execId）。
-  it('emits open-node when another executed step is clicked', async () => {
+  // ── 轴上格子的交互 ──
+
+  // 点轴上另一个已执行过的节点 → 打开它的会话（带上那次执行的 execId）。
+  it('emits open-node when another executed step on the line is clicked', async () => {
     const w = mountHeader(makeRun())
-    const chip = w.find('.wf-stage-col .wf-stage-chip[data-node-id="n1"]')
+    const chip = w.find('.wf-stage-chip[data-node-id="n1"]')
     expect(chip.element.tagName).toBe('BUTTON')
     await chip.trigger('click')
     expect(w.emitted('open-node')?.[0]).toEqual([{ nodeId: 'n1', name: '起草', execId: 'x1' }])
     w.unmount()
   })
 
-  // 没执行过的节点（没有会话）不是按钮，点了也不发事件。
+  // 还没跑过的节点（没有会话）不是按钮，点了也不发事件。
   it('does not make unexecuted steps clickable', () => {
-    const w = mountHeader(makeRun())
-    const chip = w.find('.wf-stage-col .wf-stage-chip[data-node-id="n4"]')
+    const run = makeRun({ nodeStatuses: { n1: 'succeeded', n2: 'succeeded', n3: 'skipped', n4: 'pending' } })
+    const w = mountHeader(run, { nodeId: 'n2', name: '评审·论据', execId: 'x2', sessionId: 's-n2' })
+    const chip = w.find('.wf-stage-chip[data-node-id="n4"]')
     expect(chip.element.tagName).toBe('SPAN')
     expect(chip.attributes('data-action')).toBeUndefined()
     w.unmount()
   })
 
-  // 回边（循环）不画线：只在阶段条尾部挂一行小字，跑过的那条变黄。
-  it('lists loop back edges as a short line at the end of the strip', () => {
-    const loopGraph: WorkflowGraph = {
-      version: 1,
-      nodes: [
-        { id: 'a', type: 'agent', name: '起草', x: 0, y: 0 },
-        { id: 'b', type: 'agent', name: '评审', x: 200, y: 0 },
-      ],
-      edges: [
-        { id: 'e1', from: 'a', to: 'b', condition: { type: 'none' } },
-        { id: 'e2', from: 'b', to: 'a', condition: { type: 'none' }, label: '不通过', maxLoops: 3 },
-      ],
-    }
-    const w = mountHeader(
-      makeRun({
-        graph: loopGraph,
-        nodes: [
-          { id: 'y1', runId: 'r1', nodeId: 'a', nodeName: '起草', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'succeeded', sessionId: 's-a1', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:00Z', finishedAt: '' },
-          { id: 'y2', runId: 'r1', nodeId: 'b', nodeName: '评审', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'succeeded', sessionId: 's-b1', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:01Z', finishedAt: '' },
-          { id: 'y3', runId: 'r1', nodeId: 'a', nodeName: '起草', nodeType: 'agent', agentId: 'ag', model: '', iteration: 1, attempt: 0, execSeq: 0, status: 'running', sessionId: 's-a2', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '2026-01-01T00:00:02Z', finishedAt: '' },
-        ],
-        nodeStatuses: { a: 'running', b: 'succeeded' },
-      }),
-      { nodeId: 'a', name: '起草', execId: 'y3', sessionId: 's-a2' },
-    )
-    const loops = w.findAll('[data-role="workflow-stage-loop"]')
-    expect(loops).toHaveLength(1)
-    expect(loops[0].text()).toContain('workflow.run.stageLoopBack:{"node":"起草"}')
-    // 起草已经跑到第 2 轮 → 这条回边走过了。
-    expect(loops[0].classes()).toContain('is-fired')
-    // 跑过不止一轮的格挂「第 N 轮」。
-    expect(w.find('.wf-stage-chip[data-node-id="a"] .wf-stage-tag').text()).toBe('workflow.run.round:{"n":2}')
-    w.unmount()
-  })
-
-  // 窄栏那一行：点一下展开竖着的阶段列表（每阶段一行），再点收起。
-  it('toggles the vertical stage sheet on narrow panes', async () => {
+  // 窄栏：收成一行「节点名」胶囊，点一下展开竖着看这条轴。
+  it('toggles the vertical chain sheet on narrow panes', async () => {
     const w = mountHeader(makeRun())
     expect(w.find('[data-role="workflow-stage-sheet"]').exists()).toBe(false)
-    await w.find('[data-action="workflow-stage-toggle"]').trigger('click')
+    const pill = w.find('[data-action="workflow-stage-toggle"]')
+    expect(pill.find('.wf-stage-msub').text()).toBe('评审·论据')
+    await pill.trigger('click')
     const sheet = w.find('[data-role="workflow-stage-sheet"]')
     expect(sheet.exists()).toBe(true)
-    expect(sheet.findAll('.wf-stage-sheet-row')).toHaveLength(3)
-    await w.find('[data-action="workflow-stage-toggle"]').trigger('click')
+    expect(sheet.findAll('.wf-stage-chip')).toHaveLength(2)
+    await pill.trigger('click')
     expect(w.find('[data-role="workflow-stage-sheet"]').exists()).toBe(false)
     w.unmount()
   })

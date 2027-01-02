@@ -20,7 +20,7 @@ func TestNodeSessionsAndAggregateWithoutDB(t *testing.T) {
 	assert.Nil(t, wfhistory.NodeSessions(""))
 	assert.Nil(t, wfhistory.NodeSessions("s1"))
 	assert.False(t, wfhistory.IsWorkflowRunSessionWithHistory(""))
-	assert.Equal(t, []string{"run-1"}, wfhistory.WorkflowRunAggregateSessionIDs("run-1"))
+	assert.Nil(t, wfhistory.WorkflowRunAggregateSessionIDs("run-1"))
 }
 
 func TestWorkflowRunAggregateSessionIDsIncludesNodes(t *testing.T) {
@@ -31,7 +31,7 @@ func TestWorkflowRunAggregateSessionIDsIncludesNodes(t *testing.T) {
 	helperCreateWorkflowRunTables(t, runSid, []string{nodeA, nodeB})
 
 	got := wfhistory.WorkflowRunAggregateSessionIDs(runSid)
-	assert.Equal(t, []string{runSid, nodeA, nodeB}, got)
+	assert.Equal(t, []string{nodeA, nodeB}, got, "只有节点会话：运行会话是壳，不读它的聊天记录")
 	assert.Equal(t, []string{nodeA, nodeB}, wfhistory.NodeSessions(runSid))
 	assert.True(t, wfhistory.IsWorkflowRunSessionWithHistory(runSid))
 }
@@ -68,10 +68,9 @@ func TestGetWorkflowRunHistoryPaged_QueryErrors(t *testing.T) {
 	assert.Nil(t, wfhistory.NodeSessions(runSid))
 	assert.False(t, wfhistory.IsWorkflowRunSessionWithHistory(runSid))
 
-	_, _, err = wfhistory.GetWorkflowRunHistoryPaged("/project", runSid, 0, 0)
-	require.Error(t, err)
-	_, _, err = wfhistory.GetWorkflowRunHistoryPaged("/project", runSid, 10, 0)
-	require.Error(t, err)
-	_, _, err = wfhistory.GetWorkflowRunHistoryPaged("/project", runSid, 10, 99)
-	require.Error(t, err)
+	// 关库后取不到节点会话：聚合读回空（不报错），而不是 panic 或返回半截数据。
+	msgs, total, err := wfhistory.GetWorkflowRunHistoryPaged("/project", runSid, 0, 0)
+	require.NoError(t, err)
+	assert.Empty(t, msgs)
+	assert.Equal(t, 0, total)
 }

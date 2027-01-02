@@ -393,3 +393,37 @@ func TestGlobalProjectOrder(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []int64{cID, bID, aID}, order)
 }
+
+// TestSessionSort_HideEmptyKeepsWorkflowRunSession: 工作流运行会话（主会话）是壳，
+// 自己一条聊天记录都没有，但它背后关联一整次运行，**永远不算空** —— 开「隐藏空
+// 会话」时它必须留在列表里（不然整条运行就凭空消失了）。
+func TestSessionSort_HideEmptyKeepsWorkflowRunSession(t *testing.T) {
+	setupDB(t)
+	projectPath := "/test/sort-hide-empty-workflow"
+
+	empty := helperCreateSession(t, projectPath, "claude", "Empty")
+	setSessionTimes(t, empty, "2025-01-01 00:00:00", "2025-01-01 00:00:00")
+
+	runSession, err := service.CreateSession(projectPath, "workflow", "流程运行", "", "", "workflow", store.SessionTypeWorkflow)
+	require.NoError(t, err)
+	setSessionTimes(t, runSession, "2025-02-01 00:00:00", "2025-02-01 00:00:00")
+	require.Equal(t, 0, countChatRows(t, runSession), "主会话自己没有聊天记录")
+
+	spec := service.SessionSortSpec{Mode: service.SessionSortRecent, HideEmpty: true}
+	got, err := service.GetSessions(projectPath, "", spec)
+	require.NoError(t, err)
+	assert.Equal(t, []string{runSession}, idsOf(got), "空会话被藏，工作流运行会话保留")
+
+	// 分页路径同理。
+	rows, hasMore, err := service.GetSessionsPaged(projectPath, "", 10, "", "", nil, nil, "", spec)
+	require.NoError(t, err)
+	assert.False(t, hasMore)
+	assert.Equal(t, []string{runSession}, idsOf(rows))
+}
+
+func countChatRows(t *testing.T, sessionID string) int {
+	t.Helper()
+	var n int
+	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM chat_history WHERE session_id = ?", sessionID).Scan(&n))
+	return n
+}

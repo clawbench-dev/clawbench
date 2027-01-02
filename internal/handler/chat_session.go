@@ -701,15 +701,25 @@ func ArchiveSession(w http.ResponseWriter, r *http.Request) {
 	// Use GetFinalizedMessageCount to exclude streaming placeholder rows,
 	// so a session with only a streaming row (e.g. interrupted mid-generation)
 	// is still considered empty.
-	msgCount, err := service.GetFinalizedMessageCount(sessionID)
-	if err != nil {
-		// Count failure must NOT fall through to the hard-delete branch — the
-		// session may have real content and an error returning 0 must never
-		// destroy it. Fall back to a regular archive (soft delete).
-		slog.Error("archiving session: GetFinalizedMessageCount failed, falling back to soft archive", "session_id", sessionID, "err", err)
-	} else if msgCount == 0 {
-		archiveEmptySessionHardDelete(w, r, projectPath, sessionID, agentID)
-		return
+	//
+	// 工作流运行会话（主会话）是壳：它自己恒为 0 条聊天记录（对话都在节点会话
+	// 里），但它背后关联着一整次运行与所有节点会话，绝不能被当成「空会话」硬删
+	// ——那样会把 task_executions 与运行脱钩。对它永远走软归档。
+	var msgCount int
+	var err error
+	if service.IsWorkflowRunSession(sessionID) {
+		msgCount = 1 // 走下面的软归档分支
+	} else {
+		msgCount, err = service.GetFinalizedMessageCount(sessionID)
+		if err != nil {
+			// Count failure must NOT fall through to the hard-delete branch — the
+			// session may have real content and an error returning 0 must never
+			// destroy it. Fall back to a regular archive (soft delete).
+			slog.Error("archiving session: GetFinalizedMessageCount failed, falling back to soft archive", "session_id", sessionID, "err", err)
+		} else if msgCount == 0 {
+			archiveEmptySessionHardDelete(w, r, projectPath, sessionID, agentID)
+			return
+		}
 	}
 
 	if err := service.ArchiveSession(projectPath, backend, sessionID); err != nil {

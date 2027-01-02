@@ -1,7 +1,7 @@
 <template>
   <div class="wf-run-panel">
     <!-- 统一头部（概览与节点视图共用同一个 WorkflowStageHeader）：
-         返回（仅节点视图）+ 阶段条 + 整条运行的命令组 + 第二行的运行状态 + 提示横幅。
+         概览 = 运行状态 + 分段进度条 + 流程快照；节点视图 = 返回 + 该节点自己那条轴 + 本步命令。
          运行详情还没到时（节点视图）给一条只有返回按钮的回退条，别把用户困在节点会话里。 -->
     <WorkflowStageHeader
       v-if="enabled && run"
@@ -21,9 +21,10 @@
       <span v-if="runLoading" class="wf-run-meta">· {{ t('common.loading') }}</span>
     </div>
 
-    <!-- 默认视图：节点图全景；点节点后才进入该节点的会话（下面 v-else 的插槽）。
-         概览视图不渲染消息列表，滑动切换会话的触摸监听就挂在这层容器上
-         （节点视图的监听仍在消息列表上，两处不重叠，不会触发两次）。 -->
+    <!-- 默认视图：整条运行的执行时间轴（RunStructure）；点节点后才进入该节点的
+         会话（下面 v-else 的插槽）。概览视图不渲染消息列表。
+         滑动切换会话的触摸监听挂在概览这层容器上（节点视图的监听仍在消息列表上，
+         两处不重叠，不会触发两次）。 -->
     <div
       v-if="enabled && !nodeChat"
       class="wf-run-overview"
@@ -61,9 +62,9 @@
  * 经 `run` / `runLoading` / `resolveError` 传进来；这里不再自己拉取或订阅。
  *
  * 负责：
- *  - 统一头部 WorkflowStageHeader（概览与节点视图共用）：阶段条 + 运行状态 +
- *    整条运行的命令组（继续 / 暂停 / 中止）+ 提示横幅
- *  - 结构视图（RunStructure）
+ *  - 统一头部 WorkflowStageHeader（概览与节点视图共用）：概览是状态 + 分段进度条 +
+ *    流程快照，节点视图是该节点自己那条轴 + 本步命令
+ *  - 概览内容 = 执行时间轴（RunStructure）；节点视图才是消息列表（默认插槽）
  *
  * 底部条是独立的 WorkflowRunFooter，由宿主挂在 ChatInputBar 之后
  * （整块面板的最底部）。头部命令组下成功了经 `refresh-run` 让宿主重拉运行详情与消息。
@@ -73,6 +74,7 @@ import { useI18n } from 'vue-i18n'
 import { ArrowLeft } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import WorkflowStageHeader from './WorkflowStageHeader.vue'
+import RunStructure from './RunStructure.vue'
 import type { WorkflowRun } from './api'
 
 const props = defineProps<{
@@ -139,6 +141,11 @@ function onOpenNode(payload: { nodeId: string; name: string; execId?: string }) 
   min-height: 0;
 }
 
+.wf-run-structure {
+  flex: 1;
+  min-height: 0;
+}
+
 /* 节点视图但运行详情还没到时的回退条：只有「返回 + 节点名」。 */
 .wf-run-statusbar {
   position: sticky;
@@ -171,11 +178,6 @@ function onOpenNode(payload: { nodeId: string; name: string; execId?: string }) 
   min-height: 0;
   display: flex;
   flex-direction: column;
-}
-
-.wf-run-structure {
-  flex: 1;
-  min-height: 0;
 }
 
 .wf-run-loading {
