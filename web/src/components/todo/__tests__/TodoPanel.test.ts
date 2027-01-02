@@ -27,6 +27,7 @@ const mockLoadOpenCount = vi.fn()
 const mockCreate = vi.fn().mockResolvedValue(undefined)
 const mockPatch = vi.fn().mockResolvedValue(undefined)
 const mockDelete = vi.fn().mockResolvedValue(undefined)
+const mockClearDone = vi.fn().mockResolvedValue(2)
 const mockSetStatus = vi.fn()
 const mockSetSearch = vi.fn()
 const mockSetCreatedBy = vi.fn()
@@ -41,7 +42,7 @@ vi.mock('@/composables/useTodos', () => ({
     items, loading, error, filterStatus, searchQuery, filterCreatedBy, filterScope, sortBy,
     loadTodos: mockLoadTodos,
     loadOpenCount: mockLoadOpenCount, createTodo: mockCreate, patchTodo: mockPatch,
-    deleteTodo: mockDelete, setStatus: mockSetStatus, setSearch: mockSetSearch,
+    deleteTodo: mockDelete, clearDone: mockClearDone, setStatus: mockSetStatus, setSearch: mockSetSearch,
     setCreatedBy: mockSetCreatedBy, setScope: mockSetScope, setSort: mockSetSort,
   }),
   takeTodoFocus: () => null,
@@ -438,5 +439,67 @@ describe('TodoPanel', () => {
     expect(editor.attributes('data-language')).toBe('markdown')
     expect(editor.attributes('data-has-wrap')).toBe('yes')
     expect(editor.attributes('data-value')).toBe('## 步骤\n\n- 先确认引用')
+  })
+
+  it('shows the clear-completed button only on the done tab and confirms before clearing', async () => {
+    items.value = [todo({ id: 1, status: 'done' })]
+    const w = mountPanel()
+    await flushPromises()
+    expect(w.find('[data-action="todo-clear-done"]').exists()).toBe(false)
+
+    filterStatus.value = 'done'
+    await flushPromises()
+    const btn = w.find('[data-action="todo-clear-done"]')
+    expect(btn.exists()).toBe(true)
+
+    mockConfirm.mockResolvedValueOnce(false)
+    await btn.trigger('click')
+    await flushPromises()
+    expect(mockConfirm).toHaveBeenCalled()
+    expect(mockClearDone).not.toHaveBeenCalled()
+
+    mockConfirm.mockResolvedValueOnce(true)
+    await btn.trigger('click')
+    await flushPromises()
+    expect(mockClearDone).toHaveBeenCalled()
+  })
+
+  it('hides the clear-completed button under the global scope filter and while searching', async () => {
+    filterStatus.value = 'done'
+    items.value = [todo({ id: 1, status: 'done' })]
+    filterScope.value = 'global'
+    const w = mountPanel()
+    await flushPromises()
+    expect(w.find('[data-action="todo-clear-done"]').exists()).toBe(false)
+
+    filterScope.value = ''
+    searchQuery.value = '构建'
+    await flushPromises()
+    expect(w.find('[data-action="todo-clear-done"]').exists()).toBe(false)
+  })
+
+  it('shows how many todos were cleared in the success toast', async () => {
+    filterStatus.value = 'done'
+    items.value = [todo({ id: 1, status: 'done' })]
+    const w = mountPanel()
+    await flushPromises()
+    await w.find('[data-action="todo-clear-done"]').trigger('click')
+    await flushPromises()
+    expect(mockToastShow).toHaveBeenCalledWith('已清空 2 条已完成待办', expect.objectContaining({ type: 'success' }))
+  })
+
+  it('opens only one confirm dialog on a double click', async () => {
+    filterStatus.value = 'done'
+    items.value = [todo({ id: 1, status: 'done' })]
+    let release: (v: boolean) => void = () => {}
+    mockConfirm.mockReturnValueOnce(new Promise((r) => { release = r }))
+    const w = mountPanel()
+    await flushPromises()
+    const btn = w.find('[data-action="todo-clear-done"]')
+    await btn.trigger('click')
+    await btn.trigger('click')
+    expect(mockConfirm).toHaveBeenCalledTimes(1)
+    release(false)
+    await flushPromises()
   })
 })

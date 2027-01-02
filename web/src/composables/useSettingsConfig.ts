@@ -872,6 +872,10 @@ const serverDefaults: Record<string, unknown> = {
   // config written before these keys existed keeps the feature enabled.
   'tasks.enabled': true,
   'todo.enabled': true,
+  // Completed-todo retention is opt-in (deleting is irreversible); the day
+  // count mirrors the server default so flipping the switch has an effect.
+  'todo.retention_enabled': false,
+  'todo.retention_days': 30,
   'share.enabled': true,
   'kb.enabled': true,
   // Knowledge-base index tuning. Mirrors model.ApplyDefaults — the rows used to

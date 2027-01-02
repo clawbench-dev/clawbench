@@ -2795,7 +2795,9 @@ paths:
 
         子键：`tasks.retention_enabled` / `tasks.retention_days`（1–3650）、
         `tasks.notify_on_success` / `tasks.notify_on_failure`、`tasks.timezone`
-        （IANA 名称或空，非法值 400）；`share.allow_files` / `allow_sessions` /
+        （IANA 名称或空，非法值 400）；`todo.retention_enabled` /
+        `todo.retention_days`（1–3650，只清 `status=done` 且 `done_at` 早于
+        保留窗口的待办）；`share.allow_files` / `allow_sessions` /
         `allow_meetings` / `allow_download`、`share.link_ttl_days`（0–3650，0 = 永久）、
         `share.show_project_name`；`git_history.page_size`（1–200）。全部热更新。
 
@@ -12057,6 +12059,28 @@ paths:
           description: 新建成功
         "400":
           description: 标题缺失/超长，或 dueDate 格式不对，或 scope 非法，或 AI 调用时 createdBy 缺失/不是 ai_auto / ai_assisted
+        "409":
+          description: 待办功能已关闭（`msgKey=TodoDisabled`）
+
+  /api/todos/clear-done:
+    post:
+      tags: [Todo]
+      summary: 清空已完成待办
+      description: |
+        删除**当前项目**下所有已完成的待办（`status = done`），不可恢复。
+        全局待办（`project_id = 0`）不动——它们属于所有项目，不在单个项目的清空范围内；
+        自动清理（`todo.retention_enabled`）同样不动全局待办。
+        响应 `removed` 是实际删除的条数。MCP 调用需用户确认。
+      operationId: todosClearDone
+      responses:
+        "200":
+          description: 清空成功，`removed` 为删除条数
+        "403":
+          description: 没带项目 cookie（`NoProjectSelected`）
+        "404":
+          description: 项目未登记（`TodoNotFound`）
+        "405":
+          description: 非 POST（`MethodNotAllowed`）
         "409":
           description: 待办功能已关闭（`msgKey=TodoDisabled`）
 

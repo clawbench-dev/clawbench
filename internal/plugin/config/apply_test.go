@@ -386,3 +386,56 @@ func TestApplyTerminal_IgnoresNonMapAndWrongTypes(t *testing.T) {
 	applyTerminal(&cfg, map[string]any{"terminal": map[string]any{"max_sessions": "5"}})
 	assert.Equal(t, 10, cfg.Terminal.MaxSessions)
 }
+
+// ---------- Todo ----------
+
+func TestValidateTodo_RetentionDaysBounds(t *testing.T) {
+	require.Error(t, validateTodo(map[string]any{"todo": map[string]any{"retention_days": float64(0)}}))
+	require.Error(t, validateTodo(map[string]any{"todo": map[string]any{"retention_days": float64(model.MaxTodoRetentionDays + 1)}}))
+	require.NoError(t, validateTodo(map[string]any{"todo": map[string]any{"retention_days": float64(1)}}))
+	require.NoError(t, validateTodo(map[string]any{"todo": map[string]any{"retention_days": float64(model.MaxTodoRetentionDays)}}))
+	require.NoError(t, validateTodo(map[string]any{"todo": "nope"}))
+	// 小数被拒绝，而不是静默截断。
+	require.Error(t, validateTodo(map[string]any{"todo": map[string]any{"retention_days": float64(14.5)}}))
+}
+
+func TestValidateTodo_TypesMustMatch(t *testing.T) {
+	// 传错类型会绕过 applyTodo 的断言却被原样写进 config.yaml，下次启动起不来。
+	require.Error(t, validateTodo(map[string]any{"todo": map[string]any{"retention_days": "30"}}))
+	require.Error(t, validateTodo(map[string]any{"todo": map[string]any{"retention_enabled": "true"}}))
+	require.Error(t, validateTodo(map[string]any{"todo": map[string]any{"enabled": "true"}}))
+	require.NoError(t, validateTodo(map[string]any{"todo": map[string]any{"enabled": false, "retention_enabled": true, "retention_days": float64(30)}}))
+}
+
+func TestApplyTodo_AllFields(t *testing.T) {
+	cfg := model.Config{}
+	applyTodo(&cfg, map[string]any{"todo": map[string]any{
+		"enabled":           true,
+		"retention_enabled": true,
+		"retention_days":    float64(14),
+	}})
+	assert.True(t, cfg.Todo.Enabled)
+	assert.True(t, cfg.Todo.RetentionEnabled)
+	assert.Equal(t, 14, cfg.Todo.RetentionDays)
+
+	applyTodo(&cfg, map[string]any{"todo": map[string]any{"retention_enabled": false}})
+	assert.False(t, cfg.Todo.RetentionEnabled)
+	assert.Equal(t, 14, cfg.Todo.RetentionDays, "an untouched field keeps its value")
+}
+
+func TestApplyTodo_IgnoresNonMap(t *testing.T) {
+	cfg := model.Config{Todo: model.TodoConfig{RetentionDays: 30}}
+	applyTodo(&cfg, map[string]any{"todo": "nope"})
+	assert.Equal(t, 30, cfg.Todo.RetentionDays)
+}
+
+func TestConfigDefaults_TodoRetention(t *testing.T) {
+	cfg := model.Config{}
+	ApplyDefaults(&cfg, nil)
+	assert.False(t, cfg.Todo.RetentionEnabled, "completed-todo retention is opt-in")
+	assert.Equal(t, 30, cfg.Todo.RetentionDays)
+
+	cfg = model.Config{Todo: model.TodoConfig{RetentionDays: 99999}}
+	ApplyDefaults(&cfg, nil)
+	assert.Equal(t, model.MaxTodoRetentionDays, cfg.Todo.RetentionDays)
+}

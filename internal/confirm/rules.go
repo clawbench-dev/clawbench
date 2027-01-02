@@ -51,6 +51,8 @@ var confirmRules = []Rule{
 	{Method: http.MethodDelete, Path: "/api/apps/todo-app/api/todos/", Title: "删除待办"},
 	// 待办模块（平台自带插件，不是托管应用）：删除要弹。
 	{Method: http.MethodDelete, Path: "/api/todos/", Title: "删除待办"},
+	// 清空已完成待办：一次删掉多条，同样不可恢复，AI 调用必须确认。
+	{Method: http.MethodPost, Path: "/api/todos/", Suffix: "/clear-done", Title: "清空已完成待办"},
 
 	// —— 启动会话：AI 开一条新会话并立刻跑起来，是替用户发起对话 ——
 	// 新建会话本身（浏览器点「+」）不带 MCP 令牌，确认闸只拦 MCP 工具的调用。

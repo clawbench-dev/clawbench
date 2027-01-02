@@ -135,11 +135,20 @@ func resolveCreateBy(r *http.Request, raw string) (string, error) {
 func ServeTodoByID(w http.ResponseWriter, r *http.Request) {
 	// 待办按项目分开：单条读写一律校验归属，拿不到项目或不是本项目的待办
 	// 一律拒绝（照 tasks/workflow 的写法）。
+	// 待办按项目分开：单条读写一律校验归属，拿不到项目或不是本项目的待办
+	// 一律拒绝（照 tasks/workflow 的写法）。
+	// 读路径不建项目行（跟通知中心同口径）：从没登记过的项目不可能有待办。
 	projectPath, ok := httpx.RequireProject(w, r)
 	if !ok {
 		return
 	}
-	// 读路径不建项目行（跟通知中心同口径）：从没登记过的项目不可能有待办。
+	// 子动作先判方法，再查项目：非 POST 的 /api/todos/clear-done 应直接 405，
+	// 不该因为项目没登记而回一个 404。
+	idStr := strings.TrimPrefix(r.URL.Path, "/api/todos/")
+	if idStr == clearDonePath && r.Method != http.MethodPost {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+		return
+	}
 	projectID, known, err := store.ProjectIDByPath(projectPath)
 	if err != nil {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
@@ -149,7 +158,10 @@ func ServeTodoByID(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedError(w, r, model.NotFound(nil, "TodoNotFound"))
 		return
 	}
-	idStr := strings.TrimPrefix(r.URL.Path, "/api/todos/")
+	if idStr == clearDonePath {
+		serveClearDone(w, r, projectID)
+		return
+	}
 	if idStr == "" || strings.Contains(idStr, "/") {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "TodoIdInvalid")
 		return
@@ -177,6 +189,20 @@ func ServeTodoByID(w http.ResponseWriter, r *http.Request) {
 	default:
 		httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
 	}
+}
+
+// clearDonePath 是 /api/todos/ 下的「清空已完成」子路径（POST）。
+const clearDonePath = "clear-done"
+
+// serveClearDone 处理 POST /api/todos/clear-done：清空当前项目的已完成待办。
+// 全局待办（project_id = 0）不动：它们属于所有项目。
+func serveClearDone(w http.ResponseWriter, r *http.Request, projectID int64) {
+	removed, err := clearDoneTodos(projectID)
+	if err != nil {
+		writeTodoErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{jsonOK: true, jsonRemoved: removed})
 }
 
 // loadOwnedTodo 读一条待办并校验它属于请求的项目；不存在写 404、不属于本项目

@@ -19,6 +19,9 @@ func TestMatch(t *testing.T) {
 		{http.MethodDelete, "/api/tasks", false, ""},         // 列表/创建不是删除
 		{http.MethodDelete, "/api/tasks-extra/1", false, ""}, // 段边界
 		{http.MethodDelete, "/api/todos/5", true, "删除待办"},
+		{http.MethodPost, "/api/todos/clear-done", true, "清空已完成待办"},
+		{http.MethodPost, "/api/todos/5", false, ""},
+		{http.MethodPost, "/api/todos", false, ""},
 		{http.MethodDelete, "/api/todos", false, ""},
 		{http.MethodDelete, "/api/todos-extra/5", false, ""},
 		{http.MethodPatch, "/api/todos/5", false, ""},                       // 改/勾完成可逆，不弹

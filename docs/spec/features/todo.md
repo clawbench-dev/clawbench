@@ -39,3 +39,8 @@
 - 新建/编辑走现成的 `BottomSheet`（窄屏底部抽屉、宽屏自动居中模态框），表单底部有「归属」作用域胶囊（复用 `ScopeBadge`）：新建默认项目级、可直接切全局级；编辑预填当前作用域，随保存一起提交。`POST /api/todos` 同样接受 `scope`（缺省 `project`，`global` 落 `project_id=0`，非法值 400）。
 - 拖进右侧对话区或点引用按钮都能引用到对话：payload 与定时任务同一套（`language: 'todo'`、`locators: { todo: <id> }`），引用卡「跳转到来源」回待办页签并展开该条。
 - 通知中心里 kind 仍是 `app`，`event_type=todo_due` 显示为「待办到期」。
+
+## 已完成待办的清理
+
+- **自动清理**：设置 → 待办 → 「自动清理已完成待办」开关 + 「保留天数」（默认关、30 天，`todo.retention_enabled` / `todo.retention_days`，热更新）。到期提醒 worker 的 60 秒 tick 顺带调用 `MaybeCleanupDoneTodos()`，节流为最多 6 小时扫一次：删掉 `status='done'` 且 `done_at` 早于保留窗口的待办。未完成的不碰；`done_at` 为空的老数据无法判断完成时间，保留；全局待办（`project_id = 0`）不动，与手动清空同一口径。改保留天数在下一次扫描（最多 6 小时后）生效。
+- **手动清空**：面板切到「已完成」分段时筛选栏右边出现「清空已完成」按钮，确认后调 `POST /api/todos/clear-done`，清掉**当前项目**的已完成待办（返回 `removed` 条数）。全局待办（`project_id = 0`）不动；作用域筛选为「全局」时按钮不显示。MCP 调这个接口走确认规则。

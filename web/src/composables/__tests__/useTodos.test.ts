@@ -166,3 +166,21 @@ describe('parkTodoFocus', () => {
     expect(takeTodoFocus()).toBe(9)
   })
 })
+
+describe('useTodos clearDone', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    _resetTodosForTest()
+    store.state.projectRoot = '/proj'
+  })
+
+  it('posts to clear-done and reloads the list, returning the removed count', async () => {
+    mockPost.mockResolvedValue({ ok: true, removed: 3 })
+    mockGet.mockResolvedValue({ items: [], openCount: 0 })
+    const c = useTodos()
+    const removed = await c.clearDone()
+    expect(mockPost).toHaveBeenCalledWith('/api/todos/clear-done', {})
+    expect(removed).toBe(3)
+    expect(mockGet).toHaveBeenCalled()
+  })
+})

@@ -158,6 +158,13 @@ export function useTodos() {
     await Promise.all([load(), loadOpenCount()])
   }
 
+  /** 清空当前项目下的已完成待办（全局待办不动），返回删除条数。 */
+  async function clearDone(): Promise<number> {
+    const data = await apiPost<{ removed?: number }>('/api/todos/clear-done', {})
+    await Promise.all([load(), loadOpenCount()])
+    return data.removed ?? 0
+  }
+
   function setStatus(status: 'open' | 'done') {
     filterStatus.value = status
     void load()
@@ -198,6 +205,7 @@ export function useTodos() {
     createTodo,
     patchTodo,
     deleteTodo,
+    clearDone,
     setStatus,
     setSearch,
     setCreatedBy,

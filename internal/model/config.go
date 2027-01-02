@@ -42,6 +42,7 @@ const DefaultForkContextBudget = 100000
 // page size that would make one git log call read the whole repository.
 const (
 	MaxTaskRetentionDays  = 3650
+	MaxTodoRetentionDays  = 3650
 	MaxShareLinkTTLDays   = 3650
 	MaxGitHistoryPageSize = 200
 )
@@ -1291,6 +1292,15 @@ type RAGConfig struct {
 // kept — turning the switch back on shows them again.
 type TodoConfig struct {
 	Enabled bool `yaml:"enabled"` // Master switch (default: true)
+
+	// RetentionEnabled turns the periodic purge of completed todos on.
+	// Default OFF: deleting todos is irreversible, so it is an explicit
+	// opt-in (the same reasoning as tasks.retention_enabled).
+	RetentionEnabled bool `yaml:"retention_enabled"`
+	// RetentionDays is how long a completed todo is kept before it is purged.
+	// Defaults to 30 even while disabled so flipping the switch has an
+	// immediate effect.
+	RetentionDays int `yaml:"retention_days"`
 }
 
 // KBConfig holds configuration for the knowledge base.

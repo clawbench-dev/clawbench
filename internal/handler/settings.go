@@ -267,6 +267,9 @@ var hotReloadFields = map[string]bool{
 	"tasks.notify_on_success": true,
 	"tasks.notify_on_failure": true,
 	"tasks.timezone":          true,
+	// 待办：自动清理已完成待办是 worker 每轮重读配置，改完立即生效。
+	"todo.retention_enabled":  true,
+	"todo.retention_days":     true,
 	"share.enabled":           true,
 	"share.allow_files":       true,
 	"share.allow_sessions":    true,
@@ -444,6 +447,7 @@ type configResponse struct {
 	Forge                 configForge          `json:"forge"`
 	Mail                  configMail           `json:"mail"`
 	Tasks                 configTasks          `json:"tasks"`
+	Todo                  configTodo           `json:"todo"`
 	Share                 configShare          `json:"share"`
 	KB                    configKB             `json:"kb"`
 	WebDAV                configWebDAV         `json:"webdav"`
@@ -1001,6 +1005,13 @@ type configShare struct {
 	AllowDownload   bool `json:"allow_download"`
 	LinkTTLDays     int  `json:"link_ttl_days"`
 	ShowProjectName bool `json:"show_project_name"`
+}
+
+// configTodo exposes the todo module's retention rule.
+type configTodo struct {
+	Enabled          bool `json:"enabled"`
+	RetentionEnabled bool `json:"retention_enabled"`
+	RetentionDays    int  `json:"retention_days"`
 }
 
 // configKB exposes the knowledge-base tuning that the settings page edits.
@@ -1971,6 +1982,11 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			NotifyOnSuccess:  cfg.Tasks.NotifyOnSuccess,
 			NotifyOnFailure:  cfg.Tasks.NotifyOnFailure,
 			Timezone:         cfg.Tasks.Timezone,
+		},
+		Todo: configTodo{
+			Enabled:          cfg.Todo.Enabled,
+			RetentionEnabled: cfg.Todo.RetentionEnabled,
+			RetentionDays:    cfg.Todo.RetentionDays,
 		},
 		Share: configShare{
 			Enabled:         cfg.Share.Enabled,

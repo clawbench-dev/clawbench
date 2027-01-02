@@ -59,6 +59,14 @@
         all-value="created_desc"
         @update:model-value="(v) => setSort(v as TodoSort)"
       />
+      <button
+        v-if="filterStatus === 'done' && !query.trim() && filterScope !== 'global'"
+        type="button"
+        class="fbtn fbtn-danger todo-clear-done"
+        data-action="todo-clear-done"
+        :disabled="clearing"
+        @click="onClearDone"
+      >{{ t('todo.clearDone') }}</button>
       <span v-if="query.trim()" class="todo-search-hint">{{ t('todo.searchHint') }}</span>
     </div>
 
@@ -207,6 +215,7 @@ import { useI18n } from 'vue-i18n'
 import { ListTodo, Plus, Search, Check, CircleCheck, MessageSquare, Pencil, Trash2, Calendar } from 'lucide-vue-next'
 import ActionBar from '@/components/common/ActionBar.vue'
 import '@/assets/form-controls.css'
+import '@/assets/modal-footer-btn.css'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import BottomSheet from '@/components/common/BottomSheet.vue'
@@ -236,7 +245,7 @@ const dialog = useDialog()
 const { isWideScreen } = useWideScreenLayout()
 const {
   items, loading, error, filterStatus, searchQuery, filterCreatedBy, filterScope, sortBy,
-  loadTodos, loadOpenCount, createTodo, patchTodo, deleteTodo, setStatus, setSearch,
+  loadTodos, loadOpenCount, createTodo, patchTodo, deleteTodo, clearDone, setStatus, setSearch,
   setCreatedBy, setScope, setSort,
 } = useTodos()
 
@@ -452,6 +461,30 @@ async function onDelete(todo: TodoItem) {
     expanded.value = next
   } catch (err) {
     toast.show(err instanceof Error ? err.message : String(err), { type: 'warning' })
+  }
+}
+
+// ---- 清空当前项目的已完成待办 ----
+const clearing = ref(false)
+async function onClearDone() {
+  // 先占住再弹确认框：否则连点两下会叠两个确认框、发两次请求。
+  if (clearing.value) return
+  clearing.value = true
+  try {
+    const ok = await dialog.confirm(t('todo.clearDoneConfirm'), {
+      title: t('todo.clearDoneTitle'),
+      confirmText: t('todo.clearDone'),
+      cancelText: t('common.cancel'),
+      dangerous: true,
+    })
+    if (!ok) return
+    const removed = await clearDone()
+    toast.show(removed > 0 ? t('todo.clearDoneDone', { count: removed }) : t('todo.clearDoneNone'), { type: 'success' })
+    expanded.value = new Set()
+  } catch (err) {
+    toast.show(err instanceof Error ? err.message : String(err), { type: 'warning' })
+  } finally {
+    clearing.value = false
   }
 }
 
