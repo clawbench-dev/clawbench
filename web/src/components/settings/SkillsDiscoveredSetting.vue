@@ -438,6 +438,9 @@ function openPath(p: string) {
 .skills-discovered {
   display: flex;
   flex-direction: column;
+  /* 撑满设置页剩下的高度（SettingsCategory 的 --fill 模式把卡片一路 flex 下来）。 */
+  flex: 1 1 auto;
+  min-height: 0;
 }
 .skills-discovered__head {
   display: flex;
@@ -477,8 +480,18 @@ function openPath(p: string) {
   flex-direction: column;
   gap: var(--space-4);
   min-height: 0;
-  /* 列表比共享的 360dp 高一点：技能一条只有几行，360dp 只能看到三四个。 */
-  max-height: calc(560 * var(--dp));
+  /* 列表吃掉页面剩下的高度、自己滚动：屏幕多高就多高，不再写死上限。
+     共享类 .settings-scroll-list 的 360dp 上限用 max-height: none 盖掉。
+     每条技能不压缩（flex-shrink: 0），否则内容一多行会被压扁。 */
+  flex: 1 1 auto;
+  max-height: none;
+}
+.skills-discovered__list > * {
+  flex-shrink: 0;
+}
+/* 列表以外的那几块（头部、筛选、跳过的诊断）不许被压缩，只有列表吃剩余高度。 */
+.skills-discovered > *:not(.skills-discovered__list) {
+  flex-shrink: 0;
 }
 .skills-discovered__actions {
   display: flex;

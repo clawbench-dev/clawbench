@@ -681,6 +681,9 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+  /* 撑满设置页剩下的高度（SettingsCategory 的 --fill 模式把卡片一路 flex 下来）。 */
+  flex: 1 1 auto;
+  min-height: 0;
 }
 /* 搜索框独占一行，跟着列表一起上下走（不是固定在卡片顶上）。
    这一行也是正文里的动作行：按设置页统一规则换行、16px 行距（见
@@ -721,8 +724,18 @@ onMounted(() => {
   flex-direction: column;
   min-height: 0;
   margin: 0 calc(-1 * var(--space-7));
-  /* 列表比共享的 360dp 高一点：连接器一条只有两行，360dp 只能看到三四个。 */
-  max-height: calc(560 * var(--dp));
+  /* 列表吃掉页面剩下的高度、自己滚动：屏幕多高就多高，不再写死上限。
+     共享类 .settings-scroll-list 的 360dp 上限用 max-height: none 盖掉。
+     每条行不压缩（flex-shrink: 0），否则内容一多行会被压扁。 */
+  flex: 1 1 auto;
+  max-height: none;
+}
+.mcp-list > * {
+  flex-shrink: 0;
+}
+/* 列表以外的那几块（搜索框、错误行）不许被压缩，只有列表吃剩余高度。 */
+.mcp-setting > *:not(.mcp-list) {
+  flex-shrink: 0;
 }
 .mcp-hint,
 .mcp-empty {

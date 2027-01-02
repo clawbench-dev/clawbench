@@ -943,6 +943,7 @@ background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-secondary));
 | `components/settings/__tests__/sliderResetResident.css.test.ts` | 滑块重置按钮常驻 + 灰显（不按当前值出现/消失） |
 | `components/settings/__tests__/settingsControls.css.test.ts` | 设置控件形状全局唯一（开关/滑块/重置）、尺寸对齐 24px、scoped 不得重加几何、按钮复用 `.fbtn` |
 | `components/settings/__tests__/settingsCardInset.css.test.ts` | 每个 `cardBody` 组件都让内容离卡片左右边 16dp（清单从字段表扫出，新增漏掉的组件直接红）；`.settings-card__body` 自己**不**给内边距（两层都写就是 32dp） |
+| `components/settings/__tests__/settingsFillHeight.css.test.ts` | 技能 / MCP 两页列表撑满屏幕剩余高度（分类走 `--fill` 模式、卡片一路 flex 下来、列表去掉 560dp 上限改 `max-height: none` 自己滚动） |
 | `assets/__tests__/formControls.css.test.ts` | 表单原语（`.form-*`）只在 `assets/form-controls.css` 声明一次、组件 scoped 不得重声明；用了 `.form-*` 的组件必须自己 import；两档高度 token（`--form-control-height` 32dp / `--form-control-height-compact` 24dp）各声明一次且共享表确实消费 |
 | `components/common/__tests__/formControls.test.ts` | `SwitchControl`（三件套标记、布尔 emit、`class`/`title` 留 label 其余透传 input、禁用）与 `CheckboxRow`（挂 `.settings-item__choice`、radio 的 name/value） |
 | `components/task/__tests__/taskOverviewCard.css.test.ts` | 任务详情页卡片 chrome 全局唯一（scoped 不得重复）、四个消费组件都必须 import |
