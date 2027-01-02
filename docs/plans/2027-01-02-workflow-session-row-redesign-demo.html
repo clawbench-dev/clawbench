@@ -1,0 +1,721 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="github-light" data-theme-base="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>会话列表：工作流运行行重设计（示意）</title>
+<style>
+  /* ── 设计 token：照 web/css/variables.css（github-light / gruvbox-dark） ── */
+  :root {
+    --dp: calc(1rem / 15);
+    --space-1: calc(2 * var(--dp));
+    --space-2: calc(4 * var(--dp));
+    --space-3: calc(6 * var(--dp));
+    --space-4: calc(8 * var(--dp));
+    --space-5: calc(10 * var(--dp));
+    --space-6: calc(12 * var(--dp));
+    --space-7: calc(16 * var(--dp));
+    --radius-xs: calc(3 * var(--dp));
+    --radius-sm: calc(6 * var(--dp));
+    --radius-md: calc(10 * var(--dp));
+    --radius-full: 999px;
+    --font-size-2xs: calc(10 * var(--dp));
+    --font-size-xs: calc(11 * var(--dp));
+    --font-size-sm: calc(12 * var(--dp));
+    --font-size-md: calc(13 * var(--dp));
+    --font-weight-medium: 500;
+    --font-weight-semibold: 600;
+
+    --bg-primary: #ffffff;
+    --bg-secondary: #f8f9fa;
+    --bg-tertiary: #e9ecef;
+    --text-primary: #212529;
+    --text-secondary: #495057;
+    --text-muted: #6c757d;
+    --border-color: #dee2e6;
+    --accent-color: #4a90d9;
+    --color-orange: #d9730d;
+    --color-success: #16a34a;
+    --running-track: color-mix(in srgb, var(--accent-color) 12%, transparent);
+    --running-comet: color-mix(in srgb, var(--accent-color) 70%, transparent);
+    --running-head: var(--accent-color);
+    --pending-track: color-mix(in srgb, var(--color-orange) 22%, transparent);
+    --pending-comet: var(--color-orange);
+    font-size: 15px;
+  }
+  [data-theme-base="dark"] {
+    --bg-primary: #282828;
+    --bg-secondary: #1d2021;
+    --bg-tertiary: #3c3836;
+    --text-primary: #ebdbb2;
+    --text-secondary: #d5c4a1;
+    --text-muted: #9d9188;
+    --border-color: #3c3836;
+    --accent-color: #fe8019;
+    --color-orange: #fe8019;
+    --color-success: #b8bb26;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px 20px 60px;
+    background: var(--bg-secondary); color: var(--text-primary);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  main { max-width: 1000px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--text-muted); font-size: 13px; margin: 0 0 18px; }
+  .sub b { color: var(--text-primary); }
+  .toolbar { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
+  .toolbar button {
+    font: inherit; font-size: 12px; padding: 4px 12px; cursor: pointer;
+    border-radius: 999px; border: 1px solid var(--border-color);
+    background: var(--bg-primary); color: var(--text-secondary);
+  }
+  .toolbar button.on { border-color: var(--accent-color); color: var(--accent-color); }
+
+  .board {
+    background: var(--bg-primary); border: 1px solid var(--border-color);
+    border-radius: 14px; overflow: hidden; margin-bottom: 18px;
+  }
+  .board-title {
+    display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+    padding: 10px 16px 8px; border-bottom: 1px solid var(--border-color);
+  }
+  .board-title b { font-size: 13px; }
+  .board-title span { color: var(--text-muted); font-size: 12px; }
+  .board-body { display: flex; gap: 18px; padding: 12px 16px 16px; flex-wrap: wrap; align-items: flex-start; }
+  .pane { width: 320px; border: 1px solid var(--border-color); border-radius: 8px; overflow: hidden; background: var(--bg-primary); flex: none; }
+  .pane-cap { font-size: 11px; color: var(--text-muted); padding: 6px 10px 4px; }
+  .why { padding: 0 16px 14px; font-size: 12px; color: var(--text-muted); line-height: 1.7; }
+  .why b { color: var(--text-primary); }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--text-muted); }
+
+  /* ── 会话列表基础（与 SessionRow.vue / SessionList.vue 同几何） ── */
+  .list { display: flex; flex-direction: column; }
+  .session-row {
+    position: relative; display: flex; flex-direction: column; align-items: stretch;
+    border-top: 1px solid var(--border-color); cursor: pointer; overflow: hidden;
+  }
+  .session-row:first-child { border-top: none; }
+  .session-row:hover { background-color: color-mix(in srgb, var(--text-primary) 6%, transparent); }
+  .session-row-main { display: flex; align-items: stretch; min-width: 0; }
+  .session-item {
+    position: relative; display: flex; align-items: center; flex: 1; min-width: 0;
+    padding: var(--space-5) var(--space-4) var(--space-5) var(--space-6);
+  }
+  .session-item-info { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; flex: 1; }
+  .session-item-header { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+  .session-item-title {
+    font-size: var(--font-size-md); font-weight: var(--font-weight-medium);
+    color: var(--text-primary); flex: 1; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .session-item-meta { display: flex; align-items: center; gap: var(--space-3); min-width: 0; overflow: hidden; }
+  .session-item-time { font-size: var(--font-size-xs); color: var(--text-muted); white-space: nowrap; margin-left: auto; flex: none; }
+  .session-item-agent {
+    font-size: var(--font-size-2xs); padding: 1px var(--space-2); border-radius: var(--radius-xs);
+    font-weight: var(--font-weight-medium); flex-shrink: 0;
+    background: var(--bg-tertiary); color: var(--text-secondary);
+    display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap;
+  }
+  .session-item-model { font-size: var(--font-size-2xs); color: var(--text-muted); white-space: nowrap; flex-shrink: 1; min-width: 3em; overflow: hidden; text-overflow: ellipsis; }
+  .session-more-btn {
+    flex-shrink: 0; width: calc(34 * var(--dp)); margin-right: var(--space-3);
+    border: none; background: transparent; color: var(--text-muted);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .avatar-stack { display: inline-flex; align-items: center; flex: none; }
+  .avatar-disc {
+    width: calc(14 * var(--dp)); height: calc(14 * var(--dp)); border-radius: var(--radius-full);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 8px; font-weight: 600; color: #fff; overflow: hidden; flex: none;
+    box-shadow: 0 0 0 1.5px var(--bg-primary);
+  }
+  .avatar-disc + .avatar-disc { margin-left: -4px; }
+
+  /* ── 底边运行带（普通行与工作流行共用，完全不变） ── */
+  .session-running-line { position: absolute; bottom: 0; left: 0; right: 0; height: calc(3 * var(--dp)); overflow: hidden; pointer-events: none; z-index: 1; }
+  .session-running-line::before { content: ''; position: absolute; inset: 0; background: var(--running-track); }
+  .session-running-line.is-blocked::before { background: var(--pending-track); }
+  .session-running-band {
+    display: block; position: absolute; top: 0; bottom: 0; left: 0; width: 38%;
+    background: linear-gradient(90deg, transparent, var(--running-comet) 72%, var(--running-head));
+    transform: translateX(-105%);
+    animation: sweep 1.5s cubic-bezier(.45,.05,.55,.95) infinite;
+  }
+  @keyframes sweep { from { transform: translateX(-105%); } to { transform: translateX(265%); } }
+  .session-running-line.is-blocked .session-running-band {
+    left: 0; width: 100%; background: var(--pending-comet); filter: none; transform: none;
+    animation: hold 1.7s ease-in-out infinite;
+  }
+  @keyframes hold { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+
+  /* ══════════════════════════════════════════════════════════════
+     新设计：工作流运行行
+     ══════════════════════════════════════════════════════════════ */
+  /* 行左侧身份徽章：16dp 圆角方块 + 分支图形，按状态染淡底与图标色。
+     普通会话没有这一块 → 一眼能认出「这是一条工作流」。 */
+  .wf-badge {
+    flex: none; width: calc(18 * var(--dp)); height: calc(18 * var(--dp));
+    border-radius: calc(5 * var(--dp));
+    display: inline-flex; align-items: center; justify-content: center;
+    background: color-mix(in srgb, var(--wf-tone, var(--accent-color)) 16%, transparent);
+    color: var(--wf-tone, var(--accent-color));
+  }
+  .wf-badge svg { width: calc(11 * var(--dp)); height: calc(11 * var(--dp)); }
+
+  /* 状态胶囊：状态词 + 小圆点，淡底 + 同色字，11dp。
+     颜色只做第二通道，形状由「徽章 + 底边带 + 胶囊里的图标」承载。 */
+  .wf-pill {
+    --wf-tone: var(--accent-color);
+    flex: none; display: inline-flex; align-items: center; gap: var(--space-1);
+    height: calc(18 * var(--dp)); padding: 0 var(--space-3);
+    border-radius: var(--radius-full);
+    font-size: var(--font-size-2xs); font-weight: var(--font-weight-semibold);
+    letter-spacing: calc(0.2 * var(--dp));
+    color: var(--wf-tone);
+    background: color-mix(in srgb, var(--wf-tone) 14%, transparent);
+    white-space: nowrap;
+  }
+  .wf-pill-dot { width: calc(5 * var(--dp)); height: calc(5 * var(--dp)); border-radius: 50%; background: currentColor; flex: none; }
+  .wf-pill-icon { width: calc(10 * var(--dp)); height: calc(10 * var(--dp)); flex: none; }
+
+  /* 行状态配色：运行中 = 主题强调色；等你处理/已暂停 = 橙；已完成 = 绿；已取消 = 灰 */
+  .wf[data-tone="running"]   { --wf-tone: var(--accent-color); }
+  .wf[data-tone="waiting"]   { --wf-tone: var(--color-orange); }
+  .wf[data-tone="paused"]    { --wf-tone: var(--color-orange); }
+  .wf[data-tone="succeeded"] { --wf-tone: var(--color-success); }
+  .wf[data-tone="cancelled"] { --wf-tone: var(--text-muted); }
+
+  /* 元信息行：头像堆叠 + 轮次 + 节点胶囊，最后是时间。 */
+  .wf-meta-stack { display: inline-flex; align-items: center; flex: none; }
+  .wf-round {
+    flex: none; font-size: var(--font-size-2xs); color: var(--text-muted);
+    white-space: nowrap;
+  }
+  .wf-meta-sep { flex: none; width: 1px; height: calc(10 * var(--dp)); background: var(--border-color); }
+
+  /* 正在跑 / 等你处理的节点做成小胶囊（可点 → 进那一步的会话）。
+     比原来「一行一个节点」省一半高度；并行两个并排。 */
+  .wf-node-chip {
+    flex: none; display: inline-flex; align-items: center; gap: var(--space-1);
+    height: calc(20 * var(--dp)); padding: 0 var(--space-3) 0 var(--space-1);
+    border: none; border-radius: var(--radius-full);
+    font: inherit; font-size: var(--font-size-2xs); font-weight: var(--font-weight-medium);
+    background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+    color: var(--text-secondary);
+    white-space: nowrap; cursor: pointer;
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  }
+  .wf-node-chip .avatar-disc { width: calc(14 * var(--dp)); height: calc(14 * var(--dp)); box-shadow: none; }
+  .wf-node-chip-name { overflow: hidden; text-overflow: ellipsis; max-width: calc(80 * var(--dp)); }
+  .wf-node-chip.is-running { color: var(--accent-color); background: color-mix(in srgb, var(--accent-color) 10%, transparent); }
+  .wf-node-chip.is-waiting { color: var(--color-orange); background: color-mix(in srgb, var(--color-orange) 12%, transparent); }
+  .wf-node-chip-reason { font-weight: 400; opacity: .85; }
+  /* 节点胶囊装进一个可收缩的槽：并行多、原因长时只压这里，时间永远留在行尾。 */
+  .wf-chips { flex: 1 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: var(--space-2); overflow: hidden; }
+  .li-spinner {
+    flex: none; width: calc(11 * var(--dp)); height: calc(11 * var(--dp));
+    border-radius: 50%; box-sizing: border-box;
+    border: calc(11 * var(--dp) / 6) solid color-mix(in srgb, currentColor 25%, transparent);
+    border-top-color: currentColor;
+    animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .wf-pause-ico { flex: none; width: calc(10 * var(--dp)); height: calc(10 * var(--dp)); color: currentColor; }
+
+  /* 已完成 / 已取消的行：整行文字压一档（标题仍可读），徽章与胶囊保留状态色。 */
+  .wf.is-closed .session-item-title { color: var(--text-secondary); }
+
+  /* 悬停提示（v-tip 的样式示意） */
+  .hint { position: relative; }
+  .hint .tip {
+    display: none; position: absolute; left: 0; top: calc(100% + 6px); z-index: 5;
+    background: var(--bg-primary); border: 1px solid var(--border-color);
+    border-radius: 6px; padding: 4px 8px; font-size: 11px; color: var(--text-primary);
+    white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.15);
+  }
+  .hint:hover .tip { display: block; }
+
+  /* ── 对照表 ── */
+  .tbl { padding: 0 16px 16px; overflow-x: auto; }
+  table { border-collapse: collapse; font-size: 12px; width: 100%; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border-color); vertical-align: top; }
+  th { color: var(--text-muted); font-weight: 500; }
+  td.k { color: var(--text-primary); font-weight: 500; white-space: nowrap; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>会话列表：工作流运行行重设计</h1>
+  <p class="sub">示意原型 · 一句话规则：<b>工作流行 = 左侧身份徽章 + 标题行状态胶囊 + 元信息行节点小胶囊 + 底边状态带</b>；普通会话一行都不动。所有状态用「徽章 / 胶囊 / 图标 / 底边」四个通道一起表达，不只靠颜色。</p>
+
+  <div class="toolbar">
+    <button id="btnLight" class="on" onclick="setTheme('light')">浅色主题（github-light）</button>
+    <button id="btnDark" onclick="setTheme('dark')">深色主题（gruvbox-dark）</button>
+  </div>
+
+  <!-- ① 对照 -->
+  <section class="board">
+    <div class="board-title"><b>① 对照：普通会话 vs 新工作流行</b><span>同一份列表里两者并排，一眼分得开</span></div>
+    <div class="board-body">
+      <div class="pane">
+        <div class="pane-cap">普通会话（原样不动）</div>
+        <div class="list">
+          <div class="session-row">
+            <div class="session-row-main">
+              <div class="session-item">
+                <div class="session-item-info">
+                  <div class="session-item-header"><span class="session-item-title">帮我看下这个报错</span></div>
+                  <div class="session-item-meta">
+                    <span class="session-item-agent">Claude Code</span>
+                    <span class="session-item-model">claude-opus-4</span>
+                    <span class="session-item-time">5 分钟前</span>
+                  </div>
+                </div>
+              </div>
+              <button class="session-more-btn" aria-label="更多">⋮</button>
+            </div>
+          </div>
+          <div class="session-row">
+            <div class="session-row-main">
+              <div class="session-item">
+                <div class="session-item-info">
+                  <div class="session-item-header"><span class="session-item-title">项目结构梳理</span></div>
+                  <div class="session-item-meta">
+                    <span class="session-item-agent">Codex</span>
+                    <span class="session-item-time">1 小时前</span>
+                  </div>
+                </div>
+              </div>
+              <button class="session-more-btn" aria-label="更多">⋮</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="pane">
+        <div class="pane-cap">工作流运行（新设计 · 运行中）</div>
+        <div class="list">
+          <!-- 运行中 -->
+          <div class="session-row wf" data-tone="running">
+            <span class="session-running-line"><i class="session-running-band"></i></span>
+            <div class="session-row-main">
+              <div class="session-item">
+                <div class="session-item-info">
+                  <div class="session-item-header">
+                    <span class="wf-badge" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg>
+                    </span>
+                    <span class="session-item-title">需求评审流程</span>
+                    <span class="wf-pill"><span class="wf-pill-dot"></span>运行中</span>
+                  </div>
+                  <div class="session-item-meta">
+                    <span class="wf-meta-stack">
+                      <span class="avatar-disc" style="background:#4a90d9">C</span>
+                      <span class="avatar-disc" style="background:#16a34a">G</span>
+                      <span class="avatar-disc" style="background:#7c3aed">K</span>
+                    </span>
+                    <span class="wf-round">第 2 轮</span>
+                    <span class="wf-meta-sep"></span>
+                    <span class="wf-chips"><button class="wf-node-chip is-running" type="button"><span class="avatar-disc" style="background:#16a34a">G</span><span class="wf-node-chip-name">评审</span><span class="li-spinner"></span></button></span><span class="session-item-time">3 分钟前</span>
+                  </div>
+                </div>
+              </div>
+              <button class="session-more-btn" aria-label="更多">⋮</button>
+            </div>
+          </div>
+          <!-- 普通行参照 -->
+          <div class="session-row">
+            <div class="session-row-main">
+              <div class="session-item">
+                <div class="session-item-info">
+                  <div class="session-item-header"><span class="session-item-title">帮我看下这个报错</span></div>
+                  <div class="session-item-meta">
+                    <span class="session-item-agent">Claude Code</span>
+                    <span class="session-item-time">5 分钟前</span>
+                  </div>
+                </div>
+              </div>
+              <button class="session-more-btn" aria-label="更多">⋮</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="why"><b>区别在哪</b>：普通行两行都是纯文字（标题 + 专家胶囊）；工作流行多了一个<b>左侧身份徽章</b>（圆角方块里是流程图形），状态收进标题右侧的<b>状态胶囊</b>，正在跑的节点收进元信息行的<b>节点小胶囊</b>（可点，进那一步的会话）。高度比原来「标题行 + 节点子行」少一截。</div>
+  </section>
+
+  <!-- ② 运行中 -->
+  <section class="board">
+    <div class="board-title"><b>② 运行中</b><span>底边扫光 + 强调色胶囊；并行几个节点就并排几个小胶囊</span></div>
+    <div class="board-body">
+      <div class="pane">
+        <div class="pane-cap">单节点在跑</div>
+        <div class="list">
+          <div class="session-row wf" data-tone="running">
+            <span class="session-running-line"><i class="session-running-band"></i></span>
+            <div class="session-row-main">
+              <div class="session-item">
+                <div class="session-item-info">
+                  <div class="session-item-header">
+                    <span class="wf-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg></span>
+                    <span class="session-item-title">需求评审流程</span>
+                    <span class="wf-pill"><span class="wf-pill-dot"></span>运行中</span>
+                  </div>
+                  <div class="session-item-meta">
+                    <span class="wf-meta-stack">
+                      <span class="avatar-disc" style="background:#4a90d9">C</span>
+                      <span class="avatar-disc" style="background:#16a34a">G</span>
+                    </span>
+                    <span class="wf-round">第 1 轮</span>
+                    <span class="wf-meta-sep"></span>
+                    <span class="wf-chips"><button class="wf-node-chip is-running" type="button"><span class="avatar-disc" style="background:#4a90d9">C</span><span class="wf-node-chip-name">起草</span><span class="li-spinner"></span></button></span><span class="session-item-time">刚刚</span>
+                  </div>
+                </div>
+              </div>
+              <button class="session-more-btn" aria-label="更多">⋮</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="pane">
+        <div class="pane-cap">并行两节点在跑</div>
+        <div class="list">
+          <div class="session-row wf" data-tone="running">
+            <span class="session-running-line"><i class="session-running-band"></i></span>
+            <div class="session-row-main">
+              <div class="session-item">
+                <div class="session-item-info">
+                  <div class="session-item-header">
+                    <span class="wf-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg></span>
+                    <span class="session-item-title">需求评审流程</span>
+                    <span class="wf-pill"><span class="wf-pill-dot"></span>运行中</span>
+                  </div>
+                  <div class="session-item-meta">
+                    <span class="wf-meta-stack">
+                      <span class="avatar-disc" style="background:#4a90d9">C</span>
+                      <span class="avatar-disc" style="background:#16a34a">G</span>
+                      <span class="avatar-disc" style="background:#7c3aed">K</span>
+                    </span>
+                    <span class="wf-round">第 2 轮</span>
+                    <span class="wf-meta-sep"></span>
+                    <span class="wf-chips"><button class="wf-node-chip is-running" type="button"><span class="avatar-disc" style="background:#16a34a">G</span><span class="wf-node-chip-name">评审</span><span class="li-spinner"></span></button>
+                    <button class="wf-node-chip is-running" type="button"><span class="avatar-disc" style="background:#7c3aed">K</span><span class="wf-node-chip-name">定稿</span><span class="li-spinner"></span></button></span><span class="session-item-time">3 分钟前</span>
+                  </div>
+                </div>
+              </div>
+              <button class="session-more-btn" aria-label="更多">⋮</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="why"><b>为什么用小胶囊</b>：原来每个运行中节点占一整行（头像 + 名字 + 状态字），两个并行就多出 40px 高度；小胶囊高度只有 20dp，两个并排也只占元信息行，行高与普通会话一致。点胶囊 = 进那一步的会话（与原行为一致）。</div>
+  </section>
+
+  <!-- ③ 部分暂停 · 等你处理 -->
+  <section class="board">
+    <div class="board-title"><b>③ 部分暂停 · 等你处理</b><span>运行还在跑但有一步停住等你：橙色胶囊 + 底边琥珀呼吸条；暂停的节点排最前，原因直接写在胶囊里</span></div>
+    <div class="board-body">
+      <div class="pane">
+        <div class="pane-cap">暂停节点（未写出交接卡）</div>
+        <div class="list">
+          <div class="session-row wf" data-tone="waiting">
+            <span class="session-running-line is-blocked"><i class="session-running-band"></i></span>
+            <div class="session-row-main">
+              <div class="session-item">
+                <div class="session-item-info">
+                  <div class="session-item-header">
+                    <span class="wf-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg></span>
+                    <span class="session-item-title">需求评审流程</span>
+                    <span class="wf-pill"><svg class="wf-pill-icon" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>部分暂停</span>
+                  </div>
+                  <div class="session-item-meta">
+                    <span class="wf-meta-stack">
+                      <span class="avatar-disc" style="background:#4a90d9">C</span>
+                      <span class="avatar-disc" style="background:#16a34a">G</span>
+                    </span>
+                    <span class="wf-round">第 1 轮</span>
+                    <span class="wf-meta-sep"></span>
+                    <span class="wf-chips"><button class="wf-node-chip is-waiting" type="button"><span class="avatar-disc" style="background:#16a34a">G</span><span class="wf-node-chip-name">评审</span><svg class="wf-pause-ico" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg><span class="wf-node-chip-reason">未写出交接卡</span></button>
+                    <button class="wf-node-chip is-running" type="button"><span class="avatar-disc" style="background:#4a90d9">C</span><span class="wf-node-chip-name">改写</span><span class="li-spinner"></span></button></span><span class="session-item-time">1 分钟前</span>
+                  </div>
+                </div>
+              </div>
+              <button class="session-more-btn" aria-label="更多">⋮</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="pane">
+        <div class="pane-cap">暂停节点（等你回答）</div>
+        <div class="list">
+          <div class="session-row wf" data-tone="waiting">
+            <span class="session-running-line is-blocked"><i class="session-running-band"></i></span>
+            <div class="session-row-main">
+              <div class="session-item">
+                <div class="session-item-info">
+                  <div class="session-item-header">
+                    <span class="wf-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg></span>
+                    <span class="session-item-title">需求评审流程</span>
+                    <span class="wf-pill"><svg class="wf-pill-icon" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>部分暂停</span>
+                  </div>
+                  <div class="session-item-meta">
+                    <span class="wf-meta-stack">
+                      <span class="avatar-disc" style="background:#4a90d9">C</span>
+                      <span class="avatar-disc" style="background:#16a34a">G</span>
+                    </span>
+                    <span class="wf-round">第 2 轮</span>
+                    <span class="wf-meta-sep"></span>
+                    <span class="wf-chips"><button class="wf-node-chip is-waiting" type="button"><span class="avatar-disc" style="background:#16a34a">G</span><span class="wf-node-chip-name">评审</span><svg class="wf-pause-ico" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg><span class="wf-node-chip-reason">等你回答</span></button></span><span class="session-item-time">刚刚</span>
+                  </div>
+                </div>
+              </div>
+              <button class="session-more-btn" aria-label="更多">⋮</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="why"><b>暂停原因直接写出来</b>：原来「已暂停」只写在悬停提示里，要点进去才知道为什么停；现在暂停节点胶囊里紧跟短原因（未写出交接卡 / 超时 / 等你回答 / 等待确认交接…），超出宽度由省略号截断，完整原因在悬停气泡里。暂停节点永远排在运行中节点前面。</div>
+  </section>
+
+  <!-- ④ 已暂停 -->
+  <section class="board">
+    <div class="board-title"><b>④ 已暂停（整条停着）</b><span>整条运行停住：橙色胶囊「已暂停」+ 底边琥珀呼吸条；来源（手动 / 服务重启中断）进悬停提示</span></div>
+    <div class="board-body">
+      <div class="pane">
+        <div class="pane-cap">用户手动暂停</div>
+        <div class="list">
+          <div class="session-row wf" data-tone="paused">
+            <span class="session-running-line is-blocked"><i class="session-running-band"></i></span>
+            <div class="session-row-main">
+              <div class="session-item">
+                <div class="session-item-info">
+                  <div class="session-item-header">
+                    <span class="wf-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg></span>
+                    <span class="session-item-title">需求评审流程</span>
+                    <span class="wf-pill"><svg class="wf-pill-icon" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>已暂停</span>
+                  </div>
+                  <div class="session-item-meta">
+                    <span class="wf-meta-stack">
+                      <span class="avatar-disc" style="background:#4a90d9">C</span>
+                      <span class="avatar-disc" style="background:#16a34a">G</span>
+                    </span>
+                    <span class="wf-round">第 1 轮</span>
+                    <span class="wf-meta-sep"></span>
+                    <span class="wf-chips"><button class="wf-node-chip is-waiting" type="button"><span class="avatar-disc" style="background:#16a34a">G</span><span class="wf-node-chip-name">评审</span><svg class="wf-pause-ico" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg><span class="wf-node-chip-reason">用户手动暂停</span></button></span><span class="session-item-time">12 分钟前</span>
+                  </div>
+                </div>
+              </div>
+              <button class="session-more-btn" aria-label="更多">⋮</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="pane">
+        <div class="pane-cap">服务重启中断（没有节点在等）</div>
+        <div class="list">
+          <div class="session-row wf" data-tone="paused">
+            <span class="session-running-line is-blocked"><i class="session-running-band"></i></span>
+            <div class="session-row-main">
+              <div class="session-item">
+                <div class="session-item-info">
+                  <div class="session-item-header">
+                    <span class="wf-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg></span>
+                    <span class="session-item-title">周报整理</span>
+                    <span class="wf-pill"><svg class="wf-pill-icon" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>已暂停</span>
+                  </div>
+                  <div class="session-item-meta">
+                    <span class="wf-meta-stack">
+                      <span class="avatar-disc" style="background:#4a90d9">C</span>
+                    </span>
+                    <span class="wf-round">第 1 轮</span>
+                    <span class="wf-meta-sep"></span>
+                    <span class="wf-node-chip-reason" style="font-size:var(--font-size-2xs);color:var(--text-muted)">服务重启中断</span>
+                    <span class="session-item-time">2 小时前</span>
+                  </div>
+                </div>
+              </div>
+              <button class="session-more-btn" aria-label="更多">⋮</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="why"><b>没有节点子胶囊时</b>：暂停来源（用户手动暂停 / 服务重启中断）直接写在元信息行里，不再只藏在悬停；整条停着和部分暂停的区分靠状态胶囊里的字（已暂停 / 部分暂停）。</div>
+  </section>
+
+  <!-- ⑤ 已完成 -->
+  <section class="board">
+    <div class="board-title"><b>⑤ 已完成</b><span>绿色胶囊 + 对勾图标；无动效，标题文字压一档；元信息行只留头像堆叠、轮次与时间</span></div>
+    <div class="board-body">
+      <div class="pane">
+        <div class="pane-cap">已完成</div>
+        <div class="list">
+          <div class="session-row wf is-closed" data-tone="succeeded">
+            <div class="session-row-main">
+              <div class="session-item">
+                <div class="session-item-info">
+                  <div class="session-item-header">
+                    <span class="wf-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg></span>
+                    <span class="session-item-title">需求评审流程</span>
+                    <span class="wf-pill"><svg class="wf-pill-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>已完成</span>
+                  </div>
+                  <div class="session-item-meta">
+                    <span class="wf-meta-stack">
+                      <span class="avatar-disc" style="background:#4a90d9">C</span>
+                      <span class="avatar-disc" style="background:#16a34a">G</span>
+                      <span class="avatar-disc" style="background:#7c3aed">K</span>
+                    </span>
+                    <span class="wf-round">第 2 轮</span>
+                    <span class="session-item-time">昨天</span>
+                  </div>
+                </div>
+              </div>
+              <button class="session-more-btn" aria-label="更多">⋮</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="pane">
+        <div class="pane-cap">已完成（与普通行并排看）</div>
+        <div class="list">
+          <div class="session-row wf is-closed" data-tone="succeeded">
+            <div class="session-row-main">
+              <div class="session-item">
+                <div class="session-item-info">
+                  <div class="session-item-header">
+                    <span class="wf-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg></span>
+                    <span class="session-item-title">需求评审流程</span>
+                    <span class="wf-pill"><svg class="wf-pill-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>已完成</span>
+                  </div>
+                  <div class="session-item-meta">
+                    <span class="wf-meta-stack">
+                      <span class="avatar-disc" style="background:#4a90d9">C</span>
+                      <span class="avatar-disc" style="background:#16a34a">G</span>
+                    </span>
+                    <span class="wf-round">第 1 轮</span>
+                    <span class="session-item-time">昨天</span>
+                  </div>
+                </div>
+              </div>
+              <button class="session-more-btn" aria-label="更多">⋮</button>
+            </div>
+          </div>
+          <div class="session-row">
+            <div class="session-row-main">
+              <div class="session-item">
+                <div class="session-item-info">
+                  <div class="session-item-header"><span class="session-item-title">帮我看下这个报错</span></div>
+                  <div class="session-item-meta">
+                    <span class="session-item-agent">Claude Code</span>
+                    <span class="session-item-time">昨天</span>
+                  </div>
+                </div>
+              </div>
+              <button class="session-more-btn" aria-label="更多">⋮</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="why"><b>已完成 / 已取消不再挂节点胶囊</b>：没有正在跑或等你处理的节点，元信息行自然变短；状态由胶囊的图标（对勾 / 减号）与文字说清。</div>
+  </section>
+
+  <!-- ⑥ 已取消 -->
+  <section class="board">
+    <div class="board-title"><b>⑥ 已取消</b><span>灰色胶囊 + 减号图标；静止无动效；仍是可继续的运行（不是删除）</span></div>
+    <div class="board-body">
+      <div class="pane">
+        <div class="pane-cap">已取消</div>
+        <div class="list">
+          <div class="session-row wf is-closed" data-tone="cancelled">
+            <div class="session-row-main">
+              <div class="session-item">
+                <div class="session-item-info">
+                  <div class="session-item-header">
+                    <span class="wf-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg></span>
+                    <span class="session-item-title">需求评审流程</span>
+                    <span class="wf-pill"><svg class="wf-pill-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 12h12"/></svg>已取消</span>
+                  </div>
+                  <div class="session-item-meta">
+                    <span class="wf-meta-stack">
+                      <span class="avatar-disc" style="background:#4a90d9">C</span>
+                      <span class="avatar-disc" style="background:#16a34a">G</span>
+                    </span>
+                    <span class="wf-round">第 1 轮</span>
+                    <span class="session-item-time">3 天前</span>
+                  </div>
+                </div>
+              </div>
+              <button class="session-more-btn" aria-label="更多">⋮</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="pane">
+        <div class="pane-cap">待执行（刚创建，还没开跑）</div>
+        <div class="list">
+          <div class="session-row wf" data-tone="running">
+            <div class="session-row-main">
+              <div class="session-item">
+                <div class="session-item-info">
+                  <div class="session-item-header">
+                    <span class="wf-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg></span>
+                    <span class="session-item-title">需求评审流程</span>
+                    <span class="wf-pill"><span class="wf-pill-dot" style="opacity:.5"></span>待执行</span>
+                  </div>
+                  <div class="session-item-meta">
+                    <span class="wf-meta-stack">
+                      <span class="avatar-disc" style="background:#4a90d9">C</span>
+                    </span>
+                    <span class="session-item-time">刚刚</span>
+                  </div>
+                </div>
+              </div>
+              <button class="session-more-btn" aria-label="更多">⋮</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="why"><b>待执行</b>：运行刚建出来、还没开跑的短暂状态，胶囊用淡色圆点 + 待执行，无底边带。取不到运行状态（比如运行记录已被删）的工作流会话退回成「只有徽章、没有胶囊」的静态行。</div>
+  </section>
+
+  <!-- ⑦ 状态总表 -->
+  <section class="board">
+    <div class="board-title"><b>⑦ 状态总表</b><span>四个通道一起表达：徽章底色 / 胶囊 / 底边带 / 节点胶囊</span></div>
+    <div class="tbl">
+      <table>
+        <thead>
+          <tr><th>状态</th><th>状态胶囊</th><th>颜色</th><th>底边带</th><th>元信息行节点胶囊</th><th>标题</th></tr>
+        </thead>
+        <tbody>
+          <tr><td class="k">运行中</td><td>● 运行中</td><td><span class="swatch" style="background:#4a90d9"></span>主题强调色</td><td>扫光（彗星）</td><td>正在跑的节点（转动的环）</td><td>正常</td></tr>
+          <tr><td class="k">部分暂停</td><td>⏸ 部分暂停</td><td><span class="swatch" style="background:#d9730d"></span>橙</td><td>琥珀呼吸条</td><td>暂停节点（⏸ + 原因）在前，运行中节点在后</td><td>正常</td></tr>
+          <tr><td class="k">已暂停</td><td>⏸ 已暂停</td><td><span class="swatch" style="background:#d9730d"></span>橙</td><td>琥珀呼吸条</td><td>暂停节点（⏸ + 原因）；没有则写暂停来源</td><td>正常</td></tr>
+          <tr><td class="k">已完成</td><td>✓ 已完成</td><td><span class="swatch" style="background:#16a34a"></span>绿</td><td>无</td><td>不显示</td><td>压一档</td></tr>
+          <tr><td class="k">已取消</td><td>− 已取消</td><td><span class="swatch" style="background:#6c757d"></span>灰</td><td>无</td><td>不显示</td><td>压一档</td></tr>
+          <tr><td class="k">待执行</td><td>○ 待执行</td><td>主题强调色（淡）</td><td>无</td><td>不显示</td><td>正常</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="why">
+      <b>与普通会话的区别</b>：① 左侧身份徽章（普通行没有）；② 标题右侧状态胶囊（普通行没有）；③ 元信息行用头像堆叠 + 轮次，不显示专家/模型胶囊（普通行是专家胶囊 + 模型名）；④ 底边带与普通会话完全共用一套（运行中扫光 / 等你处理琥珀呼吸）。<br>
+      <b>紧凑</b>：行高与普通会话一致（不再因为节点子行把行拉高）；节点子行从「一行一个」变成「并排小胶囊」，并行再多也只在元信息行里。<br>
+      <b>无障碍</b>：每个状态都有「形状」（徽章色 + 胶囊里的图标：● 圆点 / ⏸ 暂停 / ✓ 对勾 / − 减号）和「文字」两个通道，颜色只是第三通道——36 套主题里有 3 套强调色与橙色完全相同，所以不能只靠颜色。
+    </div>
+  </section>
+</main>
+<script>
+  function setTheme(kind) {
+    const html = document.documentElement;
+    html.setAttribute('data-theme-base', kind);
+    document.getElementById('btnLight').classList.toggle('on', kind === 'light');
+    document.getElementById('btnDark').classList.toggle('on', kind === 'dark');
+  }
+</script>
+</body>
+</html>

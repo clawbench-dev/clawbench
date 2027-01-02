@@ -8354,6 +8354,7 @@ export default {
     status: {
       running: 'Running',
       waiting: 'Partially paused · waiting for you',
+      waitingShort: 'Partially paused',
       pending: 'Pending',
       paused: 'Paused',
       succeeded: 'Completed',

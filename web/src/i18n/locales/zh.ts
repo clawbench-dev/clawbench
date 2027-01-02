@@ -8370,6 +8370,8 @@ export default {
       running: '运行中',
       // 部分暂停：运行还在跑（别的分支照跑），但有节点停住等你处理。
       waiting: '部分暂停 · 等你处理',
+      // 会话列表状态胶囊里用的短名（完整口径走 workflow.status.waiting 的悬停提示）。
+      waitingShort: '部分暂停',
       pending: '待执行',
       paused: '已暂停',
       succeeded: '已完成',

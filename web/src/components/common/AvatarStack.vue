@@ -29,7 +29,7 @@ export interface StackMember {
   agentId: string
   name: string
   backend: string
-  /** Draws the accent ring (the group host). */
+  /** 宿主成员（排最前、完全露出）；不额外描边，见样式里的注释。 */
   isHost?: boolean
   /** Pre-resolved custom avatar SVG. Sources include the public share page
    *  (which freezes avatars into its snapshot) and in-app group-member
@@ -87,12 +87,12 @@ const resolvedTooltip = computed(() =>
   align-items: center;
   justify-content: center;
   background: var(--bg-tertiary);
-  /* Every disc carries the accent ring, so the stack reads as one accent-
-     bordered family. The host is distinguished by POSITION (it leads the
-     stack, so it is fully visible) rather than by a different ring colour.
-     --accent-color (NOT --border-color): the latter nearly vanishes against
-     the disc background in dark themes. */
-  box-shadow: 0 0 0 calc(1.5 * var(--dp)) var(--accent-color, #0066cc);
+  /* 透明的分隔环：环的颜色就是「它下面那层表面的颜色」，所以读起来是
+     头像之间的一圈空隙，而不是主题色描边。缺省用面板底色（会话列表
+     在工作区面板上），各宿主在容器上覆盖 --avatar-ring 跟着自己那层
+     底色走（列表卡片是 --bg-secondary，标题栏也是 --bg-secondary…）。
+     别改回 --accent-color：主题色描边把每个头像圈成一颗药丸，很抢眼。 */
+  box-shadow: 0 0 0 calc(1.5 * var(--dp)) var(--avatar-ring, var(--bg-primary));
   /* Each disc after the first slides LEFT under the previous one; z-index is
      inline (first = highest) so the first stays fully visible. */
   margin-left: calc(-1 * var(--disc-overlap));
@@ -119,7 +119,7 @@ const resolvedTooltip = computed(() =>
 /* The host leads the stack (see `ordered`), so it is already fully visible;
    no ring override is needed. Kept as a hook for tests/consumers. */
 .avatar-disc.is-host {
-  box-shadow: 0 0 0 calc(1.5 * var(--dp)) var(--accent-color, #0066cc);
+  /* 宿主只靠位置（排最前、完全露出）区分，不再单独描一圈主题色。 */
 }
 
 /* "+N" is plain text beside the stack — extra info, not a member. */

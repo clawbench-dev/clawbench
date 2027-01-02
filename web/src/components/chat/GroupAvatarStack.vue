@@ -107,7 +107,7 @@ const modeLabel = computed(() => t(props.mode === 'free' ? 'group.freeMode' : 'g
 }
 /* Faint pill holding the group-type glyph. Same --bg-tertiary fill as the
    avatar discs so it reads as part of the same family, but muted text (not the
-   accent) so it stays subordinate to the host disc's accent ring. */
+   accent) so it stays subordinate to the host disc. */
 .group-mode-badge {
   flex-shrink: 0;
   display: inline-flex;

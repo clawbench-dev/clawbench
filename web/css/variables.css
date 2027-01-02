@@ -231,6 +231,12 @@
        has always used. ── */
     --panel-page-bg: var(--bg-primary);
 
+    /* ── 头像堆叠的透明分隔环（AvatarStack 的 .avatar-disc 用）。环要跟「它
+       下面那层表面」同色，才读成头像之间的一圈空隙而不是描边，所以它得
+       由宿主设成自己那层底色：会话列表 / 工作流列表卡片 / 标题栏都是
+       --bg-secondary，面板正文是 --bg-primary。缺省是 --bg-primary。 ── */
+    --avatar-ring: var(--bg-primary);
+
     /* ── The empty-state glyph. Every "nothing here yet" surface in the app —
        the dock tabs, the meeting tabs, the drawers and search dialogs — draws
        the same centred glyph, so its size and stroke live here instead of at

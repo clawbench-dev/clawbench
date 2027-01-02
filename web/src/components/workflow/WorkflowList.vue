@@ -586,6 +586,8 @@ defineExpose({ reload: load })
 }
 
 .workflow-card {
+  /* 头像堆叠的透明分隔环取卡片自己的底色（AvatarStack 的 --avatar-ring）。 */
+  --avatar-ring: var(--bg-secondary);
   display: flex;
   flex-direction: column;
   gap: calc(7 * var(--dp));

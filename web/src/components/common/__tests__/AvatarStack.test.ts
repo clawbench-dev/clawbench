@@ -72,15 +72,19 @@ describe('AvatarStack', () => {
     expect(w.findAll('.avatar-disc').map(d => d.attributes('title'))).toEqual(['M1', 'M2', 'M3'])
   })
 
-  it('gives EVERY disc the accent ring (host is distinguished by position)', async () => {
+  it('rings every disc with a transparent separator, not the theme accent', async () => {
     // jsdom does not apply stylesheet rules, so assert on the source: the disc
-    // rule must ring with --accent-color, and there must be no neutral
-    // (--border-color) ring left on the base disc.
+    // rule must paint its separator with --avatar-ring (which each host sets
+    // to its own surface colour, so it reads as a gap), never with the theme
+    // accent — an accent ring turns every avatar into a pill.
     const mod = await import('@/components/common/AvatarStack.vue?raw')
     const src = typeof mod.default === 'string' ? mod.default : ''
     const discRule = src.match(/\.avatar-disc\s*\{[^}]*\}/)?.[0] ?? ''
-    expect(discRule).toContain('var(--accent-color')
+    expect(discRule).toContain('var(--avatar-ring')
+    expect(discRule).not.toContain('var(--accent-color')
     expect(discRule).not.toContain('var(--border-color)')
+    // And no state (host or otherwise) re-adds an accent ring.
+    expect(src).not.toMatch(/\.avatar-disc\.is-host\s*\{[^}]*box-shadow/)
   })
 
   it('uses the provided tooltip when given, else the joined names', () => {

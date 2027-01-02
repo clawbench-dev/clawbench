@@ -6315,6 +6315,8 @@ onUnmounted(() => {
 }
 /* Chat title bar: scoped to the chat column (see .chat-col below). */
 .chat-title-bar {
+    /* 标题栏底色是 --bg-secondary，头像堆叠的透明分隔环跟着它走。 */
+    --avatar-ring: var(--bg-secondary);
     flex-shrink: 0;
     display: flex;
     align-items: center;

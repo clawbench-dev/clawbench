@@ -1415,6 +1415,8 @@ defineExpose({ requestBack, confirmLeave })
 /* 和列表页、任务面板同一条 36dp 横条：高度 / 左右内缩 / 底色 / 分隔线一致，
    否则从列表进画布时头部会突然变矮、变透明。 */
 .wf-canvas-header {
+  /* 头部底色是 --bg-primary，头像堆叠的透明分隔环跟着它走。 */
+  --avatar-ring: var(--bg-primary);
   display: flex;
   align-items: center;
   gap: var(--space-2);
