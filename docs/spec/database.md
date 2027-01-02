@@ -344,6 +344,7 @@ UNIQUE：`(message_id)`
 | skill_unpicked | TEXT | NOT NULL | `'[]'` | 每 agent 显式取消的技能名；两边都没写的按来源默认表 |
 | kb_collections | TEXT | NOT NULL | `'{"picked":[],"unpicked":[]}'` | 每 agent 的知识库勾选清单（`model.KBCollectionPolicy`，条目是知识库编号）。两边都没写按默认表**勾上**（所以新建的库自动对所有专家生效）。**它同时是权限**：经 MCP 工具访问知识库时按这份清单拦（见 `docs/spec/features/knowledge-base.md` 的「按专家绑定」）；浏览器请求不带身份，不受限制 |
 | skip_project_context | INTEGER | NOT NULL | `0` | 1 = 不注入 AGENTS.md / CLAUDE.md（仅内置专家） |
+| delegation_models | TEXT | NOT NULL | `'[]'` | 内置专家的委派模型清单（`model.DelegationModel`，元素 `{model, prompt, thinkingEffort}`）：`model` 为带提供商范围的模型 id，`prompt` 是「什么情况下用它」的条件，`thinkingEffort` 可选（auto/low/medium/high）；只有模型与条件都填的条目生效，主模型在 `task` 里按条件选模型，只作用于子任务 |
 | source_app | TEXT | NOT NULL | `''` | 由哪个已安装应用物化而来；空＝普通专家 |
 | source_key | TEXT | NOT NULL | `''` | 应用清单里的专家 id |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
@@ -1115,7 +1116,7 @@ UNIQUE：`(type, key_id)`
 | api_key | TEXT | NOT NULL | `''` | 凭据，永不回显 |
 | auth_mode | TEXT | NOT NULL | `auto` | `auto` / `x-api-key` / `bearer` |
 | context_windows | TEXT | NOT NULL | `'{}'` | 用户为每个模型自己填的上下文窗口（JSON 对象 `id → tokens`，设置页模型选择器里的输入框）；查窗口时优先级最高：本列 > 端点上报（`model_windows`）> models.dev 该提供商条目 > models.dev 全目录该模型 id 众数（默认值，并列取较小）> 未知（＝不自动压缩） |
-| vision_overrides | TEXT | NOT NULL | `'{}'` | 用户为每个模型指定的看图能力（JSON 对象 `id → true/false`，设置页模型行的「支持看图」开关）；优先于 models.dev 目录的判定（`ModelSupportsVisionForProvider`）。目录认不出的模型、或内网下载不到目录时只能靠它 |
+| vision_overrides | TEXT | NOT NULL | `'{}'` | 用户为每个模型指定的看图能力（JSON 对象 `id → true/false`，设置页模型行的「视觉」开关）；优先于 models.dev 目录的判定（`ModelSupportsVisionForProvider`）。目录认不出的模型、或内网下载不到目录时只能靠它 |
 | model_windows | TEXT | NOT NULL | `'{}'` | 端点自己在模型列表里上报的上下文窗口（JSON 对象 `id → tokens`，如 OpenRouter `context_length` / Gemini `inputTokenLimit` / vLLM `max_model_len`）；探测 `/api/providers/{id}/models` 时写入。查窗口时优先级：`context_windows` > 本列 > models.dev 目录按该提供商查得 > 全目录该模型 id 众数（默认值）> 未知（不自动压缩，也不再跨提供商取最小值） |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | 更新时间 |
