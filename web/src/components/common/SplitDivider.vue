@@ -440,9 +440,9 @@ onBeforeUnmount(() => {
   top: calc(-4 * var(--dp));
   bottom: calc(-4 * var(--dp));
 }
-/* Touch: a 1px line is an unhittable target (and the negative-margin hover
-   growth is hover-only). Give touch pointers a fatter invisible grab band via
-   the pseudo-element, without changing the visual 1px line. */
+/* Touch: a 1px line is an unhittable target, so touch pointers get a fatter
+   INVISIBLE grab band via the pseudo-element. The visible line stays 1px on
+   every pointer type — the same thin line as desktop. */
 @media (pointer: coarse) {
   .split-view__divider--vertical::before {
     top: calc(-12 * var(--dp));
@@ -451,13 +451,6 @@ onBeforeUnmount(() => {
   .split-view__divider--horizontal::before {
     left: calc(-12 * var(--dp));
     right: calc(-12 * var(--dp));
-  }
-  /* A slightly thicker resting line reads as draggable on touch. */
-  .split-view__divider--vertical {
-    height: calc(3 * var(--dp));
-  }
-  .split-view__divider--horizontal {
-    width: calc(3 * var(--dp));
   }
 }
 .split-view__divider--vertical:active,

@@ -600,10 +600,11 @@ describe('SplitDivider — vertical orientation', () => {
 })
 
 describe('SplitDivider — touch target sizing', () => {
-  it('enlarges the grab band and the resting line for coarse pointers', () => {
+  it('widens only the invisible grab band for coarse pointers, not the line', () => {
     // A 1px line is an unhittable touch target, and the hover-only growth never
-    // fires on touch. jsdom does not load SFC <style>, so assert the source
-    // declares a (pointer: coarse) block covering both orientations.
+    // fires on touch. The line stays the same 1px thin line as desktop on every
+    // pointer type; touch only gets a wider ::before hit band.
+    // jsdom does not load SFC <style>, so assert the source.
     const src = readSource()
     const style = src.slice(src.indexOf('<style'))
     expect(style).toMatch(/@media\s*\(pointer:\s*coarse\)/)
@@ -611,6 +612,8 @@ describe('SplitDivider — touch target sizing', () => {
     // Both orientations must widen their ::before hit band inside the block.
     expect(coarse).toMatch(/\.split-view__divider--vertical::before/)
     expect(coarse).toMatch(/\.split-view__divider--horizontal::before/)
+    // The resting line must NOT be thickened on touch (was 3dp).
+    expect(coarse).not.toMatch(/\.split-view__divider--(vertical|horizontal)\s*\{[^}]*\b(width|height)\s*:/)
   })
 
   it('sets a minLeft/minRight-driven CSS var so JS clamp and CSS floors agree', () => {

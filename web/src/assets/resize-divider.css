@@ -34,11 +34,11 @@
  * drop it mid-swipe on touch (see SplitDivider.vue).
  */
 
-/* The line fills its host at rest, so its thickness IS the host's: 1px for both
-   consumers (3px for SplitDivider under `pointer: coarse`). Centring a line
-   inside a wider box leaves an uneven gap either side that reads as stray
-   padding — and a wide host paints a proportionally thick bar, which is why
-   TocDock's box is 1px rather than 6px.
+/* The line fills its host at rest, so its thickness IS the host's: 1px on every
+   pointer type (touch gets a wider INVISIBLE grab band, not a thicker line).
+   Centring a line inside a wider box leaves an uneven gap either side that reads
+   as stray padding — and a wide host paints a proportionally thick bar, which
+   is why the host is 1px rather than 6px.
 
    The thin axis is written as an explicit `100%` rather than `inset: 0` so that
    it can take part in a transition — `auto` (what `inset: 0` resolves the thin

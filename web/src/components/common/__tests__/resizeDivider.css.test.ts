@@ -96,9 +96,10 @@ function expectIdenticalDecls(...selectors: string[]): string {
 describe('resize-divider.css — resting line', () => {
   it('fills its host so the line thickness is the host width', () => {
     // Centring a 1px line inside a wider host leaves an uneven gap either side
-    // that reads as stray padding. Both consumers now use a 1px host (3px for
-    // SplitDivider under `pointer: coarse`); TocDock used to be 6px, which
-    // painted a 6x-too-thick grey bar. The thin axis is an explicit `100%` (not
+    // that reads as stray padding. Both consumers use a 1px host on every
+    // pointer type (touch only widens the invisible grab band); TocDock used to
+    // be 6px, which painted a 6x-too-thick grey bar. The thin axis is an
+    // explicit `100%` (not
     // `inset: 0`) so it can take part in the release transition — `auto` is not
     // interpolatable, which is what produced the release flash.
     const base = declsOf('.resize-divider__line')
@@ -222,10 +223,9 @@ describe('resize-divider.css — single source of truth', () => {
 
   it('TocDock reuses SplitDivider instead of re-implementing the divider', () => {
     // TocDock used to carry its own host geometry (1px absolute box, its own
-    // `::before` grab band, its own highlight rules, z-index: 5, and no
-    // `(pointer: coarse)` thickening). It now renders the shared control, so
-    // the resting width, hover/drag highlight, touch grab band and z-index are
-    // identical to every other divider by construction.
+    // `::before` grab band, its own highlight rules, z-index: 5). It now renders
+    // the shared control, so the resting width, hover/drag highlight, touch
+    // grab band and z-index are identical to every other divider by construction.
     const src = readFromRepo('src/components/file/TocDock.vue')
     expect(src, 'TocDock must import the shared SplitDivider')
       .toContain("import SplitDivider from '@/components/common/SplitDivider.vue'")

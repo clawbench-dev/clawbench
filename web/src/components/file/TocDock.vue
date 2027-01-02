@@ -1,9 +1,9 @@
 <template>
   <div class="toc-dock" :class="`toc-dock--${side}`" :style="dockStyle">
     <!-- Drag divider to resize — the shared SplitDivider (same control the
-         split panes use), so the 1px line, accent hover, touch-thickened line,
-         ±12dp touch grab band and z-index all stay identical to every other
-         divider. Only its placement on the dock's edge is ours. -->
+         split panes use), so the 1px line, accent hover, ±12dp touch grab band
+         and z-index all stay identical to every other divider. Only its
+         placement on the dock's edge is ours. -->
     <SplitDivider
       class="toc-dock-divider"
       orientation="horizontal"
@@ -113,10 +113,9 @@ function onDragMove(clientX) {
 }
 
 /* Divider placement — the control itself is the shared SplitDivider (same 1px
-   line, accent hover, 3dp touch-thickened line, ±12dp touch grab band and
-   z-index: 2 as every other divider). Only where it hangs off the dock is
-   ours: the dock's LEFT edge when docked right, its RIGHT edge when docked
-   left.
+   line, accent hover, ±12dp touch grab band and z-index: 2 as every other
+   divider). Only where it hangs off the dock is ours: the dock's LEFT edge
+   when docked right, its RIGHT edge when docked left.
 
    `position: absolute` overrides SplitDivider's `relative` flex-item role so
    the divider does not take a row of the dock's column layout; the width /

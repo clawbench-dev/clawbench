@@ -272,8 +272,8 @@ describe('TocDock — drag highlight survives touch', () => {
 
   it('delegates the drag highlight to the shared SplitDivider', () => {
     // The highlight geometry now belongs to SplitDivider (which covers
-    // `:active`, `--expanded` and `:hover` plus the touch `pointer: coarse`
-    // thickening and grab band). TocDock must not restate any of it.
+    // `:active`, `--expanded` and `:hover` plus the touch grab band). TocDock
+    // must not restate any of it.
     const src = readSource('file/TocDock.vue')
     const style = src.slice(src.indexOf('<style'))
     expect(style).not.toMatch(/\.toc-dock-divider(:active|:hover|\.resize-divider--expanded|::before)/)
