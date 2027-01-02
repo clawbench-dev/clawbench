@@ -47,7 +47,6 @@ func TestAgentPatch_DelegationModels(t *testing.T) {
 	w = callHandler(ServeAgents, req)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Empty(t, model.GetAgent(agent.ID).DelegationModels)
-
 }
 
 // A model id the agent does not offer (with no provider bound to make the list

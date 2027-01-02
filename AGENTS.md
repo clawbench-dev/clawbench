@@ -58,7 +58,7 @@ npm test                                # Vitest
 
 **连接管理与桥接器**在 `internal/deviceaccess/`（设备通道）与 `internal/proxy/`（端口映射）。旧的「网络 → 设备 → 服务」模型已整体删除：**一条端口映射就是目标登记**（`target_kind` = local / bridge + 可选串口规格），不要新增服务表或网络层。原生客户端（桌面 / 安卓 / 鸿蒙）按登录会话 + `local_id` 自动登记为 `native` 桥接器、不可撤销；独立桥接器（`cmd/bridge`，五平台交叉编译）用配对码登记为 `connector`。桥接器映射由**服务端自己绑 `127.0.0.1` 并经设备命令通道直推 `stream_*`**；`allowed_ports` 只管服务端自己监听的端口。规格见 [`docs/spec/features/connection-manager.md`](docs/spec/features/connection-manager.md) 与 [`docs/spec/infra/proxy.md`](docs/spec/infra/proxy.md)。
 
-**内置专家**在 `internal/agentcore/` + `ai/backends/builtin/`（进程内实现，不走 CLI 也不走 ACP）。**完整设计见 [`docs/plans/2026-11-16-builtin-agent-design.md`](docs/plans/2026-11-16-builtin-agent-design.md)，改之前先读**——权限模型、路径边界、上下文压缩全在里面，最易改错的三条：权限按能力位而非工具白名单（「只读 bash」靠命令白名单挡不住）；**零值 = 全关**（漏配必须 fail closed，与外部后端默认全权限相反）；未授权的工具**根本不声明给模型**。
+**内置专家**在 `internal/agentcore/` + `ai/backends/builtin/`（进程内实现，不走 CLI 也不走 ACP）。**完整设计见 [`docs/plans/2026-11-16-builtin-agent-design.md`](docs/plans/2026-11-16-builtin-agent-design.md)，改之前先读**——权限模型、路径边界、上下文压缩全在里面，最易改错的三条：权限按能力位而非工具白名单（「只读 bash」靠命令白名单挡不住）；**零值 = 全关**（漏配必须 fail closed，与外部后端默认全权限相反）；未授权的工具**根本不声明给模型**。子智能体（`task`）另有**委派模型**（专家行 `delegation_models`，模型 + 使用条件 + 思考深度）与**子任务权限**（`mode: read/write`，只窄不宽），见 [`docs/plans/2027-01-01-builtin-subagent-delegation-model-design.md`](docs/plans/2027-01-01-builtin-subagent-delegation-model-design.md)。
 
 **市场**在 `internal/market/`（新包，只依赖 `model` / `cfgwrite` / `apphost` / `skill`，**不能引 handler**；handler 侧只有 `internal/handler/markets.go` 做鉴权与参数校验）。职责只有「发现 + 安装 + 来源账本」：装完仍落在 `mcp.servers` / 技能目录 / 应用目录，写配置必须走 `cfgwrite` 加锁，不要自己读文件再写。新增一种源类型 = 新适配器 + 在 `registry.go` 的类型表登记；不做「猜类型」兜底，认不出直接拒绝。
 

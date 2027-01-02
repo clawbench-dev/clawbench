@@ -52,11 +52,11 @@ func (t *toolSearchTool) Spec() tools.Spec {
 			"leave query empty to list every loadable tool without loading any. Matched tools become callable " +
 			"from the next round on.",
 		Parameters: map[string]any{
-			"type": "object",
+			schemaKeyType: "object",
 			"properties": map[string]any{
 				"query": map[string]any{
-					"type":        "string",
-					"description": "Keywords matching a tool name or description, e.g. \"todo update\"; empty lists all loadable tools.",
+					schemaKeyType:        schemaTypeString,
+					schemaKeyDescription: "Keywords matching a tool name or description, e.g. \"todo update\"; empty lists all loadable tools.",
 				},
 			},
 		},

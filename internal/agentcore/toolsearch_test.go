@@ -33,6 +33,7 @@ func (t *fakeDeferredTool) Spec() tools.Spec {
 		},
 	}
 }
+
 func (t *fakeDeferredTool) Run(env tools.Env, args json.RawMessage) tools.Result {
 	return tools.Result{Text: "updated"}
 }
@@ -262,7 +263,7 @@ func TestUnloadedDeferredToolCallIsRefused(t *testing.T) {
 // description hits, ties break on the name, and the result is capped.
 func TestMatchDeferredToolsScoresAndCaps(t *testing.T) {
 	cands := make([]tools.Tool, 0, 20)
-	for i := 0; i < 15; i++ {
+	for i := range 15 {
 		cands = append(cands, &fakeDeferredTool{name: "mcp__todo__tool" + string(rune('a'+i))})
 	}
 	// A description-only hit: its name has nothing to do with "todo", but the

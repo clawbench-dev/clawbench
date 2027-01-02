@@ -111,7 +111,7 @@ func TestGetFile_Encoding(t *testing.T) {
 		assert.Equal(t, "GB18030", fc.Encoding)
 		assert.Equal(t, 4, fc.TotalLines) // trailing newline counts as a line
 
-		// Explicit label is honoured on the window path too.
+		// Explicit label is honored on the window path too.
 		fc, w = getFileAs(t, env.ProjectDir, "gbk.txt", "lineStart=1&lineEnd=1&encoding=gbk")
 		assertOK(t, w)
 		assert.Equal(t, "第一行中文内容", fc.Content)

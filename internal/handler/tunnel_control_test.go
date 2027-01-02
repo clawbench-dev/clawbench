@@ -171,6 +171,27 @@ func freeLoopbackPort(t *testing.T) int {
 	return port
 }
 
+// bindFreshPort binds a fresh loopback port on the control stream and returns
+// the port that actually got bound.
+//
+// freeLoopbackPort only proves the port was free a moment ago; another test
+// (the package runs its cases in one process) can take it before the bind
+// lands, and the server then answers bind_err. Retry with a fresh port
+// instead of failing on that race.
+func bindFreshPort(t *testing.T, pw *io.PipeWriter, r *bufio.Reader) int {
+	t.Helper()
+	for range 5 {
+		port := freeLoopbackPort(t)
+		msg := bindAndExpect(t, pw, r, port)
+		require.Contains(t, []string{tunnel.MsgBound, tunnel.MsgBindErr}, msg.Type)
+		if msg.Type == tunnel.MsgBound {
+			return port
+		}
+	}
+	t.Fatal("could not bind any loopback port after 5 attempts")
+	return 0
+}
+
 // isActive reports whether the registry has an Active reverse entry bound to
 // serverPort. Mirrors internal/ssh/server_test.go's RegistryActiveLifecycle.
 func isActive(serverPort int) bool {
@@ -358,27 +379,34 @@ func TestTunnelControl_ExplicitPortIsHonored(t *testing.T) {
 	base, cleanup := setupTunnelControlTest(t)
 	defer cleanup()
 
-	want := freeLoopbackPort(t)
-
 	pw, rd, resp := openControlStream(t, h2cTunnelClient(), base)
 	defer resp.Body.Close()
 	defer func() { _ = pw.Close() }()
 
-	got := mustBind(t, pw, rd, want)
-	assert.Equal(t, want, got, "an explicit port must be honored when it is free")
+	// Retry with a fresh port: freeLoopbackPort only proves the port was free a
+	// moment ago, and another test in the same process can take it first.
+	for range 5 {
+		want := freeLoopbackPort(t)
+		msg := bindAndExpect(t, pw, rd, want)
+		if msg.Type == tunnel.MsgBindErr {
+			continue
+		}
+		require.Equal(t, tunnel.MsgBound, msg.Type)
+		assert.Equal(t, want, msg.Port, "an explicit port must be honored when it is free")
+		return
+	}
+	t.Fatal("could not bind any loopback port after 5 attempts")
 }
 
 func TestTunnelControl_DuplicateBindRejected(t *testing.T) {
 	base, cleanup := setupTunnelControlTest(t)
 	defer cleanup()
 
-	port := freeLoopbackPort(t)
-
 	// First client binds the port.
 	pw1, rd1, resp1 := openControlStream(t, h2cTunnelClient(), base)
 	defer resp1.Body.Close()
 	defer func() { _ = pw1.Close() }()
-	require.Equal(t, tunnel.MsgBound, bindAndExpect(t, pw1, rd1, port).Type)
+	port := bindFreshPort(t, pw1, rd1)
 
 	// Second client asks for the same port and must lose.
 	pw2, rd2, resp2 := openControlStream(t, h2cTunnelClient(), base)
@@ -394,12 +422,11 @@ func TestTunnelControl_DuplicateBindOnSameStreamRejected(t *testing.T) {
 	base, cleanup := setupTunnelControlTest(t)
 	defer cleanup()
 
-	port := freeLoopbackPort(t)
 	pw, rd, resp := openControlStream(t, h2cTunnelClient(), base)
 	defer resp.Body.Close()
 	defer func() { _ = pw.Close() }()
 
-	require.Equal(t, tunnel.MsgBound, bindAndExpect(t, pw, rd, port).Type)
+	port := bindFreshPort(t, pw, rd)
 
 	msg := bindAndExpect(t, pw, rd, port)
 	require.Equal(t, tunnel.MsgBindErr, msg.Type, "re-binding on the same stream must fail")
@@ -430,12 +457,11 @@ func TestTunnelControl_UnbindReleasesPort(t *testing.T) {
 	base, cleanup := setupTunnelControlTest(t)
 	defer cleanup()
 
-	port := freeLoopbackPort(t)
 	pw, rd, resp := openControlStream(t, h2cTunnelClient(), base)
 	defer resp.Body.Close()
 	defer func() { _ = pw.Close() }()
 
-	require.Equal(t, tunnel.MsgBound, bindAndExpect(t, pw, rd, port).Type)
+	port := bindFreshPort(t, pw, rd)
 
 	sendControl(t, pw, tunnel.ControlMessage{Type: tunnel.MsgUnbind, Port: port})
 	reply := readControl(t, rd)
@@ -457,15 +483,13 @@ func TestTunnelControl_UnbindOnePortLeavesSessionAndSiblingAlive(t *testing.T) {
 	defer cleanup()
 
 	client := h2cTunnelClient()
-	portA := freeLoopbackPort(t)
-	portB := freeLoopbackPort(t)
 
 	pw, rd, resp := openControlStream(t, client, base)
 	defer resp.Body.Close()
 	defer func() { _ = pw.Close() }()
 
-	require.Equal(t, tunnel.MsgBound, bindAndExpect(t, pw, rd, portA).Type)
-	require.Equal(t, tunnel.MsgBound, bindAndExpect(t, pw, rd, portB).Type)
+	portA := bindFreshPort(t, pw, rd)
+	portB := bindFreshPort(t, pw, rd)
 
 	// Unbind only portA.
 	sendControl(t, pw, tunnel.ControlMessage{Type: tunnel.MsgUnbind, Port: portA})
@@ -511,9 +535,8 @@ func TestTunnelControl_DisconnectReleasesPort(t *testing.T) {
 	base, cleanup := setupTunnelControlTest(t)
 	defer cleanup()
 
-	port := freeLoopbackPort(t)
 	pw, rd, resp := openControlStream(t, h2cTunnelClient(), base)
-	require.Equal(t, tunnel.MsgBound, bindAndExpect(t, pw, rd, port).Type)
+	port := bindFreshPort(t, pw, rd)
 
 	// Drop the whole control stream (not just an unbind).
 	_ = pw.Close()
@@ -527,25 +550,8 @@ func TestTunnelControl_DisconnectReleasesAllPorts(t *testing.T) {
 	defer cleanup()
 
 	pw, rd, resp := openControlStream(t, h2cTunnelClient(), base)
-	// freeLoopbackPort only proves the port was free a moment ago; another test
-	// (the package runs its cases in one process) can take it before the bind
-	// lands, and the server then answers bind_err. Retry with a fresh port
-	// instead of failing on that race — the subject here is the scanner bound,
-	// not which port got bound.
-	bindPort := func() int {
-		for range 5 {
-			port := freeLoopbackPort(t)
-			msg := bindAndExpect(t, pw, rd, port)
-			require.Contains(t, []string{tunnel.MsgBound, tunnel.MsgBindErr}, msg.Type)
-			if msg.Type == tunnel.MsgBound {
-				return port
-			}
-		}
-		t.Fatal("could not bind any loopback port after 5 attempts")
-		return 0
-	}
-	portA := bindPort()
-	portB := bindPort()
+	portA := bindFreshPort(t, pw, rd)
+	portB := bindFreshPort(t, pw, rd)
 
 	_ = pw.Close()
 	_ = resp.Body.Close()
@@ -619,8 +625,7 @@ func TestTunnelControl_MalformedLineDoesNotDropTheStream(t *testing.T) {
 	require.NoError(t, err)
 
 	// The stream must still work after the bad lines.
-	port := freeLoopbackPort(t)
-	assert.Equal(t, tunnel.MsgBound, bindAndExpect(t, pw, rd, port).Type)
+	bindFreshPort(t, pw, rd)
 }
 
 // ---------- incoming + claim ----------
@@ -665,11 +670,10 @@ func TestTunnelControl_ClaimTokenIsSingleUse(t *testing.T) {
 	defer cleanup()
 
 	client := h2cTunnelClient()
-	port := freeLoopbackPort(t)
 	pw, rd, resp := openControlStream(t, client, base)
 	defer resp.Body.Close()
 	defer func() { _ = pw.Close() }()
-	require.Equal(t, tunnel.MsgBound, bindAndExpect(t, pw, rd, port).Type)
+	port := bindFreshPort(t, pw, rd)
 
 	visitor, incoming := dialBoundPort(t, rd, port)
 	defer visitor.Close()
@@ -707,11 +711,10 @@ func TestTunnelControl_ClaimTokenIsBoundToItsConnection(t *testing.T) {
 	clientA := h2cTunnelClient()
 	clientB := h2cTunnelClient()
 
-	port := freeLoopbackPort(t)
 	pw, rd, resp := openControlStream(t, clientA, base)
 	defer resp.Body.Close()
 	defer func() { _ = pw.Close() }()
-	require.Equal(t, tunnel.MsgBound, bindAndExpect(t, pw, rd, port).Type)
+	port := bindFreshPort(t, pw, rd)
 
 	visitor, incoming := dialBoundPort(t, rd, port)
 	defer visitor.Close()
@@ -735,11 +738,10 @@ func TestTunnelControl_ParkedConnectionTimesOut(t *testing.T) {
 	t.Cleanup(func() { tunnelClaimTimeout = orig })
 
 	client := h2cTunnelClient()
-	port := freeLoopbackPort(t)
 	pw, rd, resp := openControlStream(t, client, base)
 	defer resp.Body.Close()
 	defer func() { _ = pw.Close() }()
-	require.Equal(t, tunnel.MsgBound, bindAndExpect(t, pw, rd, port).Type)
+	port := bindFreshPort(t, pw, rd)
 
 	visitor, incoming := dialBoundPort(t, rd, port)
 	defer visitor.Close()
@@ -956,9 +958,8 @@ func TestTunnelControl_ClientDisconnectClosesParkedConnections(t *testing.T) {
 	t.Cleanup(func() { tunnelClaimTimeout = orig })
 
 	client := h2cTunnelClient()
-	port := freeLoopbackPort(t)
 	pw, rd, resp := openControlStream(t, client, base)
-	require.Equal(t, tunnel.MsgBound, bindAndExpect(t, pw, rd, port).Type)
+	port := bindFreshPort(t, pw, rd)
 
 	visitor, _ := dialBoundPort(t, rd, port)
 	defer visitor.Close()
@@ -1004,9 +1005,8 @@ func TestTunnelControl_LateClaimAfterDisconnectIsForbidden(t *testing.T) {
 	t.Cleanup(func() { tunnelClaimTimeout = orig })
 
 	client := h2cTunnelClient()
-	port := freeLoopbackPort(t)
 	pw, rd, resp := openControlStream(t, client, base)
-	require.Equal(t, tunnel.MsgBound, bindAndExpect(t, pw, rd, port).Type)
+	port := bindFreshPort(t, pw, rd)
 
 	visitor, incoming := dialBoundPort(t, rd, port)
 	defer visitor.Close()
@@ -1037,11 +1037,10 @@ func TestTunnelControl_LateClaimAfterUnbindIsForbidden(t *testing.T) {
 	t.Cleanup(func() { tunnelClaimTimeout = orig })
 
 	client := h2cTunnelClient()
-	port := freeLoopbackPort(t)
 	pw, rd, resp := openControlStream(t, client, base)
 	defer resp.Body.Close()
 	defer func() { _ = pw.Close() }()
-	require.Equal(t, tunnel.MsgBound, bindAndExpect(t, pw, rd, port).Type)
+	port := bindFreshPort(t, pw, rd)
 
 	visitor, incoming := dialBoundPort(t, rd, port)
 	defer visitor.Close()
@@ -1069,25 +1068,8 @@ func TestTunnelControl_OverlongControlLineDropsStream(t *testing.T) {
 	defer cleanup()
 
 	pw, rd, resp := openControlStream(t, h2cTunnelClient(), base)
-	// freeLoopbackPort only proves the port was free a moment ago; another test
-	// (the package runs its cases in one process) can take it before the bind
-	// lands, and the server then answers bind_err. Retry with a fresh port
-	// instead of failing on that race — the subject here is the scanner bound,
-	// not which port got bound.
-	bindPort := func() int {
-		for range 5 {
-			port := freeLoopbackPort(t)
-			msg := bindAndExpect(t, pw, rd, port)
-			require.Contains(t, []string{tunnel.MsgBound, tunnel.MsgBindErr}, msg.Type)
-			if msg.Type == tunnel.MsgBound {
-				return port
-			}
-		}
-		t.Fatal("could not bind any loopback port after 5 attempts")
-		return 0
-	}
-	portA := bindPort()
-	portB := bindPort()
+	portA := bindFreshPort(t, pw, rd)
+	portB := bindFreshPort(t, pw, rd)
 
 	// One line past the scanner's 64 KiB ceiling. The `{"type":"bind",...}`
 	// prefix keeps it well-formed up to the truncation point, so the failure is
@@ -1142,9 +1124,7 @@ func TestTunnelControl_IgnoresServerToClientTypes(t *testing.T) {
 	require.Equal(t, tunnel.MsgPong, readControl(t, rd).Type,
 		"ignored server-to-client messages must not desynchronize the stream")
 
-	port := freeLoopbackPort(t)
-	assert.Equal(t, tunnel.MsgBound, bindAndExpect(t, pw, rd, port).Type,
-		"the stream must remain usable after ignoring protocol-violating messages")
+	bindFreshPort(t, pw, rd)
 }
 
 // TestTunnelControl_RejectsNegativeAndOutOfRangeBind pins the range guard at
@@ -1179,12 +1159,10 @@ func TestTunnelControl_UnbindForeignPortIsRejected(t *testing.T) {
 	base, cleanup := setupTunnelControlTest(t)
 	defer cleanup()
 
-	port := freeLoopbackPort(t)
-
 	pw1, rd1, resp1 := openControlStream(t, h2cTunnelClient(), base)
 	defer resp1.Body.Close()
 	defer func() { _ = pw1.Close() }()
-	require.Equal(t, tunnel.MsgBound, bindAndExpect(t, pw1, rd1, port).Type)
+	port := bindFreshPort(t, pw1, rd1)
 
 	pw2, rd2, resp2 := openControlStream(t, h2cTunnelClient(), base)
 	defer resp2.Body.Close()
@@ -1597,11 +1575,10 @@ func TestTunnelStream_ClaimIgnoresHostAndPort(t *testing.T) {
 
 	t.Run("good token relays the claimed socket, not the query target", func(t *testing.T) {
 		client := h2cTunnelClient()
-		port := freeLoopbackPort(t)
 		pw, rd, resp := openControlStream(t, client, base)
 		defer resp.Body.Close()
 		defer func() { _ = pw.Close() }()
-		require.Equal(t, tunnel.MsgBound, bindAndExpect(t, pw, rd, port).Type)
+		port := bindFreshPort(t, pw, rd)
 
 		visitor, incoming := dialBoundPort(t, rd, port)
 		defer visitor.Close()

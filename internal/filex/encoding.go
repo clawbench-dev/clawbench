@@ -35,6 +35,15 @@ const EncodingSniffSize = 32 * 1024
 // EncodingAuto is the sentinel the API accepts for "detect it".
 const EncodingAuto = "auto"
 
+// Canonical labels for the three UTF encodings. They are the names the API
+// accepts/returns and the ones DetectEncoding and the codec switches compare
+// against, so they live in one place instead of being repeated as literals.
+const (
+	EncodingUTF8    = "UTF-8"
+	EncodingUTF16LE = "UTF-16LE"
+	EncodingUTF16BE = "UTF-16BE"
+)
+
 // encodingSpec is one selectable text encoding. Name is the canonical label
 // the API accepts and returns; Aliases are extra spellings accepted on input.
 type encodingSpec struct {
@@ -47,12 +56,12 @@ type encodingSpec struct {
 // Order matters for the frontend dropdown only through the shared list, not
 // here; lookup is by name/alias.
 var encodingTable = []encodingSpec{
-	{name: "UTF-8", aliases: []string{"utf8"}},
+	{name: EncodingUTF8, aliases: []string{"utf8"}},
 	{name: "GBK", aliases: []string{"gb2312"}, enc: simplifiedchinese.GBK},
 	{name: "GB18030", enc: simplifiedchinese.GB18030},
 	{name: "Big5", enc: traditionalchinese.Big5},
-	{name: "UTF-16LE"},
-	{name: "UTF-16BE"},
+	{name: EncodingUTF16LE},
+	{name: EncodingUTF16BE},
 	{name: "Shift_JIS", aliases: []string{"sjis", "shift-jis"}, enc: japanese.ShiftJIS},
 	{name: "EUC-KR", enc: korean.EUCKR},
 	{name: "EUC-JP", enc: japanese.EUCJP},
@@ -81,7 +90,7 @@ func lookupEncoding(name string) (string, encoding.Encoding, bool) {
 		return "", nil, false
 	}
 	for _, spec := range encodingTable {
-		if strings.ToLower(spec.name) == lower {
+		if strings.EqualFold(spec.name, lower) {
 			return spec.name, spec.enc, true
 		}
 		for _, a := range spec.aliases {
@@ -185,40 +194,67 @@ func DetectEncoding(data []byte) string {
 	if len(head) > EncodingSniffSize {
 		head = head[:EncodingSniffSize]
 	}
-	if len(head) >= 3 && head[0] == 0xEF && head[1] == 0xBB && head[2] == 0xBF {
-		return "UTF-8"
-	}
-	// A UTF-32 BOM starts with the UTF-16LE/BE pattern; don't mistake it for
-	// UTF-16 (UTF-32 is not supported, so fall through to the other rules).
-	isUTF32BOM := len(head) >= 4 &&
-		((head[0] == 0xFF && head[1] == 0xFE && head[2] == 0x00 && head[3] == 0x00) ||
-			(head[0] == 0x00 && head[1] == 0x00 && head[2] == 0xFE && head[3] == 0xFF))
-	if !isUTF32BOM {
-		if len(head) >= 2 && head[0] == 0xFF && head[1] == 0xFE {
-			return "UTF-16LE"
-		}
-		if len(head) >= 2 && head[0] == 0xFE && head[1] == 0xFF {
-			return "UTF-16BE"
-		}
+	if enc, ok := bomEncoding(head); ok {
+		return enc
 	}
 	if len(head) == 0 {
-		return "UTF-8"
+		return EncodingUTF8
 	}
 	if utf8LooksValid(trimIncompleteRune(head)) {
-		return "UTF-8"
+		return EncodingUTF8
 	}
-	if r, err := chardet.NewTextDetector().DetectBest(head); err == nil {
-		if canonical, _, ok := lookupEncoding(r.Charset); ok {
-			floor := minDetectConfidenceSingleByte
-			if isMultiByteCJK(canonical) {
-				floor = minDetectConfidenceMultiByte
-			}
-			if r.Confidence >= floor {
-				return canonical
-			}
-		}
+	if enc, ok := chardetEncoding(head); ok {
+		return enc
 	}
 	return "GB18030"
+}
+
+// bomEncoding returns the encoding a leading BOM declares, if any. A UTF-32
+// BOM starts with the UTF-16LE/BE pattern; it is not mistaken for UTF-16
+// (UTF-32 is not supported, so detection falls through to the other rules).
+func bomEncoding(head []byte) (string, bool) {
+	for _, b := range bomTable {
+		if bytes.HasPrefix(head, b.bom) {
+			return b.name, b.name != ""
+		}
+	}
+	return "", false
+}
+
+// bomTable is ordered longest first so the UTF-32 LE BOM (which starts with
+// the UTF-16LE BOM bytes) wins over the shorter UTF-16 entry; UTF-32 is not a
+// supported encoding, so it maps to "" and detection falls through.
+var bomTable = []struct {
+	bom  []byte
+	name string
+}{
+	{[]byte{0xFF, 0xFE, 0x00, 0x00}, ""},
+	{[]byte{0x00, 0x00, 0xFE, 0xFF}, ""},
+	{[]byte{0xEF, 0xBB, 0xBF}, EncodingUTF8},
+	{[]byte{0xFF, 0xFE}, EncodingUTF16LE},
+	{[]byte{0xFE, 0xFF}, EncodingUTF16BE},
+}
+
+// chardetEncoding asks the charset detector for its best guess, accepting it
+// only when the guess is an encoding we can decode and its confidence clears
+// the family's floor (see minDetectConfidence*).
+func chardetEncoding(head []byte) (string, bool) {
+	r, err := chardet.NewTextDetector().DetectBest(head)
+	if err != nil {
+		return "", false
+	}
+	canonical, _, ok := lookupEncoding(r.Charset)
+	if !ok {
+		return "", false
+	}
+	floor := minDetectConfidenceSingleByte
+	if isMultiByteCJK(canonical) {
+		floor = minDetectConfidenceMultiByte
+	}
+	if r.Confidence < floor {
+		return "", false
+	}
+	return canonical, true
 }
 
 // decoderFor builds the transformer that turns raw bytes into UTF-8.
@@ -230,14 +266,14 @@ func DetectEncoding(data []byte) string {
 // endianness in the first place, so UseBOM consumes it.
 func decoderFor(canonical string, enc encoding.Encoding, explicit bool) (transform.Transformer, error) {
 	switch canonical {
-	case "UTF-8":
+	case EncodingUTF8:
 		return unicode.UTF8BOM.NewDecoder(), nil
-	case "UTF-16LE":
+	case EncodingUTF16LE:
 		if explicit {
 			return unicode.UTF16(unicode.LittleEndian, unicode.IgnoreBOM).NewDecoder(), nil
 		}
 		return unicode.UTF16(unicode.LittleEndian, unicode.UseBOM).NewDecoder(), nil
-	case "UTF-16BE":
+	case EncodingUTF16BE:
 		if explicit {
 			return unicode.UTF16(unicode.BigEndian, unicode.IgnoreBOM).NewDecoder(), nil
 		}
@@ -274,7 +310,7 @@ func DecodeText(data []byte, requested string) (string, string, error) {
 	text := string(out)
 	// An explicit UTF-16 choice decodes with IgnoreBOM, so a leading BOM byte
 	// pair survives as U+FEFF; drop it like the auto path does.
-	if explicit && (canonical == "UTF-16LE" || canonical == "UTF-16BE") {
+	if explicit && (canonical == EncodingUTF16LE || canonical == EncodingUTF16BE) {
 		// The BOM pair decodes to U+FEFF for the matching endianness and to the
 		// reversed U+FFFE for the other one; either is a BOM marker, not text.
 		text = strings.TrimPrefix(strings.TrimPrefix(text, "\uFEFF"), "\uFFFE")
@@ -295,7 +331,7 @@ func NewDecodingReader(r io.Reader, encodingName string, explicit bool) (io.Read
 	if err != nil {
 		return nil, err
 	}
-	if explicit && (canonical == "UTF-16LE" || canonical == "UTF-16BE") {
+	if explicit && (canonical == EncodingUTF16LE || canonical == EncodingUTF16BE) {
 		r = stripLeadingBOM(r)
 	}
 	return transform.NewReader(r, dec), nil
@@ -332,11 +368,11 @@ func EncodeText(text, encodingName string) ([]byte, error) {
 		return nil, ErrUnsupportedEncoding
 	}
 	switch canonical {
-	case "UTF-8":
+	case EncodingUTF8:
 		return []byte(text), nil
-	case "UTF-16LE":
+	case EncodingUTF16LE:
 		return encodeUTF16(text, unicode.LittleEndian)
-	case "UTF-16BE":
+	case EncodingUTF16BE:
 		return encodeUTF16(text, unicode.BigEndian)
 	}
 	if enc == nil {
@@ -351,18 +387,18 @@ func EncodeText(text, encodingName string) ([]byte, error) {
 	}
 	out, err := enc.NewEncoder().Bytes([]byte(text))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrEncodingEncodeFailed, err)
+		return nil, fmt.Errorf("%w: %w", ErrEncodingEncodeFailed, err)
 	}
 	return out, nil
 }
 
 // encodeUTF16 writes UTF-16 WITH a BOM (UseBOM). The BOM is the only thing
-// DetectEncoding uses to recognise a UTF-16 file; writing without it turned a
+// DetectEncoding uses to recognize a UTF-16 file; writing without it turned a
 // saved UTF-16 file into one that re-opened as UTF-8 mojibake.
 func encodeUTF16(text string, endian unicode.Endianness) ([]byte, error) {
 	out, err := unicode.UTF16(endian, unicode.UseBOM).NewEncoder().Bytes([]byte(text))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrEncodingEncodeFailed, err)
+		return nil, fmt.Errorf("%w: %w", ErrEncodingEncodeFailed, err)
 	}
 	return out, nil
 }

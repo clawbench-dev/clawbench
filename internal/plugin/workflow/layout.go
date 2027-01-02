@@ -56,17 +56,37 @@ func layoutGraph(g Graph) map[string]layoutPoint {
 	if len(g.Nodes) == 0 {
 		return out
 	}
-
 	back := layoutBackEdges(g.Nodes, g.Edges)
+	layer := layoutLayers(g.Nodes, g.Edges, back)
+	slots, nodeLayer, segs := buildLayoutSlots(g.Nodes, g.Edges, back, layer)
 
-	// 分层：剔掉回边与自环后的 DAG 上按最长路径分层。
-	index := make(map[string]int, len(g.Nodes))
-	for i, n := range g.Nodes {
+	// 层内顺序：上下反复扫，按邻居的平均位置排，取交叉最少的一版。
+	slots = orderLayers(slots, segs, nodeLayer)
+	xs := assignColumns(slots, segs)
+	for l, layerSlots := range slots {
+		for _, id := range layerSlots {
+			if isLayoutDummy(id) {
+				continue
+			}
+			out[id] = layoutPoint{
+				X: xs[id],
+				Y: layoutOriginY + float64(l)*layoutLayerGap,
+			}
+		}
+	}
+	return out
+}
+
+// layoutLayers 在剔掉回边与自环后的 DAG 上按最长路径分层（返回每个节点的层
+// 号，与 nodes 下标对齐）。没有入边的节点在第 0 层。
+func layoutLayers(nodes []Node, edges []Edge, back []bool) []int {
+	index := make(map[string]int, len(nodes))
+	for i, n := range nodes {
 		index[n.ID] = i
 	}
-	fwd := make([][]int, len(g.Nodes))
-	indeg := make([]int, len(g.Nodes))
-	for i, e := range g.Edges {
+	fwd := make([][]int, len(nodes))
+	indeg := make([]int, len(nodes))
+	for i, e := range edges {
 		if back[i] || e.From == e.To {
 			continue
 		}
@@ -78,8 +98,8 @@ func layoutGraph(g Graph) map[string]layoutPoint {
 		fwd[a] = append(fwd[a], b)
 		indeg[b]++
 	}
-	layer := make([]int, len(g.Nodes))
-	queue := make([]int, 0, len(g.Nodes))
+	layer := make([]int, len(nodes))
+	queue := make([]int, 0, len(nodes))
 	for i, d := range indeg {
 		if d == 0 {
 			queue = append(queue, i)
@@ -98,23 +118,27 @@ func layoutGraph(g Graph) map[string]layoutPoint {
 			}
 		}
 	}
+	return layer
+}
+
+// buildLayoutSlots 铺每层的槽位：真实节点按节点顺序进场，跨层的长边在中间
+// 层各插一个虚拟位（并拆成相邻层之间的段，放进 segs）。
+func buildLayoutSlots(nodes []Node, edges []Edge, back []bool, layer []int) ([][]string, map[string]int, []layoutSeg) {
 	nLayers := 1
 	for _, l := range layer {
 		if l+1 > nLayers {
 			nLayers = l + 1
 		}
 	}
-
-	// 每层的槽位：真实节点按节点顺序进场，跨层的长边在中间层各插一个虚拟位。
 	slots := make([][]string, nLayers)
-	nodeLayer := make(map[string]int, len(g.Nodes))
-	for i, n := range g.Nodes {
+	nodeLayer := make(map[string]int, len(nodes))
+	for i, n := range nodes {
 		slots[layer[i]] = append(slots[layer[i]], n.ID)
 		nodeLayer[n.ID] = layer[i]
 	}
 	var segs []layoutSeg
 	dummySeq := 0
-	for i, e := range g.Edges {
+	for i, e := range edges {
 		if back[i] || e.From == e.To {
 			continue
 		}
@@ -134,22 +158,7 @@ func layoutGraph(g Graph) map[string]layoutPoint {
 		}
 		segs = append(segs, layoutSeg{prev, e.To})
 	}
-
-	// 层内顺序：上下反复扫，按邻居的平均位置排，取交叉最少的一版。
-	slots = orderLayers(slots, segs, nodeLayer)
-	xs := assignColumns(slots, segs, nodeLayer)
-	for l, layerSlots := range slots {
-		for _, id := range layerSlots {
-			if isLayoutDummy(id) {
-				continue
-			}
-			out[id] = layoutPoint{
-				X: xs[id],
-				Y: layoutOriginY + float64(l)*layoutLayerGap,
-			}
-		}
-	}
-	return out
+	return slots, nodeLayer, segs
 }
 
 // assignColumns 给每个槽位定横坐标（返回 id → x），最后整体平移到
@@ -161,7 +170,7 @@ func layoutGraph(g Graph) map[string]layoutPoint {
 // 保持同层相邻槽位至少隔 layoutRowGap（投影：把 x 减去槽位序号的间距后做单调
 // 回归，再挪回来）。虚拟通道因此会跟它的源、目标对齐成一条竖线，长边不再压
 // 节点。
-func assignColumns(slots [][]string, segs []layoutSeg, nodeLayer map[string]int) map[string]float64 {
+func assignColumns(slots [][]string, segs []layoutSeg) map[string]float64 {
 	widest := 0
 	for _, layer := range slots {
 		if len(layer) > widest {
@@ -175,44 +184,10 @@ func assignColumns(slots [][]string, segs []layoutSeg, nodeLayer map[string]int)
 			xs[id] = shift + float64(i)*layoutRowGap
 		}
 	}
-	// 跨层长边（带虚拟通道的那几段）加权：不加重的话长边会被当成普通边，
-	// 源/目标各让一步，长边就斜着从别的节点身上穿过去了。
-	type link struct {
-		to     string
-		weight float64
-	}
-	neighbours := make(map[string][]link)
-	for _, s := range segs {
-		w := 1.0
-		if isLayoutDummy(s.u) || isLayoutDummy(s.v) {
-			w = layoutLongEdgeWeight
-		}
-		neighbours[s.u] = append(neighbours[s.u], link{s.v, w})
-		neighbours[s.v] = append(neighbours[s.v], link{s.u, w})
-	}
-	for iter := 0; iter < 60; iter++ {
+	neighbors := buildLayoutLinks(segs)
+	for range 60 {
 		for _, layer := range slots {
-			if len(layer) == 0 {
-				continue
-			}
-			desired := make([]float64, len(layer))
-			for i, id := range layer {
-				ns := neighbours[id]
-				if len(ns) == 0 {
-					desired[i] = xs[id]
-					continue
-				}
-				sum, weight := 0.0, 0.0
-				for _, n := range ns {
-					sum += xs[n.to] * n.weight
-					weight += n.weight
-				}
-				desired[i] = sum / weight
-			}
-			projectLayer(desired, layoutRowGap)
-			for i, id := range layer {
-				xs[id] = desired[i]
-			}
+			relaxLayer(layer, neighbors, xs)
 		}
 	}
 	// 整体平移到 layoutOriginX 起（最左的槽位贴在起点上）。
@@ -227,6 +202,54 @@ func assignColumns(slots [][]string, segs []layoutSeg, nodeLayer map[string]int)
 		xs[id] = layoutOriginX + x - minX
 	}
 	return xs
+}
+
+// layoutLink 是 assignColumns 里的一条相邻关系：到 to 的横坐标权重。
+type layoutLink struct {
+	to     string
+	weight float64
+}
+
+// buildLayoutLinks 把段（segs）整理成无向邻接表。跨层长边（带虚拟通道的那几
+// 段）加权：不加重的话长边会被当成普通边，源/目标各让一步，长边就斜着从别的
+// 节点身上穿过去了。
+func buildLayoutLinks(segs []layoutSeg) map[string][]layoutLink {
+	neighbors := make(map[string][]layoutLink)
+	for _, s := range segs {
+		w := 1.0
+		if isLayoutDummy(s.u) || isLayoutDummy(s.v) {
+			w = layoutLongEdgeWeight
+		}
+		neighbors[s.u] = append(neighbors[s.u], layoutLink{s.v, w})
+		neighbors[s.v] = append(neighbors[s.v], layoutLink{s.u, w})
+	}
+	return neighbors
+}
+
+// relaxLayer 把一层里每个槽位的横坐标拉向它邻居（上游 + 下游，含虚拟通道）
+// 的加权平均，再投影回「相邻至少隔 layoutRowGap」的约束上。
+func relaxLayer(layer []string, neighbors map[string][]layoutLink, xs map[string]float64) {
+	if len(layer) == 0 {
+		return
+	}
+	desired := make([]float64, len(layer))
+	for i, id := range layer {
+		ns := neighbors[id]
+		if len(ns) == 0 {
+			desired[i] = xs[id]
+			continue
+		}
+		sum, weight := 0.0, 0.0
+		for _, n := range ns {
+			sum += xs[n.to] * n.weight
+			weight += n.weight
+		}
+		desired[i] = sum / weight
+	}
+	projectLayer(desired, layoutRowGap)
+	for i, id := range layer {
+		xs[id] = desired[i]
+	}
 }
 
 // projectLayer 把一层的目标横坐标投影到「相邻至少隔 gap、保持先后次序」的
@@ -260,7 +283,7 @@ func projectLayer(xs []float64, gap float64) {
 	idx := 0
 	for _, b := range blocks {
 		avg := b.sum / float64(b.cnt)
-		for k := 0; k < b.cnt; k++ {
+		for range b.cnt {
 			y[idx] = avg
 			idx++
 		}
@@ -352,7 +375,7 @@ func orderLayers(slots [][]string, segs []layoutSeg, nodeLayer map[string]int) [
 
 	best := cloneSlots(slots)
 	bestCross := countCrossings(slots, segs, nodeLayer)
-	for iter := 0; iter < 8; iter++ {
+	for iter := range 8 {
 		down := iter%2 == 0
 		if down {
 			for l := 1; l < nLayers; l++ {
@@ -382,10 +405,10 @@ func orderLayers(slots [][]string, segs []layoutSeg, nodeLayer map[string]int) [
 
 // sortByNeighbours 按邻居（上游或下游）在当前层的平均位置给一层排序；
 // 没有邻居的保持原位，位置相同按原来的先后，保证结果确定。
-func sortByNeighbours(layer []string, neighbours map[string][]string, pos map[string]int) {
+func sortByNeighbours(layer []string, neighbors map[string][]string, pos map[string]int) {
 	key := make(map[string]float64, len(layer))
 	for _, id := range layer {
-		ns := neighbours[id]
+		ns := neighbors[id]
 		if len(ns) == 0 {
 			key[id] = float64(pos[id])
 			continue
@@ -428,7 +451,7 @@ func countCrossings(slots [][]string, segs []layoutSeg, nodeLayer map[string]int
 	}
 	total := 0
 	for _, pairs := range byLayer {
-		for i := 0; i < len(pairs); i++ {
+		for i := range pairs {
 			for j := i + 1; j < len(pairs); j++ {
 				if (pairs[i].a-pairs[j].a)*(pairs[i].b-pairs[j].b) < 0 {
 					total++

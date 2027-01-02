@@ -2296,13 +2296,13 @@ watch(tabs, () => saveTabs(), { deep: true })
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-5);
-  background: color-mix(in srgb, var(--color-amber, #f59e0b) 10%, var(--bg-primary));
+  background: color-mix(in srgb, var(--color-warning, #f59e0b) 10%, var(--bg-primary));
   border-bottom: 1px solid var(--border-color);
 }
 
 .browser-loopback-offer-icon {
   flex-shrink: 0;
-  color: var(--color-amber, #b45309);
+  color: var(--color-warning, #b45309);
 }
 
 .browser-loopback-offer-text {
@@ -2341,7 +2341,7 @@ watch(tabs, () => saveTabs(), { deep: true })
 
 .browser-loopback-offer-btn.primary {
   border-color: transparent;
-  background: var(--color-primary, #3b82f6);
+  background: var(--accent-color, #3b82f6);
   color: #fff;
 }
 

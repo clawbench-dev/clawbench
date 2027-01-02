@@ -227,7 +227,7 @@ else:
     if merge_base:
         diff_result = subprocess.run(
             ["git", "diff", "--unified=0", merge_base],
-            capture_output=True, text=True
+            capture_output=True, text=True, errors="replace"
         )
         current_diff_file = None
         for line in diff_result.stdout.split("\n"):
@@ -348,7 +348,7 @@ else:
     # Get changed lines from git diff
     diff_result = subprocess.run(
         ["git", "diff", "--unified=0", merge_base],
-        capture_output=True, text=True
+        capture_output=True, text=True, errors="replace"
     )
     diff_output = diff_result.stdout
 

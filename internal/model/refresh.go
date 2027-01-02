@@ -1046,6 +1046,14 @@ func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 
 	decodeAgentColumns(agent, "", "", configOptionsJSON, mcpServersJSON)
 	agent.ToolPolicy = DecodeToolPolicy(toolPolicyJSON)
+	decodeAgentChecklists(agent, skillAllowJSON, skillUnpickedJSON, kbCollectionsJSON, delegationModelsJSON)
+	return agent, nil
+}
+
+// decodeAgentChecklists decodes the JSON-encoded checklist columns of an agent
+// row. An unreadable column degrades to its zero value (see the per-column
+// notes below).
+func decodeAgentChecklists(agent *Agent, skillAllowJSON, skillUnpickedJSON, kbCollectionsJSON, delegationModelsJSON string) {
 	// Unreadable whitelist degrades to "inject nothing" — the safe direction for
 	// a value that copies text into every system prompt.
 	if skillAllowJSON != "" && skillAllowJSON != "null" {
@@ -1077,7 +1085,6 @@ func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 			agent.DelegationModels = NormalizeDelegationModels(list)
 		}
 	}
-	return agent, nil
 }
 
 // decodeAgentColumns turns the JSON-encoded agent columns into model fields.

@@ -599,7 +599,7 @@ func writeWholeFileResponse(w http.ResponseWriter, m fileResponseMeta, isText, f
 
 	// A binary forced to text has no meaningful charset to guess — decoding it
 	// as GB18030 would turn arbitrary bytes into plausible-looking Chinese, so
-	// that path only honours an explicit choice and otherwise reads as UTF-8
+	// that path only honors an explicit choice and otherwise reads as UTF-8
 	// (invalid bytes become U+FFFD).
 	requested := encodingName
 	if forceText && requested == "" {
@@ -652,13 +652,13 @@ func writeWholeFileResponse(w http.ResponseWriter, m fileResponseMeta, isText, f
 	})
 }
 
-// truncateTextBytes cuts decoded UTF-8 text to at most max bytes without
+// truncateTextBytes cuts decoded UTF-8 text to at most maxBytes bytes without
 // splitting a character (the decoded equivalent of TruncateAtUTF8Boundary).
-func truncateTextBytes(text string, max int) string {
-	if len(text) <= max {
+func truncateTextBytes(text string, maxBytes int) string {
+	if len(text) <= maxBytes {
 		return text
 	}
-	cut := max
+	cut := maxBytes
 	for cut > 0 && !utf8.RuneStart(text[cut]) {
 		cut--
 	}

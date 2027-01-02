@@ -371,7 +371,7 @@ func emitInputOnce(run *Run) bool {
 }
 
 // executeRun 是调度协程主体。
-func executeRun(ctx context.Context, run *Run, cmds chan runCommand) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
+func executeRun(ctx context.Context, run *Run, cmds chan runCommand) {
 	projectPath := runProjectPath(run)
 	e := newEngine(run, projectPath, run.SessionID)
 	e.cmds = cmds
@@ -697,7 +697,7 @@ func PauseRun(runID string) error {
 		return err
 	}
 	if !ok {
-		return &GraphError{Status: 409, Msg: "run status changed"}
+		return &GraphError{Status: 409, Msg: errRunStatusChanged}
 	}
 	engineRegistry.Lock()
 	h := engineRegistry.runs[run.ID]
@@ -918,7 +918,7 @@ func ResumeRun(runID string) (*Run, error) { //nolint:gocyclo // many independen
 		return nil, serr
 	}
 	if !ok {
-		return nil, &GraphError{Status: 409, Msg: "run status changed"}
+		return nil, &GraphError{Status: 409, Msg: errRunStatusChanged}
 	}
 	if _, err := resetNodesPendingByIteration(run.ID, targets); err != nil {
 		slog.Warn("workflow: reset nodes failed", "run", run.ID, "err", err)
@@ -935,7 +935,16 @@ func ResumeRun(runID string) (*Run, error) { //nolint:gocyclo // many independen
 // 续跑短提示词的两类（RunState.Resume 的值）：
 //   - "restart"：被打断（用户叫停 / 超时 / 进程退出 / 服务重启）→ 发续跑短提示词；
 //   - "nudge"：没写卡 / 卡写坏 / 走向没命中 / 等你回答 / 等你确认 → 发催卡提示。
-const resumeReasonNudge = "nudge"
+const (
+	resumeReasonNudge = "nudge"
+	// resumeReasonAnswer 是用户回答了提问（Resume 的值）。
+	resumeReasonAnswer = "answer"
+	// resumeReasonChat 是用户对交接内容接着聊（Resume 的值）。
+	resumeReasonChat = "chat"
+)
+
+// errRunStatusChanged 是条件更新运行状态没抢到时的 409 文案。
+const errRunStatusChanged = "run status changed"
 
 // resumeReasonForPause 按暂停原因（节点 error 列的代码）选续跑提示词，并返回
 // 要带进提示词的细节（交接卡格式不对的具体原因，中文短句）。
@@ -972,7 +981,7 @@ func markResumeForPauseReason(run *Run, nodeID, errMsg string) {
 // AnswerQuestion 回答节点的提问（规格 9.5），也是「不点交接卡、在会话里接着聊」
 // 走的路：节点回到 pending 再跑一轮（同一条会话、短提示词），AI 改完再出一张
 // 交接卡。reason 按节点这一轮有没有交出交接卡区分（"chat" / "answer"）。
-func AnswerQuestion(runID, nodeID, answer string) (*Run, error) {
+func AnswerQuestion(runID, nodeID, answer string) (*Run, error) { //nolint:gocyclo // 校验 + 两条续跑路径（部分暂停走调度协程 / 已暂停改库重启），顺序分支多
 	run, err := getRun(runID)
 	if err != nil {
 		return nil, err
@@ -1002,7 +1011,7 @@ func AnswerQuestion(runID, nodeID, answer string) (*Run, error) {
 	}
 	// 状态刚落到 paused、调度协程还没删登记：这时改库再 startRun 会被空操作挡掉。
 	if engineRegistryHas(run.ID) {
-		return nil, &GraphError{Status: 409, Msg: "运行状态正在变化，请稍后重试"}
+		return nil, &GraphError{Status: 409, Msg: errRunStateChanging}
 	}
 	if row, _ := latestNodeWithSession(runID, nodeID); row != nil && row.SessionID != "" {
 		emitNodeUser(runProjectPath(run), run.SessionID, row.SessionID, answer)
@@ -1011,10 +1020,10 @@ func AnswerQuestion(runID, nodeID, answer string) (*Run, error) {
 	}
 	// 把节点当前轮标记回 pending，人工补充进下一轮提示词；下一轮用短提示词续原会话。
 	// 节点这一轮交出过交接卡 → 用户是在对交接内容提意见（"chat"）；否则是回答提问。
-	reason := "answer"
+	reason := resumeReasonAnswer
 	if row, _ := latestNodeWithSession(runID, nodeID); row != nil && row.MessageID > 0 && row.SessionID != "" {
 		if handoffFromMessage(row.SessionID, row.MessageID) != nil {
-			reason = "chat"
+			reason = resumeReasonChat
 		}
 	}
 	appendManual(run, nodeID, answer)
@@ -1029,7 +1038,7 @@ func AnswerQuestion(runID, nodeID, answer string) (*Run, error) {
 		return nil, serr
 	}
 	if !ok {
-		return nil, &GraphError{Status: 409, Msg: "run status changed"}
+		return nil, &GraphError{Status: 409, Msg: errRunStatusChanged}
 	}
 	run.Status = RunRunning
 	run.WaitReason = ""
@@ -1123,21 +1132,13 @@ func SubmitHandoff(sessionID, cardID string) string { //nolint:gocyclo // 一串
 	// 的窗口）：这时走 paused 路径会抢到 running 却被 startRun 空操作挡掉，
 	// 运行就永远停在 running 没人调度。回可重试的拒绝。
 	if engineRegistryHas(run.ID) {
-		return "运行状态正在变化，请稍后重试"
+		return errRunStateChanging
 	}
 	return submitHandoffPaused(run, loc.nodeID, *n, content, routes, sessionID, cardID)
 }
 
 // handoffMu 串行化 SubmitHandoff（先抢运行、再结算卡片的那一段）。
 var handoffMu sync.Mutex
-
-// edgeLabel 是一条边给人看的名字：边上写的 label，没有就用边 id。
-func edgeLabel(edge *Edge) string {
-	if edge.Label != "" {
-		return edge.Label
-	}
-	return edge.ID
-}
 
 // sendRunCommand 把一条命令送进活着的调度协程，等它的结果（发送与等回复各
 // 最多 5 秒，最坏 10 秒）。
@@ -1155,17 +1156,17 @@ func sendRunCommand(runID string, cmd runCommand) (handled bool, err error) {
 	case h.cmds <- cmd:
 	case <-h.done:
 		// 调度协程刚收尾（登记还没来得及删）：立刻返回，不白等 5 秒。
-		return true, &GraphError{Status: 409, Msg: "运行状态已变化，请刷新重试"}
+		return true, &GraphError{Status: 409, Msg: errRunStateChanged}
 	case <-time.After(5 * time.Second):
-		return true, &GraphError{Status: 409, Msg: "运行状态已变化，请刷新重试"}
+		return true, &GraphError{Status: 409, Msg: errRunStateChanged}
 	}
 	select {
 	case res := <-reply:
 		return true, res.err
 	case <-h.done:
-		return true, &GraphError{Status: 409, Msg: "运行状态已变化，请刷新重试"}
+		return true, &GraphError{Status: 409, Msg: errRunStateChanged}
 	case <-time.After(5 * time.Second):
-		return true, &GraphError{Status: 409, Msg: "运行状态已变化，请刷新重试"}
+		return true, &GraphError{Status: 409, Msg: errRunStateChanged}
 	}
 }
 
@@ -1381,7 +1382,7 @@ func ResumeNode(runID, nodeID, execID string) error {
 	}
 	// 状态刚落到 paused、调度协程还没删登记：这时改库再 startRun 会被空操作挡掉。
 	if engineRegistryHas(run.ID) {
-		return &GraphError{Status: 409, Msg: "运行状态正在变化，请稍后重试"}
+		return &GraphError{Status: 409, Msg: errRunStateChanging}
 	}
 	idx := newNodeIndex(run.Snapshot)
 	if _, ok := idx.byID[nodeID]; !ok {
@@ -1398,7 +1399,7 @@ func ResumeNode(runID, nodeID, execID string) error {
 		return serr
 	}
 	if !ok {
-		return &GraphError{Status: 409, Msg: "run status changed"}
+		return &GraphError{Status: 409, Msg: errRunStatusChanged}
 	}
 	run.Status = RunRunning
 	run.WaitReason = ""
@@ -1450,7 +1451,7 @@ func StartHandoff(runID, nodeID, execID string) error { //nolint:gocyclo // 一�
 	}
 	// 状态刚落到 paused、调度协程还没删登记：这时跑完一轮再提交会被空操作挡掉。
 	if engineRegistryHas(run.ID) {
-		return &GraphError{Status: 409, Msg: "运行状态正在变化，请稍后重试"}
+		return &GraphError{Status: 409, Msg: errRunStateChanging}
 	}
 	backend := backendForAgent(row.AgentID)
 	if backend == "" {

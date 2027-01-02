@@ -255,7 +255,7 @@ func TestDelegation_SystemPromptSection(t *testing.T) {
 			t.Fatalf("expected %q in the delegation section, got:\n%s", want, got)
 		}
 	}
-	plain := buildSystemPrompt("", "/tmp/x", nil, model.ToolPolicy{}, nil, nil)
+	plain := buildSystemPrompt("", "/tmp/x", nil, model.ToolPolicy{}, nil)
 	if strings.Contains(plain, "<delegation>") {
 		t.Fatal("no delegation model configured: the section must be absent")
 	}

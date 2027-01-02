@@ -1652,7 +1652,7 @@ func GetWorkflowAgentsForSessions(sessionIDs []string) map[string][]string {
 // waiting for the user. Used by the session list endpoints (project list and
 // global list alike) so a run row renders its state from the row itself.
 // Non-workflow / unknown sessions are absent from the map.
-func GetWorkflowRunBriefsForSessions(sessionIDs []string) map[string]*model.WorkflowRunBrief {
+func GetWorkflowRunBriefsForSessions(sessionIDs []string) map[string]*model.WorkflowRunBrief { //nolint:gocognit // 批量查询 + 节点台账拼接，顺序分支多
 	out := map[string]*model.WorkflowRunBrief{}
 	if len(sessionIDs) == 0 {
 		return out
@@ -1671,12 +1671,13 @@ func GetWorkflowRunBriefsForSessions(sessionIDs []string) map[string]*model.Work
 	if err != nil {
 		return out
 	}
+	defer rows.Close()
 	runIDs := make([]string, 0, len(sessionIDs))
 	ledgers := map[string]map[string]string{}
 	for rows.Next() {
 		var id, sid, wfID, status, waitReason, stateJSON string
 		var round int
-		if err := rows.Scan(&id, &sid, &wfID, &status, &waitReason, &round, &stateJSON); err != nil {
+		if scanErr := rows.Scan(&id, &sid, &wfID, &status, &waitReason, &round, &stateJSON); scanErr != nil {
 			continue
 		}
 		out[sid] = &model.WorkflowRunBrief{ID: id, WorkflowID: wfID, Status: status, Phase: status, WaitReason: waitReason, Round: round}
@@ -1686,7 +1687,6 @@ func GetWorkflowRunBriefsForSessions(sessionIDs []string) map[string]*model.Work
 		}
 	}
 	_ = rows.Err()
-	rows.Close()
 	if len(runIDs) == 0 {
 		return out
 	}
@@ -4309,15 +4309,9 @@ func HardDeleteSession(sessionID string) error {
 	// The member rows are also the session ids their turns record deferred
 	// tools under (group_member_turn passes the member row id as the
 	// ClawbenchSessionID), so collect them for the in-memory cleanup below.
-	var memberIDs []string
-	if rows, qErr := tx.Query("SELECT id FROM chat_sessions WHERE group_id = ? AND session_type = ?", sessionID, groupMemberSessionType); qErr == nil {
-		for rows.Next() {
-			var id string
-			if rows.Scan(&id) == nil {
-				memberIDs = append(memberIDs, id)
-			}
-		}
-		_ = rows.Close()
+	memberIDs, err := queryStringColumnTx(context.Background(), tx, "SELECT id FROM chat_sessions WHERE group_id = ? AND session_type = ?", sessionID, groupMemberSessionType)
+	if err != nil {
+		return fmt.Errorf("collect group member sessions: %w", err)
 	}
 	_, _ = tx.Exec("DELETE FROM chat_sessions WHERE group_id = ? AND session_type = ?", sessionID, groupMemberSessionType)
 	// A group's undelivered private notes belong to the group; without this

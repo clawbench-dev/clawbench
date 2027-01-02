@@ -165,7 +165,7 @@ func noAgentReason(agentID string) string {
 
 // pauseReasonMessage 把原因代码翻成中文短句：只给写进会话的系统消息用
 // （界面上的暂停原因由前端按当前语言翻译）。
-func pauseReasonMessage(reason string) string {
+func pauseReasonMessage(reason string) string { //nolint:gocyclo // 原因代码到中文短句的穷举映射，拆开反而看不出全貌
 	code, detail := splitReason(reason)
 	switch code {
 	case reasonStoppedByUser:

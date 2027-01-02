@@ -273,7 +273,7 @@ func serveHarnessesCreate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // many independent branches; splitting would obscure the flow
+func serveHarnessesPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,gocyclo // many independent branches; splitting would obscure the flow
 	var req struct {
 		ID          string             `json:"id"`
 		Name        *string            `json:"name"`

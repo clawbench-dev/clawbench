@@ -166,7 +166,8 @@ func TestDetectEncoding_WholeFileAndWindowAgree(t *testing.T) {
 	pre = append(pre, '\n')
 	gb, err := EncodeText("这是中文内容，用来测试窗口嗅探。\n", "GBK")
 	require.NoError(t, err)
-	full := append(pre, gb...)
+	pre = append(pre, gb...)
+	full := pre
 	assert.Equal(t, DetectEncoding(full), DetectEncoding(full[:EncodingSniffSize]))
 }
 
@@ -186,4 +187,61 @@ func TestEncodeText_RefusesReplacementChar(t *testing.T) {
 	// GB18030 would silently turn the original bytes into mojibake.
 	_, err := EncodeText("ok\uFFFD", "GB18030")
 	assert.ErrorIs(t, err, ErrEncodingEncodeFailed)
+}
+
+func TestLookupEncoding_EmptyRejected(t *testing.T) {
+	_, _, ok := lookupEncoding("   ")
+	assert.False(t, ok)
+}
+
+func TestTrimIncompleteRune(t *testing.T) {
+	// A complete rune at the end is left alone.
+	assert.Equal(t, []byte("你好"), trimIncompleteRune([]byte("你好")))
+	// A trailing cut sequence (first byte of "你" alone) is dropped so the
+	// sniff window is not mistaken for invalid UTF-8.
+	full := []byte("你好")
+	assert.Equal(t, []byte("你"), trimIncompleteRune(full[:len(full)-1]))
+	// Three trailing continuation bytes: no rune start in the tail, returned as is.
+	assert.Equal(t, []byte{0x80, 0x80, 0x80}, trimIncompleteRune([]byte{0x80, 0x80, 0x80}))
+}
+
+func TestUTF8LooksValid_EmptyIsValid(t *testing.T) {
+	assert.True(t, utf8LooksValid(nil))
+	assert.True(t, utf8LooksValid([]byte{}))
+}
+
+func TestDecoderFor_UnknownEncoding(t *testing.T) {
+	_, err := decoderFor("NoSuchEncoding", nil, false)
+	assert.ErrorIs(t, err, ErrUnsupportedEncoding)
+}
+
+func TestNewDecodingReader_ExplicitUTF16StripsBOM(t *testing.T) {
+	for _, enc := range []string{"UTF-16LE", "UTF-16BE"} {
+		t.Run(enc, func(t *testing.T) {
+			raw, err := EncodeText("你好", enc)
+			require.NoError(t, err)
+			r, err := NewDecodingReader(bytes.NewReader(raw), enc, true)
+			require.NoError(t, err)
+			out, err := io.ReadAll(r)
+			require.NoError(t, err)
+			assert.Equal(t, "你好", string(out))
+		})
+	}
+}
+
+func TestNewDecodingReader_ExplicitUTF16NoBOMStream(t *testing.T) {
+	// No BOM: stripLeadingBOM reads the whole short stream (ReadFull returns
+	// ErrUnexpectedEOF) and must hand those bytes back, not lose them.
+	raw := []byte{'h', 0, 'i', 0}
+	r, err := NewDecodingReader(bytes.NewReader(raw), "UTF-16LE", true)
+	require.NoError(t, err)
+	out, err := io.ReadAll(r)
+	require.NoError(t, err)
+	assert.Equal(t, "hi", string(out))
+}
+
+func TestEncodeText_UTF8Canonical(t *testing.T) {
+	out, err := EncodeText("你好", "UTF-8")
+	require.NoError(t, err)
+	assert.Equal(t, "你好", string(out))
 }

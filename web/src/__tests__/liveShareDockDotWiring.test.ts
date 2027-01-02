@@ -93,6 +93,6 @@ describe('live-share panel header marker', () => {
     // the status marker must not borrow. That action is the footer's shared
     // danger pill (`.fbtn-danger`) now, so the header carries no red at all.
     expect(panel).not.toContain('.live-panel__stop')
-    expect(panel).toContain('fbtn fbtn-danger')
+    expect(panel).toContain('fbtn fbtn--lg fbtn-danger')
   })
 })

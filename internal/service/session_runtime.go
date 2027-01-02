@@ -86,8 +86,7 @@ func emitSessionEvent(sessionID, status string, hasNewMessages bool, pushEnabled
 	// session, and that "cancelled" would land on a session the client is not
 	// viewing (a completion card + notification + IM push for a run that is
 	// only paused). Workflow run state travels on workflow_run_update instead.
-	if IsWorkflowNodeSession(sessionID) &&
-		(status == "running" || status == statusCompleted || status == statusCancelled) {
+	if isHiddenWorkflowNodeEcho(sessionID, status) {
 		return
 	}
 
@@ -156,6 +155,16 @@ func emitSessionEvent(sessionID, status string, hasNewMessages bool, pushEnabled
 	}
 
 	pushSessionEvent(sessionID, status, msg, data, responsePreviewRaw)
+}
+
+// isHiddenWorkflowNodeEcho reports whether a status echo belongs to a hidden
+// workflow NODE session and must not be announced as a session_update (see
+// emitSessionEvent).
+func isHiddenWorkflowNodeEcho(sessionID, status string) bool {
+	if !IsWorkflowNodeSession(sessionID) {
+		return false
+	}
+	return status == "running" || status == statusCompleted || status == statusCancelled
 }
 
 // buildSessionEventData assembles the session_update payload shared by the

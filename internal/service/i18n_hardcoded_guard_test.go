@@ -201,6 +201,9 @@ var allowedCJKFiles = map[string]string{
 	// 模型看的技能元数据（决定它何时读手册），不渲染给用户；手册正文本身
 	// 来自 docs/user-guide，随手册本地化。
 	"internal/cmd/genshippedskills/main.go": "shipped-skill metadata read by the model (description + how-to-read tail)",
+	// 模型目录生成器是发布流水线里的命令行工具：flag 说明与 stderr 警告/报错
+	// 写给运维看，不是产品界面文案（与 internal/plugin/browser/routes.go 同类）。
+	"internal/cmd/genmodelcatalog/main.go": "release-pipeline CLI flag help and stderr diagnostics (operator-facing, not UI copy)",
 }
 
 // repoRoot walks up until it finds go.mod.

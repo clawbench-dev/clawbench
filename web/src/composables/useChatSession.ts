@@ -1710,7 +1710,7 @@ export function useChatSession(options: UseChatSessionOptions) {
       // when the truncation happened, so its plan is stale in exactly the same
       // way, and buffered events replay in order (any plan_update that follows
       // re-populates the panel afterwards).
-      if (data.status === 'rewound') {
+      if (data.status === 'rewound' && sid) {
         // Rewind deletes the settlements of the cards at/after the anchor
         // server-side, so the live "settled" overlay must go too — otherwise a
         // surviving card block still reads as answered and cannot be clicked

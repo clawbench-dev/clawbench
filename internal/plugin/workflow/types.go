@@ -467,3 +467,9 @@ func errRunError(msg, nodeID string) *GraphError {
 
 // errRunAlreadyFinished 是提交交接卡时运行已经跑完的拒绝原因。
 const errRunAlreadyFinished = "run already finished"
+
+// 运行态并发冲突的两种 409 文案：状态已变（重试即刷新）与状态正在变化（稍后重试）。
+const (
+	errRunStateChanged  = "运行状态已变化，请刷新重试"
+	errRunStateChanging = "运行状态正在变化，请稍后重试"
+)
