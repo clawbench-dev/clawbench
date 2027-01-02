@@ -12,7 +12,7 @@
 
     <div v-else class="um-settings-list">
       <div v-for="m in monitors" :key="m.id" class="um-settings-row" :data-monitor-id="m.id">
-        <span class="um-glyph" :style="{ background: providerGlyph(m.provider).color }">{{ providerGlyph(m.provider).text }}</span>
+        <UsageProviderIcon :provider="m.provider" :name="m.name" :size="32" />
         <div class="um-row-main">
           <div class="um-row-name-line">
             <span class="um-row-name">{{ m.name }}</span>
@@ -100,7 +100,7 @@
               :data-provider="p.id"
               @click="form.provider = p.id"
             >
-              <span class="um-glyph" :style="{ background: providerGlyph(p.id).color }">{{ providerGlyph(p.id).text }}</span>
+              <UsageProviderIcon :provider="p.id" :name="providerName(p.id)" :size="22" />
               <span class="um-provider-name">{{ providerName(p.id) }}</span>
               <span v-if="p.id !== 'command'" class="um-provider-detect" :class="{ manual: !p.detected }">
                 {{ p.detected ? t('usageMonitor.detected') : t('usageMonitor.manual') }}
@@ -206,12 +206,13 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Pencil, Plus, Trash2 } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
+import UsageProviderIcon from '@/components/common/UsageProviderIcon.vue'
 import '@/assets/modal-footer-btn.css'
 import '@/assets/form-controls.css'
 import {
   useUsageMonitors, type MonitorPayload, type TestResult, type UsageMonitor, type UsageWindow,
 } from '@/composables/useUsageMonitors'
-import { WINDOW_KINDS, formatPercent, providerGlyph, windowStatus, type WindowKind } from '@/utils/usageMonitor'
+import { WINDOW_KINDS, formatPercent, windowStatus, type WindowKind } from '@/utils/usageMonitor'
 import { useSettingsPanelFooter } from '@/composables/useSettingsPanelFooter'
 
 const { t } = useI18n()
@@ -386,7 +387,6 @@ async function removeMonitor(m: UsageMonitor) {
 .um-settings-list { display: flex; flex-direction: column; }
 .um-settings-row { display: flex; align-items: center; gap: 12px; padding: 12px 2px; border-top: 1px solid var(--border-color); }
 .um-settings-row:first-child { border-top: none; }
-.um-glyph { width: 32px; height: 32px; border-radius: 9px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-size: var(--font-size-md); font-weight: 700; }
 .um-row-main { min-width: 0; flex: 1; }
 .um-row-name-line { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 .um-row-name { font-size: var(--font-size-md); font-weight: 600; color: var(--text-primary); }
@@ -408,7 +408,6 @@ async function removeMonitor(m: UsageMonitor) {
 .um-provider-option { display: flex; align-items: center; gap: 8px; padding: 8px 9px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-primary); cursor: pointer; font: inherit; font-size: var(--font-size-sm); color: var(--text-secondary); text-align: left; }
 .um-provider-option:hover { background: color-mix(in srgb, var(--text-primary) 6%, transparent); }
 .um-provider-option.selected { border-color: var(--accent-color); background: color-mix(in srgb, var(--accent-color) 12%, transparent); color: var(--text-primary); font-weight: 600; }
-.um-provider-option .um-glyph { width: 22px; height: 22px; border-radius: 6px; font-size: var(--font-size-2xs); }
 .um-provider-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .um-provider-detect { margin-left: auto; font-size: calc(9 * var(--dp)); color: var(--color-ok, #16a34a); flex: none; }
 .um-provider-detect.manual { color: var(--text-muted); }

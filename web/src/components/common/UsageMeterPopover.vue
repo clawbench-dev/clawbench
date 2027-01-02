@@ -66,7 +66,7 @@
             :data-monitor-id="m.id"
             @click="select(m.id)"
           >
-            <span class="um-glyph" :style="{ background: providerGlyph(m.provider).color }">{{ providerGlyph(m.provider).text }}</span>
+            <UsageProviderIcon :provider="m.provider" :name="m.name" :size="16" />
             <span>{{ m.name }}</span>
             <span class="um-dot" :class="`is-${worstStatus(m.snapshot)}`"></span>
           </button>
@@ -74,7 +74,7 @@
 
         <div class="um-pop-source">
           <div class="um-pop-source-name">
-            <span class="um-glyph" :style="{ background: providerGlyph(selected.provider).color }">{{ providerGlyph(selected.provider).text }}</span>
+            <UsageProviderIcon :provider="selected.provider" :name="selected.name" :size="16" />
             <span>{{ selected.name }}</span>
           </div>
           <div class="um-pop-source-meta">
@@ -122,6 +122,7 @@ import { computed, inject, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertTriangle, Gauge, Settings } from 'lucide-vue-next'
 import PopupMenu from '@/components/common/PopupMenu.vue'
+import UsageProviderIcon from '@/components/common/UsageProviderIcon.vue'
 import { setPendingSettingsCategory } from '@/composables/useSettingsNavigation'
 import { useUsageMonitors, type UsageMonitor, type UsageWindow } from '@/composables/useUsageMonitors'
 import {
@@ -129,7 +130,6 @@ import {
   formatPercent,
   formatQuantity,
   missingReason,
-  providerGlyph,
   resetText,
   windowStatus,
   worstStatus,
@@ -267,7 +267,6 @@ const updatedText = computed(() => {
   color: var(--text-secondary); border-radius: var(--radius-full); padding: 3px 8px 3px 6px;
 }
 .um-pop-chip.active { border-color: var(--accent-color); background: color-mix(in srgb, var(--accent-color) 12%, transparent); color: var(--text-primary); font-weight: 600; }
-.um-glyph { width: 16px; height: 16px; border-radius: 5px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-size: calc(9 * var(--dp)); font-weight: 700; }
 .um-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--color-ok, #16a34a); flex: none; }
 .um-dot.is-warning { background: var(--color-warn, #d9730d); }
 .um-dot.is-exhausted { background: var(--color-bad, #dc2626); }

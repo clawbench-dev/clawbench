@@ -4,19 +4,6 @@ export type WindowKind = '5h' | 'week' | 'month'
 
 export const WINDOW_KINDS: WindowKind[] = ['5h', 'week', 'month']
 
-export function providerGlyph(provider: string): { text: string; color: string } {
-  switch (provider) {
-    case 'claude': return { text: 'C', color: '#d97757' }
-    case 'codex': return { text: 'X', color: '#111827' }
-    case 'codebuddy': return { text: 'B', color: '#2f7cf6' }
-    case 'opencode-go': return { text: 'O', color: '#10a37f' }
-    case 'kimi': return { text: 'K', color: '#7c5cff' }
-    case 'glm': return { text: 'G', color: '#2563eb' }
-    case 'minimax': return { text: 'M', color: '#e11d48' }
-    default: return { text: '>', color: '#64748b' }
-  }
-}
-
 export function windowStatus(w: UsageWindow | null | undefined): 'ok' | 'warning' | 'exhausted' | 'unlimited' | 'missing' {
   if (!w) return 'missing'
   if (w.status === 'unlimited') return 'unlimited'
