@@ -1284,6 +1284,21 @@ describe('useSettingsConfig', () => {
       localConfig.uiScale = 1
     })
 
+    it('persists chat font size independently of the root scale', () => {
+      const { setLocalConfig } = useSettingsConfig()
+      try {
+        setLocalConfig('uiScale', 0.8)
+        setLocalConfig('chatFontScale', 1.25)
+        expect(document.documentElement.style.getPropertyValue('--ui-scale')).toBe('0.8')
+        setLocalConfig('uiScale', 1)
+        expect(localConfig.chatFontScale).toBe(1.25)
+        expect(localStorage.getItem('clawbench-settings-chatFontScale')).toBe('1.25')
+      } finally {
+        localConfig.chatFontScale = 1
+        localStorage.removeItem('clawbench-settings-chatFontScale')
+      }
+    })
+
     it('setLocalConfig for uiScale applies the scale', () => {
       const { setLocalConfig } = useSettingsConfig()
 

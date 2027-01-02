@@ -360,6 +360,18 @@
     white-space: nowrap;
 }
 
+/* 聊天正文：流式和引用内的表在 .md-seg 内，定稿的顶层表是它的兄弟。
+   保留网格原本较小的字号；表头栏、工具按钮和嵌套工具输出不参与缩放。 */
+.chat-messages-list .msg-content-wrapper > .content-blocks > .md-seg table,
+.chat-messages-list .msg-content-wrapper > .content-blocks > .md-seg th,
+.chat-messages-list .msg-content-wrapper > .content-blocks > .is-data-table .dt-head-row th {
+    font-size: calc(var(--font-size-md) * var(--chat-font-scale, 1));
+}
+
+.chat-messages-list .msg-content-wrapper > .content-blocks > .is-data-table .dt-grid {
+    font-size: calc(var(--font-size-sm) * var(--chat-font-scale, 1));
+}
+
 .chat-message.user .table-block-header {
     background: rgba(0, 0, 0, 0.08);
     border-bottom-color: rgba(255, 255, 255, 0.15);

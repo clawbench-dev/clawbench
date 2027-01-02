@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { defineComponent, nextTick, ref } from 'vue'
 import type { Ref } from 'vue'
 import { createI18n } from 'vue-i18n'
+import { CHAT_FONT_SCALES } from '@/utils/uiScale'
 import SettingsItem from '@/components/settings/SettingsItem.vue'
 
 const i18n = createI18n({
@@ -609,6 +610,45 @@ describe('SettingsItem', () => {
         await slider.setValue(1.01)
         await pointer(slider.element, 'pointerup')
         expect(wrapper.getComponent(SettingsItem).emitted('update:modelValue')).toEqual([[1.01]])
+      })
+
+      const chatSize = { settingKey: 'chatFontScale', sliderStops: CHAT_FONT_SCALES, displayFormat: 'percent', defaultValue: 1 }
+
+      it('previews each chat size by index but applies and announces the actual percentage', async () => {
+        const { wrapper, read } = mountWithParent(1, chatSize)
+        const slider = wrapper.get<HTMLInputElement>('input[type=range]')
+        expect(slider.element.valueAsNumber).toBe(CHAT_FONT_SCALES.indexOf(1))
+        expect(slider.element.max).toBe('9')
+        for (const [index, scale] of CHAT_FONT_SCALES.entries()) {
+          const before = read()
+          await pointer(slider.element, 'pointerdown')
+          await slider.setValue(index)
+          await vi.advanceTimersByTimeAsync(500)
+          expect(read()).toBe(before)
+          expect(slider.attributes('aria-valuetext')).toBe(`${Math.round(scale * 100)}%`)
+          await pointer(slider.element, 'pointerup')
+          expect(read()).toBe(scale)
+        }
+        await wrapper.get('.settings-item__slider-reset').trigger('click')
+        expect(read()).toBe(1)
+        expect(labelOf(wrapper)).toBe('100%')
+      })
+
+      it('snaps typed chat percentages to a stop and rolls back a cancelled drag', async () => {
+        const { wrapper, read } = mountWithParent(1, chatSize)
+        const slider = wrapper.get<HTMLInputElement>('input[type=range]')
+        await wrapper.get('.settings-item__slider-value').trigger('click')
+        const input = wrapper.get('.settings-item__slider-input')
+        await input.setValue('122')
+        await input.trigger('keydown.enter')
+        expect(read()).toBe(1.25)
+        await pointer(slider.element, 'pointerdown')
+        await slider.setValue(0)
+        expect(labelOf(wrapper)).toBe('50%')
+        await pointer(slider.element, 'pointercancel')
+        expect(slider.element.valueAsNumber).toBe(CHAT_FONT_SCALES.indexOf(1.25))
+        expect(labelOf(wrapper)).toBe('125%')
+        expect(read()).toBe(1.25)
       })
 
       it('still debounces other sliders during a pointer drag', async () => {

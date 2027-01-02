@@ -518,7 +518,7 @@ describe('ChatMessageList — programmatic scroll-to-top triggers load-more', ()
     expect(source).toContain('function scrollToTop()')
     // The programmatic-scroll branch must run the load-more check BEFORE its
     // return, not after (the manual-scroll path).
-    expect(source).toMatch(/if \(programmaticScrolling\) \{[\s\S]*?maybeLoadOlder\(\)[\s\S]*?return\n  \}/)
+    expect(source).toMatch(/if \(programmaticScrolling\) \{[\s\S]*?maybeLoadOlder\(\)[\s\S]*?return\r?\n  \}/)
     // Both scroll paths share one decision point, so the prefetch band cannot
     // drift between them. The template's "more older messages" pill and the
     // defineEmits declaration also mention the event, hence scoping the count

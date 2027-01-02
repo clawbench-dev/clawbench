@@ -6,7 +6,7 @@ import { getNative } from '@/utils/clawbenchNative'
 import { syncServerLanguage, hasStoredLocaleChoice } from '@/utils/serverLanguage'
 import { resolveThemeId, applyThemeAttributes, onSystemColorSchemeChange } from '@/utils/themeMeta'
 import { applyFontConfig } from '@/utils/fontConfig'
-import { resolveUIScale, computeAutoUIScale, currentScreenShortEdge, applyUIScale, readAppliedUIScale } from '@/utils/uiScale'
+import { CHAT_FONT_SCALES, resolveUIScale, computeAutoUIScale, currentScreenShortEdge, applyUIScale, readAppliedUIScale } from '@/utils/uiScale'
 import { setLayoutScopeMode } from '@/utils/panelState'
 import { setDefaultBlockWrap } from '@/utils/blockWrapPref'
 import { applyServerLimits } from '@/stores/app.ts'
@@ -655,6 +655,7 @@ const localDefaults: Record<string, LocalValue> = {
   // computes one from the screen on demand and writes it here (autoFitUIScale),
   // so nothing re-derives it at startup.
   uiScale: 1,
+  chatFontScale: 1,
   recentFilesCount: 10,
   headerShortcutTips: true,
   // Default ON so existing users keep seeing the completion card. Only gates the
@@ -770,6 +771,8 @@ const localConfig = reactive<Record<string, LocalValue>>({})
 for (const key of Object.keys(localDefaults)) {
   localConfig[key] = readLocalValue(key, localDefaults[key])
 }
+// A corrupt preference must not hide messages or desynchronise the slider.
+if (!CHAT_FONT_SCALES.includes(localConfig.chatFontScale as number)) localConfig.chatFontScale = 1
 // Apply the layout-memory choice before anything reads a panel state. The
 // project root is not known yet (App.vue pushes it once the workspace loads),
 // so a 'project' mode cannot seed here — `setLayoutProjectRoot` does that when

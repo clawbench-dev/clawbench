@@ -19,7 +19,12 @@
   </div>
 
   <div class="chat-messages" id="aiChatMessages" ref="messagesRef" @click="handleChatClick" @mousedown="onContainerMouseDown" @touchstart.passive="onScrollAndTableTouchStart" @touchend="onScrollTouchEnd" @touchcancel="onScrollTouchEnd" @wheel.passive="onWheelScroll" @scroll="handleScroll">
-    <div class="chat-messages-list" :class="{ 'is-empty': messages.length === 0 && !props.switching }" :key="listKey">
+    <div
+      class="chat-messages-list"
+      :class="{ 'is-empty': messages.length === 0 && !props.switching }"
+      :style="{ '--chat-font-scale': localConfig.chatFontScale }"
+      :key="listKey"
+    >
       <!-- Session switching in progress: the old messages were cleared but the
            new session's history is still loading — show simulated message
            bubbles in place of the empty state instead of a full-area overlay
@@ -269,6 +274,7 @@
 import { ref, nextTick, inject, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronUp, ChevronsUp, ArrowUp, ChevronsDown, ArrowDown, Bot, Settings, MessageCircleQuestion, Crown, AtSign } from 'lucide-vue-next'
+import { localConfig } from '@/composables/useSettingsConfig'
 import ChatMessageItem from './ChatMessageItem.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
@@ -2331,6 +2337,21 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: var(--space-8);
+}
+
+/* Only top-level message prose, not nested tool output, metadata, or other
+   RichTextBlock consumers. Markdown headings and code set explicit sizes. */
+.chat-messages-list :deep(.msg-content-wrapper > .content-blocks > :is(.md-seg, .at-command-rest)),
+.chat-messages-list :deep(.msg-content-wrapper > .content-blocks > .md-seg :is(h3, code)) {
+  font-size: calc(var(--font-size-md) * var(--chat-font-scale, 1));
+}
+
+.chat-messages-list :deep(.msg-content-wrapper > .content-blocks > .md-seg h1) {
+  font-size: calc(var(--font-size-2xl) * var(--chat-font-scale, 1));
+}
+
+.chat-messages-list :deep(.msg-content-wrapper > .content-blocks > .md-seg h2) {
+  font-size: calc(var(--font-size-lg) * var(--chat-font-scale, 1));
 }
 
 /* Empty transcript: the list has no rows, so it can take the scroll area's

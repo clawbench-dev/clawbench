@@ -19,7 +19,7 @@
         </span>
       </div>
     </div>
-    <div class="settings-item__right">
+    <div class="settings-item__right" :class="{ 'settings-item__right--scale': previewOnDrag }">
       <template v-if="type === 'switch'">
         <SwitchControl
           :model-value="!!modelValue"
@@ -61,10 +61,10 @@
         <input
           type="range"
           class="settings-item__slider"
-          :min="min"
-          :max="max"
-          :step="step"
-          :value="settingKey === 'uiScale' ? (liveSliderValue ?? modelValue) : modelValue"
+          :min="sliderStops ? 0 : min"
+          :max="sliderStops ? sliderStops.length - 1 : max"
+          :step="sliderStops ? 1 : step"
+          :value="sliderPosition"
           :disabled="disabled"
           :aria-label="label"
           :aria-valuetext="sliderDisplayValue"
@@ -446,6 +446,8 @@ interface Props {
   min?: number
   max?: number
   step?: number
+  /** Non-uniform stops. Only the native range uses indices; the model keeps the actual value. */
+  sliderStops?: readonly number[]
   /** Hard input limit for text/textarea editors (server-enforced limits are
    *  surfaced here so the user cannot type a value that will be rejected). */
   maxLength?: number
@@ -761,6 +763,11 @@ const SLIDER_DEBOUNCE_MS = 300
  * the drag ended — the user could not see what they were about to pick.
  */
 const liveSliderValue = ref<number | null>(null)
+const previewOnDrag = computed(() => props.settingKey === 'uiScale' || props.settingKey === 'chatFontScale')
+const sliderPosition = computed(() => {
+  const value = previewOnDrag.value ? (liveSliderValue.value ?? props.modelValue) : props.modelValue
+  return props.sliderStops ? props.sliderStops.indexOf(value as number) : value
+})
 
 function clearSliderDebounce() {
   if (sliderDebounceTimer) {
@@ -775,7 +782,7 @@ onUnmounted(clearSliderDebounce)
 const scalePointer = ref<number | null>(null)
 
 function startScaleDrag(e: PointerEvent) {
-  if (props.settingKey !== 'uiScale' || props.disabled || e.button !== 0 || scalePointer.value !== null) return
+  if (!previewOnDrag.value || props.disabled || e.button !== 0 || scalePointer.value !== null) return
   const slider = e.currentTarget as HTMLInputElement
   slider.setPointerCapture?.(e.pointerId)
   clearSliderDebounce()
@@ -865,7 +872,8 @@ function onSwitchChange(checked: boolean) {
 }
 
 function onSliderInput(e: Event) {
-  const value = Number((e.target as HTMLInputElement).value)
+  const position = Number((e.target as HTMLInputElement).value)
+  const value = props.sliderStops?.[position] ?? position
   liveSliderValue.value = value
   if (scalePointer.value !== null) return
   clearSliderDebounce()
@@ -943,13 +951,17 @@ function commitSliderInput() {
   const lo = props.min ?? Number.NEGATIVE_INFINITY
   const hi = props.max ?? Number.POSITIVE_INFINITY
   value = Math.min(Math.max(value, lo), hi)
-  if (props.step && props.step > 0) {
+  if (props.sliderStops && props.sliderStops.length > 0) {
+    const target = value
+    value = props.sliderStops.reduce((best, stop) =>
+      Math.abs(stop - target) < Math.abs(best - target) ? stop : best)
+  } else if (props.step && props.step > 0) {
     const base = Number.isFinite(props.min) ? (props.min as number) : 0
     const snapped = base + Math.round((value - base) / props.step) * props.step
     // Re-clamp: snapping can step just past a bound when `max` is off-grid.
     value = Math.min(Math.max(snapped, lo), hi)
   }
-  value = Number(value.toFixed(stepDecimals(props.step)))
+  if (!props.sliderStops) value = Number(value.toFixed(stepDecimals(props.step)))
   // A drag may still be waiting on its debounce; that emit would overwrite the
   // typed value a moment later, so the typed value wins and the drag is dropped.
   clearSliderDebounce()
@@ -1269,6 +1281,15 @@ function confirmEdit() {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+/* At large UI scales, keep the track and reset button inside a narrow row. */
+.settings-item__right--scale {
+  max-width: 100%;
+}
+
+.settings-item__right--scale .settings-item__slider-reset {
   flex-shrink: 0;
 }
 
