@@ -88,22 +88,17 @@
         </button>
       </div>
 
-      <!-- 无人值守开关（胶囊）：跟阶段条 / 窄栏下拉框同一行，靠右。
-           只管这一次运行，整条运行级的模式切换只有这一处入口。 -->
+      <!-- 流程快照（胶囊）：跟阶段条 / 窄栏下拉框同一行，靠右。
+           看这次运行冻结的整张图，只有概览视图有。 -->
       <button
-        v-if="isOverview"
+        v-if="isOverview && showSnapshot"
         type="button"
-        class="wf-stage-mode"
-        :class="{ 'is-on': unattended }"
-        data-action="workflow-unattended"
-        :aria-pressed="unattended"
-        :disabled="modeBusy || !canToggleMode"
-        :title="modeTitle"
-        :aria-label="unattended ? t('workflow.run.unattended') : t('workflow.run.interactive')"
-        @click="toggleUnattended"
+        class="wf-stage-snapshot"
+        data-action="workflow-view-snapshot"
+        @click="emit('open-snapshot', { runId: props.run.id, workflowId: props.run.workflowId })"
       >
-        <Bot :size="12" />
-        {{ unattended ? t('workflow.run.unattended') : t('workflow.run.interactive') }}
+        <Eye :size="12" />
+        {{ t('workflow.run.viewSnapshot') }}
       </button>
 
       <!-- 命令：节点视图只有「现在交接」「继续这一步」（本步的事）。
@@ -189,9 +184,9 @@
  *
  *  - 第一行：返回圆钮（只有节点视图有；概览视图没有「返回」可点，直接不渲染）
  *    + 横向阶段条（一列 = 一个阶段，同列并排的就是并行跑的节点）
- *    + 无人值守开关（胶囊，概览视图才有：跟阶段条 / 窄栏下拉框同一行，靠右）
+ *    + 流程快照（胶囊，概览视图才有：跟阶段条 / 窄栏下拉框同一行，靠右）
  *    + 命令组：节点视图只有「现在交接」「继续这一步」（本步的事）；
- *    整条运行的 继续 / 暂停 / 中止 在底部命令栏 WorkflowRunFooter。
+ *    整条运行的 继续 / 暂停 / 中止 与无人值守开关在底部命令栏 WorkflowRunFooter。
  *  - 第二行（只有概览视图）：整条运行的状态（状态点 + 状态 + 轮次 + 进度明细）。
  *    节点视图只讲这一步，不显示整条运行的账。
  *  - 最后一行：提示横幅（暂停原因 / 正在看别的节点 / 待开始提示），有才出现。
@@ -208,7 +203,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { pauseReasonText } from '@/utils/workflowPauseReason'
-import { ArrowLeft, Bot, ChevronDown, Info } from 'lucide-vue-next'
+import { ArrowLeft, ChevronDown, Eye, Info } from 'lucide-vue-next'
 import { buildRunStages, displayNodeStatus, latestExecOf, waitingNodes, type StageLoop, type StageNode } from './runStages'
 import {
   computeProgress,
@@ -216,7 +211,6 @@ import {
   resumeNode,
   runStatusKey,
   runStatusTone,
-  setRunUnattended,
   startHandoff,
   type NodeStatus,
   type WorkflowRun,
@@ -236,6 +230,8 @@ const emit = defineEmits<{
   'open-node': [payload: { nodeId: string; name: string; execId?: string }]
   /** 命令下成功了：让宿主立刻重拉一次运行详情（不等下一次推送）。 */
   refresh: []
+  /** 点了「流程快照」：宿主切到工作流页签的只读快照页。 */
+  'open-snapshot': [payload: { runId: string; workflowId: string }]
 }>()
 
 const { t } = useI18n()
@@ -246,37 +242,9 @@ const resumeStepBusy = ref(false)
 /** 任一节点动作在跑：两颗按钮互锁（但各自的文案不串台）。 */
 const nodeActionBusy = computed(() => handoffBusy.value || resumeStepBusy.value)
 
-// ── 无人值守开关（整条运行级，只管这一次运行） ──
-const unattended = computed(() => props.run?.unattended === true)
-/** 已结束、不能再继续（只有 succeeded）。已取消还能继续，不算终态。 */
-function isTerminalStatus(s: string | undefined): boolean {
-  return s === 'succeeded'
-}
-const canToggleMode = computed(() => !!props.run && !isTerminalStatus(props.run.status))
-const modeBusy = ref(false)
-const modeTitle = computed(() => {
-  if (!canToggleMode.value) return t('workflow.run.modeLockedHint')
-  return unattended.value ? t('workflow.run.switchToInteractiveHint') : t('workflow.run.switchToUnattendedHint')
-})
-async function toggleUnattended() {
-  const r = props.run
-  if (!r || modeBusy.value || !canToggleMode.value) return
-  modeBusy.value = true
-  const next = !unattended.value
-  try {
-    await setRunUnattended(r.id, next)
-    toast.show(t(next ? 'workflow.run.unattendedOnToast' : 'workflow.run.unattendedOffToast'), {
-      icon: 'success',
-      type: 'success',
-      duration: 2000,
-    })
-    emit('refresh')
-  } catch (err) {
-    appLog.w(TAG, 'toggle unattended failed', err)
-  } finally {
-    modeBusy.value = false
-  }
-}
+// ── 流程快照（概览视图） ──
+/** 「流程快照」：运行有冻结的图才给（老数据没有 graph 时没有可看的快照）。 */
+const showSnapshot = computed(() => !!props.run?.graph)
 
 const isOverview = computed(() => !props.viewed)
 
@@ -809,10 +777,9 @@ button.wf-stage-chip:hover {
   }
 }
 
-/* ── 无人值守开关（胶囊）：跟阶段条 / 窄栏下拉框同一行，靠右；形状照窄栏
-     那颗「第 N / M 阶段」胶囊（28dp 高、radius-full），开关状态用警示色点亮
-     （与单聊那颗 chip 同一套语义）。 ── */
-.wf-stage-mode {
+/* ── 流程快照（胶囊）：跟阶段条 / 窄栏下拉框同一行，靠右；形状照窄栏
+      那颗「第 N / M 阶段」胶囊（28dp 高、radius-full）。 ── */
+.wf-stage-snapshot {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -828,17 +795,9 @@ button.wf-stage-chip:hover {
   white-space: nowrap;
   cursor: pointer;
 }
-.wf-stage-mode:hover:not(:disabled) {
+.wf-stage-snapshot:hover {
   color: var(--text-primary);
   border-color: var(--text-muted);
-}
-.wf-stage-mode:disabled {
-  opacity: var(--opacity-disabled);
-  cursor: not-allowed;
-}
-.wf-stage-mode.is-on {
-  border-color: var(--color-warning, #e08a00);
-  color: var(--color-warning, #e08a00);
 }
 
 /* ── 命令组（节点视图的本步动作）：靠右 ── */

@@ -49,7 +49,7 @@ import { requestOpenWorkflowNode } from './nodeRequest'
 const props = defineProps<{ active: boolean }>()
 
 const sessionIdentity = useSessionIdentity()
-// 从运行会话点「查看快照」进来时记着跳转来源；返回先回那一栏（不是画布）。
+// 从运行会话点「流程快照」进来时记着跳转来源；返回先回那一栏（不是画布）。
 const navigation = useNavigationContext()
 const navigateBack = inject<(reason: BackReason) => Promise<boolean>>('navigateBack', async () => false)
 
@@ -101,7 +101,7 @@ async function openSnapshot(payload: { runId: string; workflowId: string }) {
   // 从运行会话进来时 editing 留空——返回是回会话（跳转来源），不是回画布。
 }
 
-/** 快照页返回：有跳转来源（从运行会话的「查看快照」进来）就交给统一的返回
+/** 快照页返回：有跳转来源（从运行会话的「流程快照」进来）就交给统一的返回
  *  状态机回那一栏，跟内滑 / 安卓返回键同一条路；没有来源（从画布的历史快照
  *  面板进来）就回流程画布，没流程 id 时回列表。 */
 async function closeSnapshot() {
@@ -201,7 +201,7 @@ watch(
   { immediate: true },
 )
 
-// 运行详情点了「查看快照」：直接进只读快照页（页签是懒挂载的，可能先到）。
+// 运行详情点了「流程快照」：直接进只读快照页（页签是懒挂载的，可能先到）。
 // 页签开着时一轮 AI 结束可能改了工作流（AI 用工具新建/修改流程）：重取列表。
 // 只在列表页（没进画布、没在快照页）时拉，画布里的未保存修改不受影响。
 useDataRefresh(['project'], () => {

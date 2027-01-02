@@ -8659,7 +8659,7 @@ export default {
       stageFollowed: 'Handed off to the next step: {node}',
       stageViewingOther: 'Viewing this step’s chat; the engine is now at “{node}”',
       openNode: 'Open chat',
-      viewSnapshot: 'View snapshot',
+      viewSnapshot: 'Flow snapshot',
       viewSnapshotMissing: 'This run has no snapshot.',
       notStarted: 'This step has not started yet',
       expandOutput: 'Expand',

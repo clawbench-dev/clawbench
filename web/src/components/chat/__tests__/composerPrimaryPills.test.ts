@@ -159,7 +159,7 @@ describe('composer primary pills: session list + create session', () => {
   })
 
   it('matches the .fbtn--lg geometry when the bottom bar asks for the large pill', () => {
-    // 底栏里会话列表胶囊与「查看快照」「无人值守」并排，那两颗是 `.fbtn--lg`
+    // 底栏里会话列表胶囊与「无人值守」并排，那颗是 `.fbtn--lg`
     // （28dp / 13dp 字 / 12dp 左右内边距）。尺寸要对齐，填充仍是自己的中性款。
     const lg = pillCss.match(/\.chat-primary-pill--lg\s*\{([^}]*)\}/)
     expect(lg, '.chat-primary-pill--lg must be declared').not.toBeNull()

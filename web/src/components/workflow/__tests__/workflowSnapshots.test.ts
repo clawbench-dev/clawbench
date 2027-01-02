@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { readWebFile } from '@/testUtils/readWebFile'
 
 /**
- * 工作流「历史快照」：运行详情里的小地图已删掉，换成「查看快照」入口 →
+ * 工作流「历史快照」：运行详情里的小地图已删掉，换成「流程快照」入口 →
  * 工作流页签的只读快照页；快照列表在画布头部的「历史快照」按钮里（侧边面板），
  * 一条 = 一张图（按内容去重），可展开看关联的运行。
  */
@@ -107,18 +107,20 @@ describe('snapshot entry points and read-only page wiring (source contract)', ()
   const app = readWebFile('src/App.vue')
   const chat = readWebFile('src/components/chat/ChatPanelContent.vue')
 
-  it('the bottom command bar carries the "view snapshot" entry (the timeline tool row is gone)', () => {
+  it('the stage header carries the "flow snapshot" pill (the timeline tool row and footer entry are gone)', () => {
     expect(structure).not.toContain('RunGraph')
-    // 时间轴顶部的工具行整个删掉，查看快照搬到面板底部的命令栏。
+    // 时间轴顶部的工具行整个删掉；入口现在在头部第一行的胶囊上，底栏不再有它。
     expect(structure).not.toContain('workflow-view-snapshot')
+    const header = readWebFile('src/components/workflow/WorkflowStageHeader.vue')
+    expect(header).toContain('data-action="workflow-view-snapshot"')
+    expect(header).toContain("emit('open-snapshot', { runId: props.run.id, workflowId: props.run.workflowId })")
     const footer = readWebFile('src/components/workflow/WorkflowRunFooter.vue')
-    expect(footer).toContain('data-action="workflow-view-snapshot"')
-    expect(footer).toContain("emit('open-snapshot', { runId: props.run!.id, workflowId: props.run!.workflowId })")
+    expect(footer).not.toContain('workflow-view-snapshot')
   })
 
-  it('the run snapshot entry is forwarded from the footer through chat to App', () => {
+  it('the run snapshot entry is forwarded from the header through the run panel and chat to App', () => {
     const panel = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
-    expect(panel).not.toContain('open-snapshot')
+    expect(panel).toContain('@open-snapshot="$emit(\'open-snapshot\', $event)"')
     expect(chat).toContain('@open-snapshot="onOpenSnapshot"')
     expect(chat).toContain("emit('open-snapshot', payload)")
     expect(app).toContain('@open-snapshot="onOpenWorkflowSnapshot"')
@@ -133,7 +135,7 @@ describe('snapshot entry points and read-only page wiring (source contract)', ()
   })
 
   it('opening a snapshot from the run session joins the navigation stack (back returns to the conversation)', () => {
-    // 从运行会话点「查看快照」是一次跨界面跳转：先记下会话为跳转来源（与聊天里
+    // 从运行会话点「流程快照」是一次跨界面跳转：先记下会话为跳转来源（与聊天里
     // 的任务卡、应用跳转同一套），返回（返回箭头 / 内滑 / 安卓返回键）回会话。
     expect(app).toMatch(/function onOpenWorkflowSnapshot[\s\S]*?beginExternalJump\('chat', surfaceLabel\('chat'\), \{ tab: 'chat' \}\)[\s\S]*?showDockTab\('workflow'\)/)
     // 统一的返回入口注入给下钻页，返回按钮与手势/返回键走同一条状态机。

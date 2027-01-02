@@ -71,11 +71,12 @@ describe('WorkflowRunPanel', () => {
     expect(mockGetRunBySession).not.toHaveBeenCalled()
   })
 
-  it('shows the unified header (stage strip + status + unattended chip) once the run is loaded', async () => {
+  it('shows the unified header (stage strip + status + flow-snapshot pill) once the run is loaded', async () => {
     mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
     mockGetRun.mockResolvedValue({
-      id: 'run-1', sessionId: 's1', status: 'running', unattended: false,
+      id: 'run-1', sessionId: 's1', workflowId: 'wf-1', status: 'running', unattended: false,
       totalNodes: 1, doneNodes: 0, skippedNodes: 0, round: 0, nodes: [],
+      graph: { version: 1, nodes: [], edges: [] },
     })
     const wrapper = mountPanel({ enabled: true })
     await flushPromises()
@@ -85,9 +86,10 @@ describe('WorkflowRunPanel', () => {
     expect(wrapper.find('[data-role="workflow-statusbar"]').exists()).toBe(true)
     // 概览视图没有返回按钮。
     expect(wrapper.find('[data-action="workflow-node-back"]').exists()).toBe(false)
-    // 无人值守开关在头部第一行；整条运行的命令（暂停 / 中止）在底部命令栏
-    // WorkflowRunFooter 里，面板自己不再渲染。
-    expect(wrapper.find('[data-action="workflow-unattended"]').exists()).toBe(true)
+    // 流程快照在头部第一行；无人值守开关与整条运行的命令（暂停 / 中止）在底部
+    // 命令栏 WorkflowRunFooter 里，面板自己不再渲染。
+    expect(wrapper.find('[data-action="workflow-view-snapshot"]').exists()).toBe(true)
+    expect(wrapper.find('[data-action="workflow-unattended"]').exists()).toBe(false)
     expect(wrapper.find('[data-role="workflow-run-commands"]').exists()).toBe(false)
     expect(wrapper.find('[data-action="workflow-run-pause"]').exists()).toBe(false)
     expect(wrapper.find('[data-action="workflow-run-cancel"]').exists()).toBe(false)
@@ -107,8 +109,8 @@ describe('WorkflowRunPanel', () => {
     wrapper.unmount()
   })
 
-  // 模式 chip 在头部第一行（WorkflowStageHeader），不在面板底部。
-  it('keeps the mode chip in the header (the panel itself renders no footer mode chip)', async () => {
+  // 无人值守开关在底部命令栏 WorkflowRunFooter，头部没有它。
+  it('keeps the mode chip out of the header (it lives in the footer)', async () => {
     mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
     mockGetRun.mockResolvedValue({
       id: 'run-1',
@@ -124,9 +126,8 @@ describe('WorkflowRunPanel', () => {
     const wrapper = mountPanel({ enabled: true })
     await flushPromises()
     await flushPromises()
-    const chip = wrapper.find('[data-role="workflow-run-header"] [data-action="workflow-unattended"]')
-    expect(chip.exists()).toBe(true)
-    expect(wrapper.find('[data-role="workflow-run-footer"] [data-action="workflow-unattended"]').exists()).toBe(false)
+    expect(wrapper.find('[data-role="workflow-run-header"] [data-action="workflow-unattended"]').exists()).toBe(false)
+    expect(wrapper.find('[data-role="workflow-run-footer"]').exists()).toBe(false)
     wrapper.unmount()
   })
 

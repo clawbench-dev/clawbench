@@ -10,6 +10,7 @@
       @close-node="$emit('close-node')"
       @open-node="onOpenNode"
       @refresh="$emit('refresh-run')"
+      @open-snapshot="$emit('open-snapshot', $event)"
     />
     <div v-else-if="enabled && nodeChat" class="wf-run-statusbar" data-role="workflow-statusbar">
       <button class="wf-run-node-back" data-action="workflow-node-back" @click="$emit('close-node')">
@@ -113,6 +114,8 @@ const emit = defineEmits<{
   'run-change': [run: WorkflowRun | null]
   /** 头部命令组点了暂停 / 继续 / 取消：让宿主立刻重拉运行详情与消息。 */
   'refresh-run': []
+  /** 头部点了「流程快照」：宿主切到工作流页签的只读快照页。 */
+  'open-snapshot': [payload: { runId: string; workflowId: string }]
 }>()
 
 const { t } = useI18n()

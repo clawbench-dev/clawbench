@@ -8,11 +8,14 @@ vi.mock('vue-i18n', async (importOriginal) => {
   return { ...actual, useI18n: () => ({ t: (key: string) => key }) }
 })
 
-const { mockPauseRun, mockResumeRun, mockCancelRun } = vi.hoisted(() => ({
+const { mockPauseRun, mockResumeRun, mockCancelRun, mockSetRunUnattended, mockToastShow } = vi.hoisted(() => ({
   mockPauseRun: vi.fn(),
   mockResumeRun: vi.fn(),
   mockCancelRun: vi.fn(),
+  mockSetRunUnattended: vi.fn(),
+  mockToastShow: vi.fn(),
 }))
+vi.mock('@/composables/useToast', () => ({ useToast: () => ({ show: mockToastShow }) }))
 vi.mock('@/components/workflow/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/components/workflow/api')>()
   return {
@@ -20,6 +23,7 @@ vi.mock('@/components/workflow/api', async (importOriginal) => {
     pauseRun: mockPauseRun,
     resumeRun: mockResumeRun,
     cancelRun: mockCancelRun,
+    setRunUnattended: mockSetRunUnattended,
   }
 })
 
@@ -46,6 +50,7 @@ describe('WorkflowRunFooter (bottom bar)', () => {
     mockPauseRun.mockResolvedValue(undefined)
     mockResumeRun.mockResolvedValue(undefined)
     mockCancelRun.mockResolvedValue(undefined)
+    mockSetRunUnattended.mockResolvedValue(undefined)
   })
 
   it('renders nothing once a node session is open (the node view has its own composer)', () => {
@@ -84,34 +89,74 @@ describe('WorkflowRunFooter (bottom bar)', () => {
     wrapper.unmount()
   })
 
-  // 左侧一组：会话列表 + 查看快照；右侧是整条运行的命令（继续/暂停/中止）。
-  // 无人值守开关在头部 WorkflowStageHeader，不在底栏。
-  it('carries the snapshot entry on the left and the run-level commands on the right', async () => {
+  // 左侧是会话列表；右侧是整条运行的命令（继续/暂停/中止）与最右端的无人值守开关。
+  // 流程快照入口在头部 WorkflowStageHeader，不在底栏。
+  it('carries the session list on the left and the run-level commands on the right', async () => {
     const src = mountFooter({ run: { ...runningRun, status: 'running' } })
-    const snap = src.find('[data-action="workflow-view-snapshot"]')
-    expect(snap.exists()).toBe(true)
-    expect(snap.classes()).toContain('fbtn')
-    expect(snap.classes()).toContain('fbtn--lg')
-    expect(src.find('[data-action="workflow-unattended"]').exists()).toBe(false)
+    expect(src.find('[data-action="workflow-view-snapshot"]').exists()).toBe(false)
     expect(src.find('[data-action="workflow-run-pause"]').exists()).toBe(true)
     expect(src.find('[data-action="workflow-run-cancel"]').exists()).toBe(true)
-    // 命令在「查看快照」之后（靠右）。
-    const html = src.find('[data-role="workflow-run-footer"]').html()
-    expect(html.indexOf('data-action="workflow-view-snapshot"')).toBeLessThan(html.indexOf('data-action="workflow-run-pause"'))
     src.unmount()
   })
 
-  it('emits open-snapshot with the run and workflow ids', async () => {
+  it('keeps the unattended chip at the right end of the command group in footer-button style', async () => {
+    const src = mountFooter({ run: { ...runningRun, status: 'running' } })
+    const chip = src.find('[data-action="workflow-unattended"]')
+    expect(chip.exists()).toBe(true)
+    expect(chip.classes()).toContain('fbtn')
+    expect(chip.classes()).toContain('fbtn--lg')
+    expect(chip.attributes('aria-pressed')).toBe('false')
+    // 在最右端：排在所有命令之后。
+    const html = src.find('[data-role="workflow-run-footer"]').html()
+    expect(html.indexOf('data-action="workflow-run-pause"')).toBeLessThan(html.indexOf('data-action="workflow-unattended"'))
+    src.unmount()
+  })
+
+  it('toggles the unattended mode from the footer chip and asks the host to refresh', async () => {
     const wrapper = mountFooter({ run: runningRun })
-    await wrapper.find('[data-action="workflow-view-snapshot"]').trigger('click')
-    expect(wrapper.emitted('open-snapshot')).toEqual([[{ runId: 'run-1', workflowId: 'wf-1' }]])
+    await wrapper.find('[data-action="workflow-unattended"]').trigger('click')
+    await flushPromises()
+    expect(mockSetRunUnattended).toHaveBeenCalledWith('run-1', true)
+    expect(wrapper.emitted('refresh')).toHaveLength(1)
+    expect(mockToastShow).toHaveBeenCalledWith('workflow.run.unattendedOnToast', expect.objectContaining({ type: 'success' }))
     wrapper.unmount()
   })
 
-  it('hides the snapshot button when the run has no frozen graph', () => {
-    const wrapper = mountFooter({ run: { ...runningRun, graph: undefined } })
-    expect(wrapper.find('[data-action="workflow-view-snapshot"]').exists()).toBe(false)
+  it('toasts "off" when turning unattended back off', async () => {
+    const wrapper = mountFooter({ run: { ...runningRun, unattended: true } })
+    const chip = wrapper.find('[data-action="workflow-unattended"]')
+    expect(chip.classes()).toContain('is-on')
+    await chip.trigger('click')
+    await flushPromises()
+    expect(mockSetRunUnattended).toHaveBeenCalledWith('run-1', false)
+    expect(mockToastShow).toHaveBeenCalledWith('workflow.run.unattendedOffToast', expect.objectContaining({ type: 'success' }))
     wrapper.unmount()
+  })
+
+  it('does not toast when the toggle request fails', async () => {
+    mockSetRunUnattended.mockRejectedValueOnce(new Error('boom'))
+    const wrapper = mountFooter({ run: runningRun })
+    await wrapper.find('[data-action="workflow-unattended"]').trigger('click')
+    await flushPromises()
+    expect(mockToastShow).not.toHaveBeenCalled()
+    expect(wrapper.emitted('refresh')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('disables the unattended chip once the run is finished, keeps it on a cancelled run', () => {
+    const done = mountFooter({ run: { ...runningRun, status: 'succeeded' } })
+    expect(done.find('[data-action="workflow-unattended"]').attributes('disabled')).toBeDefined()
+    done.unmount()
+    const cancelled = mountFooter({ run: { ...runningRun, status: 'cancelled' } })
+    expect(cancelled.find('[data-action="workflow-unattended"]').attributes('disabled')).toBeUndefined()
+    cancelled.unmount()
+  })
+
+  it('renders the unattended chip even with no run-level commands', () => {
+    const done = mountFooter({ run: { ...runningRun, status: 'succeeded' } })
+    expect(done.find('[data-role="workflow-run-commands"]').exists()).toBe(true)
+    expect(done.find('[data-action="workflow-unattended"]').exists()).toBe(true)
+    done.unmount()
   })
 
   it('pauses and cancels from the footer commands and asks the host to refresh', async () => {
@@ -135,7 +180,9 @@ describe('WorkflowRunFooter (bottom bar)', () => {
       w.unmount()
     }
     const done = mountFooter({ run: { ...runningRun, status: 'succeeded' } })
-    expect(done.find('[data-role="workflow-run-commands"]').exists()).toBe(false)
+    expect(done.find('[data-action="workflow-run-resume"]').exists()).toBe(false)
+    expect(done.find('[data-action="workflow-run-pause"]').exists()).toBe(false)
+    expect(done.find('[data-action="workflow-run-cancel"]').exists()).toBe(false)
     done.unmount()
   })
 
@@ -180,10 +227,11 @@ describe('WorkflowRunFooter (bottom bar)', () => {
     wrapper.unmount()
   })
 
-  it('keeps the session-list entry and snapshot once the run is finished (no commands)', () => {
+  it('keeps the session-list entry and unattended chip once the run is finished (no commands)', () => {
     const wrapper = mountFooter({ run: { ...runningRun, status: 'succeeded' } })
     expect(wrapper.find('[data-role="workflow-run-footer"]').exists()).toBe(true)
     expect(wrapper.find('[data-action="session"]').exists()).toBe(true)
+    expect(wrapper.find('[data-action="workflow-unattended"]').exists()).toBe(true)
     expect(wrapper.find('[data-action="workflow-run-pause"]').exists()).toBe(false)
     expect(wrapper.find('[data-action="workflow-run-resume"]').exists()).toBe(false)
     expect(wrapper.find('[data-action="workflow-run-cancel"]').exists()).toBe(false)

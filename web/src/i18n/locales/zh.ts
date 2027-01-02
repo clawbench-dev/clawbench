@@ -8675,7 +8675,7 @@ export default {
       stageFollowed: '已交接到下一步：{node}',
       stageViewingOther: '正在查看这一步的会话；引擎当前停在「{node}」',
       openNode: '进入会话',
-      viewSnapshot: '查看快照',
+      viewSnapshot: '流程快照',
       viewSnapshotMissing: '这次运行没有快照。',
       notStarted: '这一步还没开始执行',
       expandOutput: '展开',

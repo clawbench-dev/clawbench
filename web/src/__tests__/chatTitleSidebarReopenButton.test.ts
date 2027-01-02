@@ -93,10 +93,10 @@ describe('chat title bar session-sidebar re-open button', () => {
 
 describe('workflow run overview: controls split by kind (state / view / command / input)', () => {
   // 运行会话把输入栏整块藏掉之后，会话列表入口在聊天输入栏的 ActionBar 上（胶囊）。
-  // 概览页：状态条放只读信息 + 模式 chip（交互式/无人值守）；查看快照在时间轴
-  // 顶部工具行；底部命令栏（排在 ChatInputBar 之后，整块面板最底部）最左侧是
-  // 会话列表入口（跟输入栏同一个 SessionListPill 组件），右侧是命令（暂停/继续/
-  // 中止）；待开始的输入在时间轴顶部卡片。
+  // 概览页：头部第一行是阶段条 + 流程快照胶囊（交互式/无人值守在底栏最右端）；
+  // 底部命令栏（排在 ChatInputBar 之后，整块面板最底部）最左侧是会话列表入口
+  // （跟输入栏同一个 SessionListPill 组件），右侧是命令（暂停/继续/中止）与
+  // 无人值守开关；待开始的输入在时间轴顶部卡片。
   it('opens the session drawer from the shared ActionBar entry', () => {
     const panel = readWebFile('src/components/chat/ChatPanelContent.vue')
     expect(panel).toContain(`@open-session-tab="identity.openSessionTab"`)
@@ -109,23 +109,26 @@ describe('workflow run overview: controls split by kind (state / view / command 
     expect(app).not.toMatch(/import\s*\{[^}]*\bList\b[^}]*\}\s*from\s*'lucide-vue-next'/)
   })
 
-  it('keeps only the session list, snapshot and run commands in the bottom bar (no mode chip)', () => {
+  it('keeps the session list, run commands and mode chip in the bottom bar (no snapshot)', () => {
     const src = readWebFile('src/components/workflow/WorkflowRunFooter.vue')
     expect(src).toContain('data-role="workflow-run-footer"')
     // 最左侧是会话列表入口：跟聊天输入栏同一个 SessionListPill 组件。
     expect(src).toContain('<SessionListPill')
     expect(src).toContain('@open="emit(\'open-session-list\')"')
-    // 紧挨着它的是「查看快照」；右侧是整条运行的命令（继续 / 暂停 / 中止）。
-    expect(src).toContain('data-action="workflow-view-snapshot"')
+    // 右侧是整条运行的命令（继续 / 暂停 / 中止）与最右端的无人值守开关。
     expect(src).toContain("'workflow-run-pause'")
     expect(src).toContain("'workflow-run-resume'")
     expect(src).toContain("'workflow-run-cancel'")
     expect(src).toContain('data-role="workflow-run-commands"')
     expect(src).toContain('class="fbtn fbtn--lg')
-    const html = src
-    expect(html.indexOf('data-action="workflow-view-snapshot"')).toBeLessThan(html.indexOf("'workflow-run-pause'"))
-    // 无人值守开关在头部，不在底栏。
-    expect(src).not.toContain('data-action="workflow-unattended"')
+    // 流程快照入口在头部，不在底栏。
+    expect(src).not.toContain('data-action="workflow-view-snapshot"')
+    // 无人值守开关在底栏命令组最右端。
+    expect(src).toContain('data-action="workflow-unattended"')
+    // 模板里开关排在命令按钮之后（命令组最右端）。
+    const tpl = src.slice(0, src.indexOf('</template>'))
+    expect(tpl.indexOf('data-role="workflow-run-commands"')).toBeLessThan(tpl.indexOf('data-action="workflow-unattended"'))
+    expect(tpl.indexOf('data-action="workflow-run-more"')).toBeLessThan(tpl.indexOf('data-action="workflow-unattended"'))
     // 运行不再有「待开始」输入卡片，底栏里也没有开始按钮。
     expect(src).not.toContain('data-action="workflow-run-start"')
     // 运行面板自己不再渲染这条底栏（它包着消息区，排不到输入框下面）。
@@ -134,10 +137,11 @@ describe('workflow run overview: controls split by kind (state / view / command 
     expect(panel).not.toContain('wf-run-footer')
   })
 
-  it('puts the unattended chip in the stage header top row (overview only)', () => {
+  it('puts the flow-snapshot pill in the stage header top row (overview only)', () => {
     const header = readWebFile('src/components/workflow/WorkflowStageHeader.vue')
-    expect(header).toContain('data-action="workflow-unattended"')
-    expect(header).toMatch(/v-if="isOverview"\s+type="button"\s+class="wf-stage-mode"/)
+    expect(header).toContain('data-action="workflow-view-snapshot"')
+    expect(header).toMatch(/v-if="isOverview && showSnapshot"\s+type="button"\s+class="wf-stage-snapshot"/)
+    expect(header).not.toContain('data-action="workflow-unattended"')
     // 整条运行的命令不在头部（在底栏）。
     for (const action of ['workflow-run-pause', 'workflow-run-resume', 'workflow-run-cancel']) {
       expect(header).not.toContain(`data-action="${action}"`)
@@ -157,10 +161,11 @@ describe('workflow run overview: controls split by kind (state / view / command 
     expect(panel).not.toContain('wf-run-hint')
   })
 
-  it('no longer hangs a mode chip on the old footer (it lives in the stage header now)', () => {
+  it('no longer hangs a mode chip on the footer (it is a footer button now)', () => {
     const footer = readWebFile('src/components/workflow/WorkflowRunFooter.vue')
     expect(footer).not.toContain('mode-chip')
-    expect(footer).not.toContain('workflow-unattended')
+    expect(footer).toContain('data-action="workflow-unattended"')
+    expect(footer).toContain('wf-run-footer-mode')
   })
 
   it('replaces the node-chat status line with the stage header', () => {

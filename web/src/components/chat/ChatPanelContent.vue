@@ -27,6 +27,7 @@
       @close-node="closeWorkflowNode"
       @run-change="workflowRun = $event"
       @refresh-run="onWorkflowFooterRefresh"
+      @open-snapshot="onOpenSnapshot"
     >
     <ChatMessageList
       ref="messageListRef"
@@ -339,8 +340,8 @@
     />
 
     <!-- 工作流运行概览的底部条：整块面板的最底部（节点会话的输入栏在上面）。
-         左边是会话列表入口 + 查看快照，右边是交互式·无人值守；对整条运行的命令
-         （继续 / 暂停 / 中止）在头部 WorkflowStageHeader 的命令组里。 -->
+         左边是会话列表入口，右边是对整条运行的命令（继续 / 暂停 / 中止）和
+         最右端的交互式·无人值守开关；流程快照入口在头部 WorkflowStageHeader。 -->
     <WorkflowRunFooter
       v-if="isWorkflowSession && !isReadOnlySession"
       :run="workflowRun"
@@ -348,7 +349,6 @@
       :chat-unread-count="store.state.chatUnreadCount"
       :chat-running="identity.runningSessions.value.size > 0"
       @open-session-list="identity.openSessionTab()"
-      @open-snapshot="onOpenSnapshot"
       @refresh="onWorkflowFooterRefresh"
     />
 

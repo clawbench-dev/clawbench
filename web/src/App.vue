@@ -1682,7 +1682,7 @@ function onHostAppOpenWorkflow(payload: { appId?: string; workflow?: string } | 
 }
 
 /**
- * 运行详情里点了「查看快照」：切到工作流页签并打开这次运行的只读快照页。
+ * 运行详情里点了「流程快照」：切到工作流页签并打开这次运行的只读快照页。
  *
  * 与「应用页面打开流程」同一个入口（showDockTab + 请求队列），页签是懒挂载的，
  * 请求可能先于组件挂载到达。

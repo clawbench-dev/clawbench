@@ -4,8 +4,7 @@ import WorkflowStageHeader from '@/components/workflow/WorkflowStageHeader.vue'
 import type { WorkflowGraph, WorkflowRun } from '@/components/workflow/api'
 import { readWebFile } from '@/testUtils/readWebFile'
 
-const { mockSetRunUnattended, mockStartHandoff, mockToastShow } = vi.hoisted(() => ({
-  mockSetRunUnattended: vi.fn(),
+const { mockStartHandoff, mockToastShow } = vi.hoisted(() => ({
   mockStartHandoff: vi.fn(),
   mockToastShow: vi.fn(),
 }))
@@ -14,7 +13,6 @@ vi.mock('@/components/workflow/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/components/workflow/api')>()
   return {
     ...actual,
-    setRunUnattended: mockSetRunUnattended,
     startHandoff: mockStartHandoff,
   }
 })
@@ -77,7 +75,6 @@ function mountHeader(run: WorkflowRun, viewed = { nodeId: 'n2', name: '评审·�
 describe('WorkflowStageHeader', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockSetRunUnattended.mockResolvedValue(undefined)
     mockStartHandoff.mockResolvedValue(undefined)
   })
 
@@ -230,12 +227,14 @@ describe('WorkflowStageHeader', () => {
     w.unmount()
   })
 
-  it('carries the unattended chip in the top row and no run-level commands (they live in the footer)', () => {
+  it('carries the flow-snapshot pill in the top row and no run-level commands (they live in the footer)', () => {
     const w = mount(WorkflowStageHeader, { props: { run: makeRun(), viewed: null } })
-    const chip = w.find('[data-action="workflow-unattended"]')
+    const chip = w.find('[data-action="workflow-view-snapshot"]')
     expect(chip.exists()).toBe(true)
-    expect(chip.classes()).toContain('wf-stage-mode')
-    expect(chip.attributes('aria-pressed')).toBe('false')
+    expect(chip.classes()).toContain('wf-stage-snapshot')
+    expect(chip.text()).toContain('workflow.run.viewSnapshot')
+    // 无人值守开关在底部命令栏，不在头部。
+    expect(w.find('[data-action="workflow-unattended"]').exists()).toBe(false)
     expect(w.find('[data-role="workflow-run-commands"]').exists()).toBe(false)
     expect(w.find('[data-action="workflow-run-pause"]').exists()).toBe(false)
     expect(w.find('[data-action="workflow-run-cancel"]').exists()).toBe(false)
@@ -243,47 +242,22 @@ describe('WorkflowStageHeader', () => {
     w.unmount()
   })
 
-  it('toggles the unattended mode from the top-row chip and asks the host to refresh', async () => {
-    const w = mount(WorkflowStageHeader, { props: { run: makeRun(), viewed: null } })
-    await w.find('[data-action="workflow-unattended"]').trigger('click')
-    await flushPromises()
-    expect(mockSetRunUnattended).toHaveBeenCalledWith('r1', true)
-    expect(w.emitted('refresh')).toHaveLength(1)
-    expect(mockToastShow).toHaveBeenCalledWith('workflow.run.unattendedOnToast', expect.objectContaining({ type: 'success' }))
+  it('emits open-snapshot with the run and workflow ids', async () => {
+    const w = mount(WorkflowStageHeader, { props: { run: makeRun({ workflowId: 'wf-9' }), viewed: null } })
+    await w.find('[data-action="workflow-view-snapshot"]').trigger('click')
+    expect(w.emitted('open-snapshot')).toEqual([[{ runId: 'r1', workflowId: 'wf-9' }]])
     w.unmount()
   })
 
-  it('toasts "off" when turning unattended back off', async () => {
-    const w = mount(WorkflowStageHeader, { props: { run: makeRun({ unattended: true }), viewed: null } })
-    await w.find('[data-action="workflow-unattended"]').trigger('click')
-    await flushPromises()
-    expect(mockSetRunUnattended).toHaveBeenCalledWith('r1', false)
-    expect(mockToastShow).toHaveBeenCalledWith('workflow.run.unattendedOffToast', expect.objectContaining({ type: 'success' }))
+  it('hides the snapshot pill when the run has no frozen graph', () => {
+    const w = mount(WorkflowStageHeader, { props: { run: makeRun({ graph: undefined }), viewed: null } })
+    expect(w.find('[data-action="workflow-view-snapshot"]').exists()).toBe(false)
     w.unmount()
   })
 
-  it('does not toast when the toggle request fails', async () => {
-    mockSetRunUnattended.mockRejectedValueOnce(new Error('boom'))
-    const w = mount(WorkflowStageHeader, { props: { run: makeRun(), viewed: null } })
-    await w.find('[data-action="workflow-unattended"]').trigger('click')
-    await flushPromises()
-    expect(mockToastShow).not.toHaveBeenCalled()
-    expect(w.emitted('refresh')).toBeUndefined()
-    w.unmount()
-  })
-
-  it('disables the unattended chip once the run is finished, keeps it on a cancelled run', () => {
-    const done = mount(WorkflowStageHeader, { props: { run: makeRun({ status: 'succeeded' }), viewed: null } })
-    expect(done.find('[data-action="workflow-unattended"]').attributes('disabled')).toBeDefined()
-    done.unmount()
-    const cancelled = mount(WorkflowStageHeader, { props: { run: makeRun({ status: 'cancelled' }), viewed: null } })
-    expect(cancelled.find('[data-action="workflow-unattended"]').attributes('disabled')).toBeUndefined()
-    cancelled.unmount()
-  })
-
-  it('has no unattended chip in the node view (overview only)', () => {
+  it('has no snapshot pill in the node view (overview only)', () => {
     const w = mountHeader(makeRun())
-    expect(w.find('[data-action="workflow-unattended"]').exists()).toBe(false)
+    expect(w.find('[data-action="workflow-view-snapshot"]').exists()).toBe(false)
     w.unmount()
   })
 

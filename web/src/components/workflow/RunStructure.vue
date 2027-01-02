@@ -6,8 +6,7 @@
         <span>{{ pauseReasonText(run.error, t).text }}</span>
       </div>
 
-      <!-- 查看快照已搬到面板底部的命令栏（跟会话列表、无人值守一排），
-           时间轴顶部不再单独放一行工具行。 -->
+      <!-- 流程快照入口在头部第一行的胶囊上，时间轴顶部不再单独放一行工具行。 -->
 
       <div class="wf-structure-list">
         <!-- 用户输入：用户这次运行时自己输入的那段话，单独一张卡片排在时间轴最前面。
@@ -739,7 +738,7 @@ function toggleOutput(key: string) {
   transform: translateY(calc(10 * var(--dp))) scale(0.9);
 }
 
-/* 时间轴顶部工具行已删除（查看快照搬到面板底部命令栏）。 */
+/* 时间轴顶部工具行已删除（流程快照入口在头部第一行的胶囊上）。 */
 
 .wf-go-handle-btn {
   display: inline-flex;

@@ -1,11 +1,12 @@
 <template>
   <!-- 运行概览的底部条：最左侧是会话列表入口（概览页没有输入栏，入口补在这里，
-       跟聊天输入栏那枚是同一个 SessionListPill 组件，样式与动效一致）；紧挨着它
-       放「查看快照」；右侧是整条运行的命令（继续 / 暂停 / 全部暂停 / 中止，
-       常用的靠左、破坏性的靠右），放不下时靠右的收进「更多」弹出菜单。
+       跟聊天输入栏那枚是同一个 SessionListPill 组件，样式与动效一致）；右侧是
+       整条运行的命令（继续 / 暂停 / 全部暂停 / 中止，常用的靠左、破坏性的靠右），
+       放不下时靠右的收进「更多」弹出菜单；命令组最右端是无人值守开关（胶囊
+       换成了底栏按钮样式，只管这一次运行）。
        进节点会话后整条不渲染（节点视图有自己的输入栏，本步的命令在头部）。
        终态没有命令仍保留；宽屏侧栏已展开时会话列表入口自身隐藏，整条也没有别的
-       可隐藏就照常渲染（快照还在）。 -->
+       可隐藏就照常渲染（无人值守还在）。 -->
   <div
     v-if="showFooter"
     ref="rootRef"
@@ -21,19 +22,9 @@
         size="lg"
         @open="emit('open-session-list')"
       />
-      <button
-        v-if="showSnapshot"
-        type="button"
-        class="fbtn fbtn--lg"
-        data-action="workflow-view-snapshot"
-        @click="emit('open-snapshot', { runId: props.run!.id, workflowId: props.run!.workflowId })"
-      >
-        <Eye :size="12" />
-        {{ t('workflow.run.viewSnapshot') }}
-      </button>
     </div>
     <div
-      v-if="commands.length"
+      v-if="commands.length || hasModeChip"
       ref="cmdsRef"
       class="wf-run-footer-cmds"
       data-role="workflow-run-commands"
@@ -81,13 +72,31 @@
           <span class="ab-menu-text">{{ cmd.label }}</span>
         </button>
       </PopupMenu>
+      <!-- 无人值守开关：跟命令同排、在最右端；底栏按钮样式（.fbtn--lg），
+           开着用警示色，终态禁用，悬停 v-tip 说明切换后果。 -->
+      <button
+        v-if="hasModeChip"
+        type="button"
+        class="fbtn fbtn--lg wf-run-footer-mode"
+        :class="{ 'is-on': unattended }"
+        data-action="workflow-unattended"
+        :aria-pressed="unattended"
+        :disabled="modeBusy || !canToggleMode"
+        :title="modeTitle"
+        :aria-label="unattended ? t('workflow.run.unattended') : t('workflow.run.interactive')"
+        @click="toggleUnattended"
+      >
+        <Bot :size="14" />
+        {{ unattended ? t('workflow.run.unattended') : t('workflow.run.interactive') }}
+      </button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 /**
- * 工作流运行概览的底部条：会话列表 + 查看快照（左）+ 整条运行的命令（右）。
+ * 工作流运行概览的底部条：会话列表（左）+ 整条运行的命令（右）+ 无人值守开关
+ * （命令组最右端）。流程快照入口在头部 WorkflowStageHeader。
  *
  * 挂载位置：ChatPanelContent 在 ChatInputBar **之后**（整块面板的最底部）。
  * 运行详情由 WorkflowRunPanel 经 `run-change` 交给宿主、再作为 prop 传进来；
@@ -95,18 +104,18 @@
  *
  * 命令顺序：继续 / 暂停（或全部暂停）在前，中止在最后（破坏性、折进「更多」
  * 时先收它）。宽度不够时靠右的命令收进「更多」弹出菜单，不横向滚动。
- * 无人值守开关在头部 WorkflowStageHeader（跟阶段条同一行）。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Eye, MoreHorizontal } from 'lucide-vue-next'
+import { Bot, MoreHorizontal } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 import { appLog } from '@/utils/appLog'
+import { useToast } from '@/composables/useToast'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
 import { useSessionSidebar } from '@/composables/useSessionSidebar'
 import PopupMenu from '@/components/common/PopupMenu.vue'
 import SessionListPill from '@/components/chat/SessionListPill.vue'
-import { cancelRun, pauseRun, resumeRun, runPhase, type WorkflowRun } from './api'
+import { cancelRun, pauseRun, resumeRun, runPhase, setRunUnattended, type WorkflowRun } from './api'
 
 const props = defineProps<{
   /** 当前运行详情（null = 还没拉到 / 没有运行）。 */
@@ -124,15 +133,45 @@ const emit = defineEmits<{
   refresh: []
   /** 点了最左侧的会话列表胶囊：宿主打开会话抽屉。 */
   'open-session-list': []
-  /** 点了「查看快照」：宿主切到工作流页签的只读快照页。 */
-  'open-snapshot': [payload: { runId: string; workflowId: string }]
 }>()
 
 const { t } = useI18n()
+const toast = useToast()
 const TAG = 'WorkflowRunFooter'
 
-/** 「查看快照」：运行有冻结的图才给（老数据没有 graph 时没有可看的快照）。 */
-const showSnapshot = computed(() => !!props.run?.graph)
+// ── 无人值守开关（整条运行级，只管这一次运行；概览视图才有底栏） ──
+const unattended = computed(() => props.run?.unattended === true)
+/** 已结束、不能再继续（只有 succeeded）。已取消还能继续，不算终态。 */
+function isTerminalStatus(s: string | undefined): boolean {
+  return s === 'succeeded'
+}
+const canToggleMode = computed(() => !!props.run && !isTerminalStatus(props.run.status))
+const modeBusy = ref(false)
+const modeTitle = computed(() => {
+  if (!canToggleMode.value) return t('workflow.run.modeLockedHint')
+  return unattended.value ? t('workflow.run.switchToInteractiveHint') : t('workflow.run.switchToUnattendedHint')
+})
+/** 没有运行详情时不给这颗开关（还没拉到 / 没有运行）。 */
+const hasModeChip = computed(() => !!props.run)
+async function toggleUnattended() {
+  const r = props.run
+  if (!r || modeBusy.value || !canToggleMode.value) return
+  modeBusy.value = true
+  const next = !unattended.value
+  try {
+    await setRunUnattended(r.id, next)
+    toast.show(t(next ? 'workflow.run.unattendedOnToast' : 'workflow.run.unattendedOffToast'), {
+      icon: 'success',
+      type: 'success',
+      duration: 2000,
+    })
+    emit('refresh')
+  } catch (err) {
+    appLog.w(TAG, 'toggle unattended failed', err)
+  } finally {
+    modeBusy.value = false
+  }
+}
 
 // ── 整条运行的命令（继续 / 暂停 / 中止） ──
 interface RunCommand {
@@ -286,17 +325,17 @@ onBeforeUnmount(() => {
 watch(() => commands.value.map((c) => c.key).join(','), () => { void nextTick(measure) })
 
 // 宽屏且会话侧栏已展开时，会话列表胶囊自己会隐藏（列表已在屏幕上）；这时
-// 若也没有快照 / 命令，整条底栏就没有东西了，干脆不渲染。
+// 若也没有无人值守 / 命令，整条底栏就没有东西了，干脆不渲染。
 const { isWideScreen } = useWideScreenLayout()
 const sessionSidebar = useSessionSidebar()
 const sessionListPinned = computed(() => isWideScreen.value && sessionSidebar.open.value)
-const hasContent = computed(() => showSnapshot.value || commands.value.length > 0)
+const hasContent = computed(() => hasModeChip.value || commands.value.length > 0)
 /** 概览视图才渲染底栏：节点视图有自己的输入栏。 */
 const showFooter = computed(() => !props.nodeChat && (hasContent.value || !sessionListPinned.value))
 </script>
 
 <style scoped>
-/* 底部条：左边会话列表胶囊 + 查看快照，右边整条运行的命令。不换行、不滚动
+/* 底部条：左边会话列表胶囊，右边整条运行的命令 + 无人值守开关。不换行、不滚动
    （放不下的命令收进「更多」菜单）。 */
 .wf-run-footer {
   display: flex;
@@ -311,7 +350,7 @@ const showFooter = computed(() => !props.nodeChat && (hasContent.value || !sessi
   overflow: hidden;
 }
 
-/* 左侧一组：会话列表胶囊 + 「查看快照」次按钮（等高）。 */
+/* 左侧一组：会话列表胶囊。 */
 .wf-run-footer-left {
   display: inline-flex;
   align-items: center;
@@ -332,5 +371,23 @@ const showFooter = computed(() => !props.nodeChat && (hasContent.value || !sessi
 /* 「更多」按钮：跟命令按钮同高，方形只放图标。 */
 .wf-run-footer-more {
   padding: 0 var(--space-4);
+}
+
+/* 无人值守开关：底栏按钮样式（.fbtn--lg），开着用警示色。 */
+.wf-run-footer-mode.is-on {
+  background: color-mix(in srgb, #ca8a04 15%, var(--bg-tertiary, #f1f3f5));
+  border-color: color-mix(in srgb, #ca8a04 55%, #b45309);
+  color: #a16207;
+}
+.wf-run-footer-mode.is-on:hover:not(:disabled) {
+  background: color-mix(in srgb, #ca8a04 30%, var(--bg-tertiary, #f1f3f5));
+  border-color: #ca8a04;
+  color: #a16207;
+}
+[data-theme-base="dark"] .wf-run-footer-mode.is-on {
+  color: #fbbf24;
+}
+[data-theme-base="dark"] .wf-run-footer-mode.is-on:hover:not(:disabled) {
+  color: #fde68a;
 }
 </style>
