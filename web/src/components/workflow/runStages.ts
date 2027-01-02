@@ -165,6 +165,21 @@ export function waitingNodes(r: WorkflowRun | null | undefined): RunNode[] {
   return [...byNode.values()]
 }
 
+/**
+ * 当前运行在等回答的那个节点（提问卡片的答案要喂回它）。
+ *
+ * 并行分支同时停在已暂停时有多条 paused 记录：取**最新的一条**
+ * （iteration / execSeq 最大）。运行不在跑 / 不在暂停时返回 null。
+ * 哪些节点算「停在等你处理」以账本 nodeStatuses 为准（见 waitingNodes）。
+ */
+export function waitingAnswerTargetOf(run: WorkflowRun | null | undefined): { runId: string; nodeId: string } | null {
+  if (!run || !(run.status === 'paused' || run.status === 'running')) return null
+  const waiting = waitingNodes(run)
+    .sort((a, b) => b.iteration - a.iteration || b.execSeq - a.execSeq)[0]
+  if (!waiting) return null
+  return { runId: run.id, nodeId: waiting.nodeId }
+}
+
 /** 把一次运行拆成「阶段列 + 相邻列之间的连线 + 回边」。 */
 export function buildRunStages(run: WorkflowRun | null | undefined): RunStages {
   const graphNodes = run?.graph?.nodes ?? []

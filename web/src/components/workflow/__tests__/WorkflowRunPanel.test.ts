@@ -31,55 +31,45 @@ vi.mock('vue-i18n', async (importOriginal) => {
   return { ...actual, useI18n: () => ({ t }) }
 })
 
-const { mockGetRunBySession, mockGetRun, mockSetRunUnattended } = vi.hoisted(() => ({
-  mockGetRunBySession: vi.fn(),
-  mockGetRun: vi.fn(),
-  mockSetRunUnattended: vi.fn(),
-}))
-vi.mock('@/components/workflow/api', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/components/workflow/api')>()
+function makeRun(overrides: Record<string, unknown> = {}) {
   return {
-    ...actual,
-    getRunBySession: mockGetRunBySession,
-    getRun: mockGetRun,
-    setRunUnattended: mockSetRunUnattended,
+    id: 'run-1',
+    sessionId: 's1',
+    workflowId: 'wf-1',
+    status: 'running',
+    unattended: false,
+    pausedCount: 0,
+    totalNodes: 1,
+    doneNodes: 0,
+    skippedNodes: 0,
+    round: 0,
+    nodes: [],
+    graph: { version: 1, nodes: [], edges: [] },
+    ...overrides,
   }
-})
+}
 
-function mountPanel(props: Record<string, unknown>) {
+/** 运行详情由宿主 ChatPanelContent 持有并刷新，面板只收 prop。 */
+function mountPanel(props: Record<string, unknown> = {}) {
   return mount(WorkflowRunPanel, {
-    props: { sessionId: 's1', active: true, ...props },
+    props: { sessionId: 's1', enabled: true, run: null, ...props },
     slots: { default: '<div class="messages-stub">messages</div>' },
   })
 }
 
 describe('WorkflowRunPanel', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    mockGetRunBySession.mockResolvedValue(null)
-    mockGetRun.mockResolvedValue(null)
-    mockSetRunUnattended.mockResolvedValue(undefined)
-  })
-
   it('renders the message slot without any run chrome when disabled', () => {
     const wrapper = mountPanel({ enabled: false })
     expect(wrapper.find('.messages-stub').exists()).toBe(true)
     expect(wrapper.find('[data-role="workflow-statusbar"]').exists()).toBe(false)
     // 底部命令栏拆到 WorkflowRunFooter（挂在面板最底部），面板自己不再渲染它。
     expect(wrapper.find('[data-role="workflow-run-footer"]').exists()).toBe(false)
-    // 非运行会话不该去查运行详情。
-    expect(mockGetRunBySession).not.toHaveBeenCalled()
+    // 非运行会话不渲染任何运行相关的头部/状态。
+    expect(wrapper.find('[data-role="workflow-run-header"]').exists()).toBe(false)
   })
 
   it('shows the unified header (stage strip + status + flow-snapshot pill) once the run is loaded', async () => {
-    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
-    mockGetRun.mockResolvedValue({
-      id: 'run-1', sessionId: 's1', workflowId: 'wf-1', status: 'running', unattended: false,
-      totalNodes: 1, doneNodes: 0, skippedNodes: 0, round: 0, nodes: [],
-      graph: { version: 1, nodes: [], edges: [] },
-    })
-    const wrapper = mountPanel({ enabled: true })
-    await flushPromises()
+    const wrapper = mountPanel({ run: makeRun() })
     await flushPromises()
     // 概览视图与节点视图共用同一个头部（WorkflowStageHeader）。
     expect(wrapper.find('[data-role="workflow-run-header"]').exists()).toBe(true)
@@ -96,7 +86,6 @@ describe('WorkflowRunPanel', () => {
     // 底部条拆到 WorkflowRunFooter（挂在 ChatPanelContent 的最底部），
     // 面板自己不再渲染它。
     expect(wrapper.find('[data-role="workflow-run-footer"]').exists()).toBe(false)
-    expect(mockGetRunBySession).toHaveBeenCalledWith('s1')
     wrapper.unmount()
   })
 
@@ -111,20 +100,7 @@ describe('WorkflowRunPanel', () => {
 
   // 无人值守开关在底部命令栏 WorkflowRunFooter，头部没有它。
   it('keeps the mode chip out of the header (it lives in the footer)', async () => {
-    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
-    mockGetRun.mockResolvedValue({
-      id: 'run-1',
-      sessionId: 's1',
-      status: 'running',
-      unattended: false,
-      totalNodes: 1,
-      doneNodes: 0,
-      skippedNodes: 0,
-      round: 0,
-      nodes: [],
-    })
-    const wrapper = mountPanel({ enabled: true })
-    await flushPromises()
+    const wrapper = mountPanel({ run: makeRun() })
     await flushPromises()
     expect(wrapper.find('[data-role="workflow-run-header"] [data-action="workflow-unattended"]').exists()).toBe(false)
     expect(wrapper.find('[data-role="workflow-run-footer"]').exists()).toBe(false)
@@ -140,16 +116,19 @@ describe('WorkflowRunPanel', () => {
   // 运行详情还没到时概览页用骨架屏占位，不再只显示一行「正在读取运行…」；
   // 读取失败那条文案保留在骨架之后的分支里。
   it('previews the overview with a skeleton while the run detail is loading', async () => {
-    let resolveRun: (v: unknown) => void = () => {}
-    mockGetRunBySession.mockReturnValue(new Promise((r) => { resolveRun = r }))
-    const wrapper = mountPanel({ enabled: true })
-    await flushPromises()
+    // 宿主还在查运行 id / 拉详情（run 还是 null，runLoading 为真）→ 骨架屏。
+    const wrapper = mountPanel({ run: null, runLoading: true })
     expect(wrapper.find('.wf-run-loading .panel-skeleton').exists()).toBe(true)
     expect(wrapper.find('.wf-run-overview-empty').exists()).toBe(false)
-    resolveRun({ id: 'run-1' })
-    await flushPromises()
-    await flushPromises()
+    await wrapper.setProps({ run: makeRun(), runLoading: false })
     expect(wrapper.find('.wf-run-loading').exists()).toBe(false)
+    expect(wrapper.find('[data-role="workflow-run-header"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('shows the load-failed copy when resolving the run by session failed', () => {
+    const wrapper = mountPanel({ run: null, resolveError: true })
+    expect(wrapper.find('.wf-run-overview-empty').text()).toContain('workflow.run.loadFailed')
     wrapper.unmount()
   })
 
@@ -166,25 +145,17 @@ describe('WorkflowRunPanel', () => {
   })
 
   it('does not render a separate prompt panel (the prompt is an ordinary user message)', async () => {
-    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
-    mockGetRun.mockResolvedValue({
-      id: 'run-1',
-      sessionId: 's1',
-      status: 'succeeded',
-      totalNodes: 1,
-      doneNodes: 1,
-      skippedNodes: 0,
-      round: 0,
-      nodes: [
-        { id: 'n1', runId: 'run-1', nodeId: 'n1', nodeName: '步骤一', iteration: 0, execSeq: 0, status: 'succeeded', sessionId: 'ns1', inputPrompt: '做一件事' },
-      ],
-      counts: { succeeded: 1, skipped: 0, paused: 0, pending: 0 },
-    })
     const wrapper = mountPanel({
-      enabled: true,
+      run: makeRun({
+        status: 'succeeded',
+        doneNodes: 1,
+        nodes: [
+          { id: 'n1', runId: 'run-1', nodeId: 'n1', nodeName: '步骤一', iteration: 0, execSeq: 0, status: 'succeeded', sessionId: 'ns1', inputPrompt: '做一件事' },
+        ],
+        counts: { succeeded: 1, skipped: 0, paused: 0, pending: 0 },
+      }),
       nodeChat: { nodeId: 'n1', name: '步骤一', sessionId: 'ns1' },
     })
-    await flushPromises()
     await flushPromises()
 
     // 提示词已经写成节点会话里的一条普通用户消息，状态条上不再有单独入口。
@@ -196,20 +167,16 @@ describe('WorkflowRunPanel', () => {
   // 状态、进度、轮次、成功/跳过/已暂停/待执行明细只在顶部吸顶条说一次，只读；整条运行级的
   // 操作都在概览页底部 Footer 上（WorkflowRunPanel）。
   it('keeps the progress breakdown in the sticky status bar only', async () => {
-    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
-    mockGetRun.mockResolvedValue({
-      id: 'run-1',
-      sessionId: 's1',
-      status: 'succeeded',
-      totalNodes: 5,
-      doneNodes: 4,
-      skippedNodes: 1,
-      round: 2,
-      nodes: [],
-      counts: { succeeded: 3, skipped: 1, paused: 1, pending: 0 },
+    const wrapper = mountPanel({
+      run: makeRun({
+        status: 'succeeded',
+        totalNodes: 5,
+        doneNodes: 4,
+        skippedNodes: 1,
+        round: 2,
+        counts: { succeeded: 3, skipped: 1, paused: 1, pending: 0 },
+      }),
     })
-    const wrapper = mountPanel({ enabled: true })
-    await flushPromises()
     await flushPromises()
     const bar = wrapper.find('[data-role="workflow-statusbar"]')
     expect(bar.find('.wf-run-breakdown').exists()).toBe(true)
@@ -231,19 +198,7 @@ describe('WorkflowRunPanel', () => {
   // 「待开始」状态已删：初始输入改在点「运行」时的弹窗里填。运行面板不再有
   // 输入卡片，状态条上也没有「怎么开始」的提示。
   it('has no start card and no pending hint any more', async () => {
-    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
-    mockGetRun.mockResolvedValue({
-      id: 'run-1',
-      sessionId: 's1',
-      status: 'running',
-      totalNodes: 2,
-      doneNodes: 0,
-      skippedNodes: 0,
-      round: 0,
-      nodes: [],
-    })
-    const wrapper = mountPanel({ enabled: true })
-    await flushPromises()
+    const wrapper = mountPanel({ run: makeRun({ totalNodes: 2 }) })
     await flushPromises()
     expect(wrapper.find('[data-role="workflow-start-card"]').exists()).toBe(false)
     expect(wrapper.find('[data-action="workflow-run-start"]').exists()).toBe(false)
@@ -251,44 +206,17 @@ describe('WorkflowRunPanel', () => {
     wrapper.unmount()
   })
 
-  // 并行分支同时停在已暂停时有多条 paused：答案要喂回**最新**的那条
-  // （iteration / execSeq 最大），与 ChatPanelContent 的 workflowWaitingRow 同一口径。
-  it('answers the newest paused node when several branches are paused at once', async () => {
-    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
-    mockGetRun.mockResolvedValue({
-      id: 'run-1',
-      sessionId: 's1',
-      status: 'paused',
-      pausedCount: 2,
-      totalNodes: 2,
-      doneNodes: 0,
-      skippedNodes: 0,
-      round: 0,
-      nodes: [
-        { id: 'e1', nodeId: 'n1', nodeName: '甲', iteration: 0, execSeq: 0, status: 'paused', error: 'no_handoff' },
-        { id: 'e2', nodeId: 'n2', nodeName: '乙', iteration: 0, execSeq: 1, status: 'paused', error: '超时' },
-        { id: 'e3', nodeId: 'n3', nodeName: '丙', iteration: 1, execSeq: 0, status: 'succeeded' },
-      ],
-    })
-    const wrapper = mountPanel({ enabled: true })
-    await flushPromises()
-    await flushPromises()
-    expect(wrapper.vm.waitingAnswerTarget()).toEqual({ runId: 'run-1', nodeId: 'n2' })
-    wrapper.unmount()
-  })
-
   // 状态条说明要写清「等你处理谁、为什么」。
   it('shows the paused node name and reason on the status bar', async () => {
-    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
-    mockGetRun.mockResolvedValue({
-      id: 'run-1', sessionId: 's1', status: 'paused', pausedCount: 1,
-      totalNodes: 1, doneNodes: 0, skippedNodes: 0, round: 0,
-      nodes: [
-        { id: 'exec-1', nodeId: 'n1', nodeName: '起草', iteration: 0, execSeq: 0, status: 'paused', error: 'no_handoff' },
-      ],
+    const wrapper = mountPanel({
+      run: makeRun({
+        status: 'paused',
+        pausedCount: 1,
+        nodes: [
+          { id: 'exec-1', nodeId: 'n1', nodeName: '起草', iteration: 0, execSeq: 0, status: 'paused', error: 'no_handoff' },
+        ],
+      }),
     })
-    const wrapper = mountPanel({ enabled: true })
-    await flushPromises()
     await flushPromises()
     const hint = wrapper.find('[data-role="workflow-stage-hint"]')
     expect(hint.exists()).toBe(true)
@@ -301,22 +229,21 @@ describe('WorkflowRunPanel', () => {
   // 同一步的历史 paused 行不能当成「现在在等你」：账本说这一步已经 succeeded，
   // 就不该在状态条写「等你处理：X：…」（那句原因可能还是上次被拒留下的）。
   it('ignores a paused execution row that the ledger already moved past', async () => {
-    mockGetRunBySession.mockResolvedValue({ id: 'run-1' })
-    mockGetRun.mockResolvedValue({
-      id: 'run-1', sessionId: 's1', status: 'paused', pausedCount: 0,
-      totalNodes: 2, doneNodes: 1, skippedNodes: 0, round: 0,
-      nodeStatuses: { n1: 'succeeded', n2: 'pending' },
-      nodes: [
-        { id: 'exec-0', nodeId: 'n1', nodeName: '实施', iteration: 0, execSeq: 0, status: 'paused', error: '这一步不在暂停状态，不能提交交接卡' },
-        { id: 'exec-1', nodeId: 'n1', nodeName: '实施', iteration: 1, execSeq: 0, status: 'succeeded', error: '' },
-      ],
+    const wrapper = mountPanel({
+      run: makeRun({
+        status: 'paused',
+        totalNodes: 2,
+        doneNodes: 1,
+        nodeStatuses: { n1: 'succeeded', n2: 'pending' },
+        nodes: [
+          { id: 'exec-0', nodeId: 'n1', nodeName: '实施', iteration: 0, execSeq: 0, status: 'paused', error: '这一步不在暂停状态，不能提交交接卡' },
+          { id: 'exec-1', nodeId: 'n1', nodeName: '实施', iteration: 1, execSeq: 0, status: 'succeeded', error: '' },
+        ],
+      }),
     })
-    const wrapper = mountPanel({ enabled: true })
-    await flushPromises()
     await flushPromises()
     const hint = wrapper.find('[data-role="workflow-stage-hint"]')
     expect(hint.text()).not.toContain('需要处理')
-    expect(wrapper.vm.waitingAnswerTarget()).toBeNull()
     wrapper.unmount()
   })
 })

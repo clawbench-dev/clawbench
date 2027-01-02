@@ -16,18 +16,30 @@
          wraps the SAME message list, so node speakers render through the ordinary
          pipeline. The run panel hides the composer's job — see the input bar's
          `v-else-if` below — because answers to a workflow go on the cards. -->
+    <!-- 这次运行的只读快照：直接摆在会话界面里（复用工作流编辑画布的快照模式），
+         顶掉运行面板与消息列表；返回回到运行总览。 -->
+    <WorkflowCanvas
+      v-if="workflowSnapshotOpen"
+      class="chat-wf-snapshot"
+      :key="`snap-${workflowSnapshotRunId}`"
+      :workflow-id="workflowSnapshotWorkflowId"
+      :snapshot-run-id="workflowSnapshotRunId"
+      :snapshot-run="workflowRun"
+      @back="closeWorkflowSnapshot"
+      @open-exec="openWorkflowExecution"
+    />
     <WorkflowRunPanel
-      ref="runPanelRef"
+      v-else
       :session-id="identity.currentSessionId.value"
-      :active="props.active"
       :enabled="isWorkflowSession"
+      :run="workflowRun"
+      :run-loading="workflowResolving || workflowRunLoading"
+      :resolve-error="workflowResolveError"
       :node-chat="workflowNode"
-      @refresh-history="onWorkflowRunStatusChanged"
       @open-node="openWorkflowNode"
       @close-node="closeWorkflowNode"
-      @run-change="workflowRun = $event"
       @refresh-run="onWorkflowFooterRefresh"
-      @open-snapshot="onOpenSnapshot"
+      @open-snapshot="openWorkflowSnapshot"
     >
     <ChatMessageList
       ref="messageListRef"
@@ -343,7 +355,7 @@
          左边是会话列表入口，右边是对整条运行的命令（继续 / 暂停 / 中止）和
          最右端的交互式·无人值守开关；流程快照入口在头部 WorkflowStageHeader。 -->
     <WorkflowRunFooter
-      v-if="isWorkflowSession && !isReadOnlySession"
+      v-if="isWorkflowSession && !isReadOnlySession && !workflowSnapshotOpen"
       :run="workflowRun"
       :node-chat="workflowNode"
       :chat-unread-count="store.state.chatUnreadCount"
@@ -356,7 +368,7 @@
          左边会话列表胶囊（窄屏上这就是唯一的会话列表入口），右边是命令
          （继续对话 / 返回任务 / 恢复会话）。输入栏只读时不渲染。 -->
     <ChatReadOnlyFooter
-      v-if="isReadOnlySession"
+      v-if="isReadOnlySession && !workflowSnapshotOpen"
       :mode="readOnlyMode"
       :task-id="identity.currentSessionTask.value?.taskId || 0"
       :can-continue="canContinueFromReadOnly"
@@ -565,10 +577,12 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
  */
 import { resolveWorkflowAskTarget, normalizeAskAnswer } from '@/components/workflow/askRouting'
 import { advanceNodeFollow, filterMessagesForNode, mergeNodeMessages, nodeExecutions, oldestDbMessageId, viewedExecOfRun } from '@/components/workflow/nodeChat'
-import { isWaitingNode } from '@/components/workflow/runStages'
+import { isWaitingNode, waitingAnswerTargetOf } from '@/components/workflow/runStages'
 import { playNodeFollowSlideIn } from '@/components/workflow/nodeFollowMotion'
 import { setWorkflowHandoffTargets } from '@/components/workflow/handoffTargets'
-import { answerQuestion, chatWithNode, stopNode } from '@/components/workflow/api'
+import { setWorkflowSpeakerRuns } from '@/components/workflow/speakers'
+import { useRunPolling } from '@/components/workflow/useRunPolling'
+import { answerQuestion, chatWithNode, getRunBySession, stopNode } from '@/components/workflow/api'
 import { openWorkflowNodeRequest } from '@/components/workflow/nodeRequest'
 import { usePanelBack } from '@/composables/useBackHandler'
 
@@ -578,6 +592,10 @@ const WorkflowRunPanel = defineAsyncComponent(
 // 同属运行会话专用：底部操作栏跟面板一样懒加载，非工作流会话不进首屏包。
 const WorkflowRunFooter = defineAsyncComponent(
   buildAsyncComponentOptions({ loader: () => import('@/components/workflow/WorkflowRunFooter.vue') }),
+)
+// 快照视图复用工作流编辑画布（只读快照模式）；同样是懒加载，别把 Vue Flow 拉进首屏包。
+const WorkflowCanvas = defineAsyncComponent(
+  buildAsyncComponentOptions({ loader: () => import('@/components/workflow/WorkflowCanvas.vue') }),
 )
 import { usePlanProgress } from '@/composables/usePlanProgress'
 import { useChatRender } from '@/composables/useChatRender.ts'
@@ -670,7 +688,7 @@ const props = defineProps({
      *  toggle is emitted back up so App owns the PATCH + roster refresh. */
     groupParallelDefault: { type: Boolean, default: false },
 })
-const emit = defineEmits(['open', 'message', 'task-card-click', 'open-app', 'open-snapshot', 'open-session-search', 'open-group-settings', 'open-agent-config', 'toggle-group-cruise', 'toggle-group-parallel', 'refresh-group-members'])
+const emit = defineEmits(['open', 'message', 'task-card-click', 'open-app', 'open-session-search', 'open-group-settings', 'open-agent-config', 'toggle-group-cruise', 'toggle-group-parallel', 'refresh-group-members'])
 
 // ── Singletons ──
 const identity = useSessionIdentity()
@@ -1006,7 +1024,66 @@ async function destroyArchivedSession() {
   }
 }
 // 当前查看的运行详情与选中的节点会话（为空 = 看整条运行）。
-const workflowRun = ref(null)
+//
+// 运行详情在这里统一持有（按会话查运行 id + useRunPolling 跟着
+// workflow_run_update 事件刷新）：运行面板、节点视图、快照视图都读同一份，
+// 不再各自拉取/订阅。快照视图打开时运行面板被顶掉，这份数据照样在刷新。
+const workflowRunId = ref(null)
+const workflowResolveError = ref(false)
+const workflowResolving = ref(false)
+
+async function resolveWorkflowRun(sessionId) {
+  workflowRunId.value = null
+  workflowResolveError.value = false
+  workflowResolving.value = false
+  if (!isWorkflowSession.value || !sessionId) return
+  workflowResolving.value = true
+  try {
+    const found = await getRunBySession(sessionId)
+    if (identity.currentSessionId.value !== sessionId) return
+    workflowRunId.value = found?.id ?? null
+  } catch (err) {
+    appLog.w(TAG, 'resolve run by session failed', err)
+    if (identity.currentSessionId.value === sessionId) workflowResolveError.value = true
+  } finally {
+    if (identity.currentSessionId.value === sessionId) workflowResolving.value = false
+  }
+}
+
+watch(
+  [() => identity.currentSessionId.value, () => isWorkflowSession.value],
+  ([sid]) => {
+    void resolveWorkflowRun(sid)
+  },
+  { immediate: true },
+)
+
+// 只在面板可见 + 拿到运行 id 时刷新。
+const workflowRunPollingEnabled = computed(() => props.active !== false && !!workflowRunId.value)
+const { run: workflowRun, loading: workflowRunLoading, reload: reloadWorkflowRun } =
+  useRunPolling(workflowRunId, workflowRunPollingEnabled)
+
+// 节点记录交给发言人缓存（消息的 speaker 是节点会话 id，见 speakers.ts）。
+watch(
+  workflowRun,
+  (r) => {
+    if (r && identity.currentSessionId.value) setWorkflowSpeakerRuns(identity.currentSessionId.value, r)
+  },
+  { immediate: true },
+)
+
+// 运行状态一变就让会话列表行刷新进度；等待态与终态还要重放一次消息（刚切过来时
+// 订阅可能还没建好，卡片/节点气泡的 WS 事件会被丢掉）。
+watch(
+  () => [workflowRun.value?.status, workflowRun.value?.pausedCount ?? 0],
+  ([status], prev) => {
+    if (prev && status === prev[0] && (workflowRun.value?.pausedCount ?? 0) === prev[1]) return
+    store.state.sessionListVersion++
+    if (status === 'running') return
+    onWorkflowRunStatusChanged()
+  },
+)
+
 const workflowNode = ref(null)
 
 // ── 节点视图自己的历史（按节点会话拉，不借运行聚合的分页）──
@@ -1425,11 +1502,39 @@ function openWorkflowNodeSession(sessionId) {
   openWorkflowNode({ nodeId: row.nodeId, name: row.nodeName || graphName || row.nodeId, execId: row.id })
 }
 
-/** 查看这次运行冻结的工作流快照：交给宿主切到工作流页签的只读快照页。 */
-function onOpenSnapshot(payload) {
+/**
+ * 这次运行的只读快照：在会话界面里展示（复用工作流编辑画布的快照模式），
+ * 顶掉运行面板与消息列表；返回回到运行总览。运行详情仍是上面那一份。
+ */
+const workflowSnapshotRunId = ref(null)
+const workflowSnapshotWorkflowId = ref('')
+const workflowSnapshotOpen = computed(() => isWorkflowSession.value && !!workflowSnapshotRunId.value)
+
+function openWorkflowSnapshot(payload) {
   if (!payload?.runId) return
-  emit('open-snapshot', payload)
+  workflowSnapshotWorkflowId.value = payload.workflowId || workflowRun.value?.workflowId || ''
+  workflowSnapshotRunId.value = payload.runId
+  workflowNode.value = null
 }
+
+function closeWorkflowSnapshot() {
+  workflowSnapshotRunId.value = null
+  onWorkflowRunStatusChanged()
+}
+
+/** 快照页的节点面板点了某次执行：就在这条运行会话里进那次执行的节点视图。 */
+function openWorkflowExecution(payload) {
+  if (!payload?.nodeId) return
+  workflowSnapshotRunId.value = null
+  openWorkflowNode({ nodeId: payload.nodeId, name: payload.name, execId: payload.execId || '' })
+}
+
+// 快照视图也是下钻页：内滑 / 安卓返回退回运行总览。
+usePanelBack('workflow-snapshot', {
+  active: () => props.keyboardActive,
+  canGoBack: () => workflowSnapshotOpen.value,
+  goBack: () => closeWorkflowSnapshot(),
+})
 
 function closeWorkflowNode() {
   resetNodeFollow()
@@ -1450,6 +1555,7 @@ watch(
   () => identity.currentSessionId.value,
   () => {
     workflowNode.value = null
+    workflowSnapshotRunId.value = null
     workflowRun.value = null
   },
 )
@@ -4088,17 +4194,18 @@ function onWorkflowRunStatusChanged() {
     if (nodeViewActive.value) void loadNodeHistory()
 }
 
-/** 头部命令组点了暂停 / 继续 / 取消：让运行面板立刻重拉一次（不等下一次推送）。 */
+/** 头部命令组点了暂停 / 继续 / 取消：立刻重拉一次运行详情（不等下一次推送）。 */
 function onWorkflowFooterRefresh() {
-    void runPanelRef.value?.reload?.(true)
+    void reloadWorkflowRun(true)
     onWorkflowRunStatusChanged()
 }
 
-const runPanelRef = ref(null)
-
-/** 当前运行在等回答的节点：提问卡片的答案要喂回它（见 handleToolSendMessage）。 */
+/**
+ * 当前运行在等回答的节点：提问卡片的答案要喂回它（见 handleToolSendMessage）。
+ * 口径与 workflowWaitingRow 同一份（runStages.waitingAnswerTargetOf）。
+ */
 function currentWorkflowAnswerTarget() {
-    return runPanelRef.value?.waitingAnswerTarget() ?? null
+    return waitingAnswerTargetOf(workflowRun.value)
 }
 
 /** Handle a tool-triggered message send (a tool renderer's action emits one).
@@ -4730,6 +4837,15 @@ defineExpose({
    same class-level weight, so without the extra type selector which rule
    wins would depend on stylesheet order.
    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
+/* 聊天栏里的运行快照视图：复用工作流画布的整块壳，撑满聊天面板（画布自己
+   管头部 / 画布 / 右侧面板，这里只给它一份可伸缩的高度）。 */
+.chat-wf-snapshot {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .chat-panel-content > div.plan-panel,
 .chat-panel-content > div.team-panel,
 .chat-panel-content > div.member-panel,

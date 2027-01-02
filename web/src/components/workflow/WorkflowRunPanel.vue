@@ -18,7 +18,7 @@
         <span>{{ t('workflow.run.backToOverview') }}</span>
       </button>
       <span class="wf-run-status-text">{{ nodeChat.name }}</span>
-      <span v-if="loading" class="wf-run-meta">· {{ t('common.loading') }}</span>
+      <span v-if="runLoading" class="wf-run-meta">· {{ t('common.loading') }}</span>
     </div>
 
     <!-- 默认视图：节点图全景；点节点后才进入该节点的会话（下面 v-else 的插槽）。 -->
@@ -49,45 +49,43 @@
  * 列表，并通过默认插槽把现有的消息区放进来。节点发言靠 speaker（节点会话
  * id）归属，由 App.vue 注入的 `resolveWorkflowSpeaker` 解析——这里不碰消息渲染。
  *
- * 本组件负责：
+ * 本组件只负责「展示」：运行详情（含按会话查 id 与事件驱动的刷新）由宿主
+ * ChatPanelContent 统一持有（useRunPolling，同一份还喂给聊天栏里的快照视图），
+ * 经 `run` / `runLoading` / `resolveError` 传进来；这里不再自己拉取或订阅。
+ *
+ * 负责：
  *  - 统一头部 WorkflowStageHeader（概览与节点视图共用）：阶段条 + 运行状态 +
  *    整条运行的命令组（继续 / 暂停 / 中止）+ 提示横幅
- *  - 结构视图（RunStructure，静默轮询）
+ *  - 结构视图（RunStructure）
  *
  * 底部条是独立的 WorkflowRunFooter，由宿主挂在 ChatInputBar 之后
- * （整块面板的最底部），运行详情经 `run-change` 交过去；概览页的会话列表
- * 入口也在那里（跟输入栏同一个 SessionListPill 组件）。头部命令组下成功了
- * 经 `refresh-run` 让宿主重拉运行详情与消息。
+ * （整块面板的最底部）。头部命令组下成功了经 `refresh-run` 让宿主重拉运行详情与消息。
  */
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowLeft } from 'lucide-vue-next'
-import { appLog } from '@/utils/appLog'
-import { store } from '@/stores/app'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import RunStructure from './RunStructure.vue'
 import WorkflowStageHeader from './WorkflowStageHeader.vue'
-import { setWorkflowSpeakerRuns } from './speakers'
-import { useRunPolling } from './useRunPolling'
-import { waitingNodes } from './runStages'
-import {
-  getRunBySession,
-  type WorkflowRun,
-} from './api'
+import type { WorkflowRun } from './api'
 
 const props = defineProps<{
   /** 运行会话 id（= 当前会话）。 */
   sessionId: string
-  /** 面板是否可见；不可见时不轮询。 */
-  active?: boolean
   /**
    * 这个会话是不是工作流运行。
    *
    * 消息列表是这里的默认插槽，所以组件必须**始终**渲染（不能在外面 v-if），
    * 否则普通单聊/群聊会连消息一起消失。不是运行会话时只透传插槽，状态条、
-   * 底部提示、轮询全部关掉。
+   * 底部提示全部关掉。
    */
   enabled?: boolean
+  /** 运行详情（宿主 ChatPanelContent 持有并刷新；还没拿到时为空）。 */
+  run?: WorkflowRun | null
+  /** 运行详情正在查 id / 首次拉取（概览页据此显示骨架屏）。 */
+  runLoading?: boolean
+  /** 按会话查运行 id 失败（概览页空态文案）。 */
+  resolveError?: boolean
   /** 当前选中的那次执行（为空表示看整条运行的时序列表）。 */
   nodeChat?: {
     nodeId: string
@@ -99,119 +97,23 @@ const props = defineProps<{
   } | null
 }>()
 
-/**
- * 状态变了让宿主重拉一次消息。
- *
- * 工作流的时间线消息（节点气泡、系统行）由后端写库 + WS 广播；刚
- * `switchSession` 过来的那一小段订阅还没建好，事件会被 hub 以 no_subscribers
- * 丢掉。只靠 WS 的话卡片会「有时出现、有时要切走再切回」；状态变化是一次
- * 可靠的轮询结果，用它兜底重放历史。
- */
 const emit = defineEmits<{
-  'refresh-history': []
   'open-node': [payload: { nodeId: string; name: string; execId?: string }]
   'close-node': []
-  'run-change': [run: WorkflowRun | null]
   /** 头部命令组点了暂停 / 继续 / 取消：让宿主立刻重拉运行详情与消息。 */
   'refresh-run': []
-  /** 头部点了「流程快照」：宿主切到工作流页签的只读快照页。 */
+  /** 头部点了「流程快照」：宿主在聊天栏里展示这次运行的只读快照。 */
   'open-snapshot': [payload: { runId: string; workflowId: string }]
 }>()
 
 const { t } = useI18n()
-const TAG = 'WorkflowRunPanel'
 
-const runId = ref<string | null>(null)
-const resolveError = ref(false)
-/** 正在按会话查运行 id：这段还没进轮询的 loading，概览页也要显示骨架屏。 */
-const resolving = ref(false)
-
-/** 先用 sessionId 换 runId；换到后交给轮询按 runId 拉详情。 */
-async function resolveRun(sessionId: string) {
-  runId.value = null
-  resolveError.value = false
-  resolving.value = false
-  if (!props.enabled || !sessionId) return
-  resolving.value = true
-  try {
-    const found = await getRunBySession(sessionId)
-    runId.value = found?.id ?? null
-  } catch (err) {
-    appLog.w(TAG, 'resolve run by session failed', err)
-    resolveError.value = true
-  } finally {
-    resolving.value = false
-  }
-}
-
-watch(
-  [() => props.sessionId, () => props.enabled],
-  ([sid]) => {
-    void resolveRun(sid)
-  },
-  { immediate: true },
-)
-
-// 轮询只在「面板可见 + 拿到 runId」时跑；结构视图也要它，所以不按视图切换 gate。
-const pollEnabled = computed(() => props.active !== false && !!runId.value)
-const { run, loading, reload } = useRunPolling(runId, pollEnabled)
 /** 概览页首屏：运行详情还没到（查 id 或拉详情）时显示骨架屏，不显示一行文字。 */
-const overviewLoading = computed(() => !run.value && (resolving.value || loading.value))
-
-// 把 run 详情里的节点记录交给发言人缓存：运行会话里所有消息的 speaker 都是
-// 节点会话 id，只有这张表能把它们翻成节点名 + 智能体（见 speakers.ts）。
-watch(
-  run,
-  (r) => {
-    if (r && props.sessionId) setWorkflowSpeakerRuns(props.sessionId, r)
-    emit('run-change', r ?? null)
-  },
-  { immediate: true },
-)
-
-// 运行状态一变就让会话列表行刷新进度。列表只在 store.sessionListVersion
-// 变化时重拉（WS 生命周期事件走的就是这条路），工作流的进度变化没有对应的
-// WS 事件，这里补一个同式的信号，不另起一套事件通道。
-watch(
-  () => [run.value?.status, run.value?.pausedCount ?? 0] as const,
-  ([status], prev) => {
-    // 运行一直是 running、只有节点状态在变时 pausedCount 会变：也要 bump，
-    // 否则会话列表行看不到「1 个已暂停」。
-    if (prev && status === prev[0] && (run.value?.pausedCount ?? 0) === prev[1]) return
-    store.state.sessionListVersion++
-    // running 不重放：那一小段还在实时流里，重拉会把正在输出的气泡换成快照。
-    // 等待态与终态才需要（第一次拿到就已经是等待态也要，这正是「切过来时
-    // 订阅还没建好、卡片事件被丢」的那个窗口）。
-    if (status === 'running') return
-    emit('refresh-history')
-  },
-)
+const overviewLoading = computed(() => !props.run && !!props.runLoading)
 
 function onOpenNode(payload: { nodeId: string; name: string; execId?: string }) {
   emit('open-node', payload)
 }
-
-/**
- * 提问卡片的答案要喂回"正在等回答的那个节点"：组件只知道自己的 run，
- * 对外给出 { runId, nodeId } 即可。不在等待时返回 null（宿主就会走普通发送）。
- *
- * 并行分支同时停在已暂停时有多条 paused 记录：取**最新的一条**
- * （iteration / execSeq 最大），与 ChatPanelContent 的 `workflowWaitingRow`
- * 同一口径——服务端按 started_at 排的第一条可能不是用户正在看的那一步。
- * 哪些节点算「停在等你处理」以账本 nodeStatuses 为准（见 waitingNodes）。
- */
-function waitingAnswerTarget(): { runId: string; nodeId: string } | null {
-  const r = run.value
-  // 停着（paused）或还在跑但有节点停住等你处理（部分暂停 waiting）都能答。
-  // cancelled 不算（已取消不再催你，isWaitingNode 一律 false）。
-  if (!r || !(r.status === 'paused' || r.status === 'running')) return null
-  const waiting = waitingNodes(r)
-    .sort((a, b) => b.iteration - a.iteration || b.execSeq - a.execSeq)[0]
-  if (!waiting) return null
-  return { runId: r.id, nodeId: waiting.nodeId }
-}
-
-defineExpose({ run, reload, waitingAnswerTarget })
 </script>
 
 <style scoped>

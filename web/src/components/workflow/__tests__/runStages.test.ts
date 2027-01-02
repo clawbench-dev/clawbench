@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildRunStages, displayNodeStatus, isWaitingNode, latestExecOf, layerizeGraph } from '@/components/workflow/runStages'
+import { buildRunStages, displayNodeStatus, isWaitingNode, latestExecOf, layerizeGraph, waitingAnswerTargetOf } from '@/components/workflow/runStages'
 import type { NodeStatus, RunNode, WorkflowGraph, WorkflowRun } from '@/components/workflow/api'
 
 function exec(over: Partial<RunNode> & { nodeId: string }): RunNode {
@@ -193,6 +193,23 @@ describe('latestExecOf', () => {
     })
     expect(latestExecOf(r, 'a')?.execSeq).toBe(1)
     expect(latestExecOf(r, 'missing')).toBeUndefined()
+  })
+})
+
+describe('waitingAnswerTargetOf', () => {
+  it('picks the newest waiting execution and only while the run is paused or running', () => {
+    const r = run({
+      status: 'paused',
+      nodes: [
+        exec({ nodeId: 'n1', iteration: 0, execSeq: 0, status: 'paused' }),
+        exec({ nodeId: 'n2', iteration: 0, execSeq: 1, status: 'paused' }),
+        exec({ nodeId: 'n3', iteration: 1, execSeq: 0, status: 'succeeded' }),
+      ],
+    })
+    expect(waitingAnswerTargetOf(r)).toEqual({ runId: 'r1', nodeId: 'n2' })
+    expect(waitingAnswerTargetOf({ ...r, status: 'cancelled' })).toBeNull()
+    expect(waitingAnswerTargetOf({ ...r, status: 'succeeded' })).toBeNull()
+    expect(waitingAnswerTargetOf(null)).toBeNull()
   })
 })
 

@@ -83,6 +83,12 @@ const props = defineProps<{
   workflowId: string
   /** 快照模式：按这次运行冻结的图渲染（只读页），数据来自 GET /api/workflow-runs/{id}。 */
   snapshotRunId?: string
+  /**
+   * 快照模式可选：宿主已经持有的运行详情（聊天栏里的快照视图由 ChatPanelContent
+   * 统一用 useRunPolling 刷新，同一份还喂给运行面板）。传了就用它、不再自己
+   * 拉取也不再自己订阅事件；不传（工作流页签里的快照页）照旧自拉自订。
+   */
+  snapshotRun?: WorkflowRun | null
 }>()
 
 const emit = defineEmits<{
@@ -195,6 +201,12 @@ const snapshotRun = ref<{ startedAt: string; workflowName: string } | null>(null
  * 「执行记录」列表与节点状态都从它来；跟着 workflow_run_update 一起刷新。
  */
 const snapshotRunDetail = ref<WorkflowRun | null>(null)
+/**
+ * 快照页的运行详情由宿主喂（聊天栏里的快照视图）：传了 snapshotRun 这个 prop
+ * 就是宿主托管——哪怕暂时是 null（还没拉到），也不自己拉、自己订阅。
+ */
+const hostManaged = computed(() => snapshotMode.value && props.snapshotRun !== undefined)
+const hostSnapshotRun = computed(() => (snapshotMode.value ? (props.snapshotRun ?? null) : null))
 
 /**
  * 快照页的节点状态：来自**打开这次快照的那条运行**（props.snapshotRunId）的
@@ -212,6 +224,20 @@ function applyRunStatuses(run: WorkflowRun | null | undefined) {
     if (s) data.runStatus = s
     else delete data.runStatus
   }
+}
+
+/** 宿主托管的运行详情：还没到时等它到（宿主拿到后会触发 watcher 落状态）。 */
+function waitForHostSnapshotRun(): Promise<WorkflowRun | null> {
+  if (hostSnapshotRun.value) return Promise.resolve(hostSnapshotRun.value)
+  return new Promise((resolve) => {
+    const stop = watch(hostSnapshotRun, (run) => {
+      if (!run) return
+      stop()
+      resolve(run)
+    })
+    // 快照页卸载时别让等待挂住。
+    onBeforeUnmount(() => { stop(); resolve(null) })
+  })
 }
 
 /** 重拉这条快照的运行状态（事件触发 / 重连补刷）。 */
@@ -237,6 +263,8 @@ async function refreshSnapshotRun() {
 // 一次状态跃迁可能连发几条事件，防抖合并成一次请求。
 const offRunUpdates = useWorkflowRunUpdates((update) => {
   if (!snapshotMode.value || !props.snapshotRunId) return
+  // 宿主已经持有这条运行的详情（聊天栏里的快照视图）：刷新由宿主做，这里不自拉。
+  if (hostManaged.value) return
   if (update && update.run_id && update.run_id !== props.snapshotRunId) return
   clearTimeout(snapshotRefreshTimer)
   snapshotRefreshTimer = window.setTimeout(() => {
@@ -244,6 +272,17 @@ const offRunUpdates = useWorkflowRunUpdates((update) => {
     void refreshSnapshotRun()
   }, 150)
 })
+// 宿主喂进来的运行详情变了（状态事件触发的刷新）：节点状态与执行记录跟着更新。
+watch(
+  hostSnapshotRun,
+  (run) => {
+    if (!snapshotMode.value || !run) return
+    snapshotRunDetail.value = run
+    snapshotRun.value = { startedAt: run.startedAt || '', workflowName: run.workflowName || '' }
+    applyRunStatuses(run)
+  },
+)
+
 /** 编辑相关的锁定：来自应用的流程、以及快照页，都只读。 */
 const locked = computed(() => appOwned.value || snapshotMode.value)
 /** 「历史快照」侧边面板（只在编辑页有）。 */
@@ -403,7 +442,15 @@ async function load() {
     let runStatuses: WorkflowRun | undefined
     if (snapshotMode.value) {
       // 快照页：图的来源就是那次运行冻结的快照（流程后来删了也还能看）。
-      const run = await getRun(props.snapshotRunId || '')
+      // 宿主喂了运行详情就用它（不自拉）；否则按运行 id 拉一次。
+      const run = hostManaged.value
+        ? await waitForHostSnapshotRun()
+        : await getRun(props.snapshotRunId || '')
+      if (!run) {
+        // 宿主托管但运行详情一直没来：显示加载失败（宿主那边有自己的加载/失败态）。
+        loadError.value = true
+        return
+      }
       graph = run.graph ?? { version: 1, nodes: [], edges: [] }
       name.value = run.workflowName || t('workflow.snapshot.title')
       snapshotRun.value = { startedAt: run.startedAt || '', workflowName: run.workflowName || '' }
