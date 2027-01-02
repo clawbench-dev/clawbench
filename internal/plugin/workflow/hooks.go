@@ -31,6 +31,8 @@ func registerSchedulerHook() {
 	service.SetWorkflowHandoffHook(SubmitHandoff)
 	// 定时投给某条节点会话的消息：到点那次执行还在就送进去，否则取消。
 	service.SetWorkflowNodeSessionChatHook(deliverScheduledToNodeSession)
+	// 定时任务绑定流程前问一句「这条流程现在能不能跑」（半成品不允许绑）。
+	service.SetWorkflowRunnableHook(WorkflowUnrunnableReason)
 }
 
 // deliverScheduledToNodeSession 把一条定时消息送进它所属的节点会话。

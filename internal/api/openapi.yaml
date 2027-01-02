@@ -16432,13 +16432,14 @@ paths:
       summary: 保存整张图
       operationId: workflowsSave
       description: |
-        保存前跑结构校验（入口、可达、边、回边、规模、未知字段）。
-        配置缺失（智能体被删、模型不可用）不拦保存，由运行前检查拦。
+        保存不拦结构 / 配置问题（半成品也能存）：未知字段、流程名为空仍 400。
+        保存响应带 issues（这条流程还不能运行的全部问题），空数组 = 能跑。
+        运行（POST /run）与定时任务绑定会拦下 issues 非空的流程。
       responses:
         "200":
-          description: 保存成功
+          description: 保存成功（issues 非空表示半成品，还不能运行）
         "400":
-          description: 图不合法，details 带节点/边 id
+          description: 请求不合法（名称为空 / 未知字段 / 作用域非法）
     patch:
       tags: [Workflows]
       summary: 局部更新（改名 / 改描述 / 改作用域 / 带图时保存图）

@@ -159,6 +159,33 @@ describe('WorkflowList', () => {
     expect(wrapper.emitted('open')).toEqual([['wf-1']])
   })
 
+  it('shows a pending badge on incomplete flows with the first issues in its title', async () => {
+    mockListWorkflows.mockResolvedValue([
+      summary(),
+      summary({
+        id: 'wf-half',
+        name: 'Half flow',
+        issues: [
+          { nodeId: 'n1', message: '节点「执行」还没有选择专家', kind: 'config' },
+          { message: '至少需要一个入口节点', kind: 'structure' },
+        ],
+      }),
+    ])
+    const wrapper = mountList()
+    await flushPromises()
+
+    const cards = wrapper.findAll('.workflow-card')
+    // 完整的流程没有徽标。
+    expect(cards[0].find('[data-role="workflow-pending-badge"]').exists()).toBe(false)
+    const badge = cards[1].find('[data-role="workflow-pending-badge"]')
+    expect(badge.exists()).toBe(true)
+    expect(badge.text()).toContain('workflow.list.pending')
+    const title = badge.attributes('title') || ''
+    expect(title).toContain('workflow.list.pendingHint')
+    expect(title).toContain('还没有选择专家')
+    expect(title).toContain('至少需要一个入口节点')
+  })
+
   it('shows the empty state and creates a workflow from a template', async () => {
     mockListWorkflows.mockResolvedValue([])
     mockCreateWorkflow.mockResolvedValue(summary({ id: 'wf-new', name: 'New flow' }))

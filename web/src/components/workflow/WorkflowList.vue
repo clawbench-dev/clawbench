@@ -90,6 +90,13 @@
           <div class="workflow-card-top">
             <span class="workflow-card-icon" aria-hidden="true"><Network :size="15" /></span>
             <span class="workflow-card-name" :title="wf.name">{{ wf.name }}</span>
+            <!-- 半成品：流程能保存，但还有待处理问题、不能运行。点卡片进画布看清单。 -->
+            <span
+              v-if="(wf.issues?.length ?? 0) > 0"
+              class="wf-pending-badge"
+              data-role="workflow-pending-badge"
+              :title="pendingHint(wf)"
+            >{{ t('workflow.list.pending', { n: wf.issues?.length ?? 0 }) }}</span>
             <span v-if="wf.sourceApp" class="wf-app-badge" :title="t('workflow.list.fromAppHint')">{{ t('workflow.list.fromApp') }}</span>
             <ScopeBadge
               v-else
@@ -315,6 +322,12 @@ const { serverConfig } = useSettingsConfig()
 
 /** Agent ids → display names (all, for the stack tooltip). Unknown ids show the raw id. */
 const agentNames = (wf: WorkflowSummary): string[] => wf.agents.map((id) => (getAgent(id) ? getAgentName(id) : id))
+
+/** 卡片上「待处理 N」徽标的悬停说明：列出前三条原因。 */
+function pendingHint(wf: WorkflowSummary): string {
+  const list = (wf.issues ?? []).slice(0, 3).map((i) => `· ${i.message}`)
+  return [t('workflow.list.pendingHint'), ...list].join('\n')
+}
 
 /** 卡片上的智能体图标堆叠：和群聊成员一样重用 AvatarStack（最多 4 个，多余的并进 +N）。 */
 const agentStackMembers = (wf: WorkflowSummary): StackMember[] =>
@@ -621,6 +634,19 @@ defineExpose({ reload: load })
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 「待处理 N」：流程能保存、但不能运行（结构 / 配置 / 变量引用还有问题）。 */
+.wf-pending-badge {
+  flex: none;
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  color: var(--color-warning, #e08a00);
+  background: color-mix(in srgb, var(--color-warning, #e08a00) 14%, transparent);
+  border-radius: var(--radius-full, 999px);
+  padding: 1px calc(7 * var(--dp));
+  white-space: nowrap;
+  cursor: help;
 }
 
 /* 描述最多两行：卡片高度靠它拉开层次，但不能被长描述撑开。 */

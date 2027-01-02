@@ -135,8 +135,8 @@ func CreateRun(p StartParams) (*Run, error) {
 		p.Trigger = TriggerManual
 	}
 
-	// 运行前校验：结构 + 配置缺失。
-	if issues := checkGraphConfig(wf.Graph); len(issues) > 0 {
+	// 运行前校验：结构 + 配置缺失 + 变量引用。
+	if issues := checkWorkflow(wf.Graph); len(issues) > 0 {
 		return nil, errInvalidGraph(issues...)
 	}
 
@@ -1619,25 +1619,60 @@ func modelAvailableForAgent(agentID string, agent *model.Agent, modelID string) 
 // checkGraphConfig 校验「运行前」的配置缺失（规格 8.7）。
 func checkGraphConfig(g Graph) []Issue {
 	var issues []Issue
+	add := func(nodeID, format string, args ...any) {
+		issues = append(issues, Issue{NodeID: nodeID, Kind: IssueKindConfig, Message: fmt.Sprintf(format, args...)})
+	}
 	for _, n := range g.Nodes {
 		switch n.Type {
 		case NodeTypeAgent:
 			if strings.TrimSpace(n.AgentID) == "" {
-				issues = append(issues, Issue{NodeID: n.ID, Message: fmt.Sprintf("节点「%s」还没有选择专家", n.Name)})
+				add(n.ID, "节点「%s」还没有选择专家", n.Name)
 			}
 			if strings.TrimSpace(n.Prompt) == "" {
-				issues = append(issues, Issue{NodeID: n.ID, Message: fmt.Sprintf("节点「%s」的提示词是空的", n.Name)})
+				add(n.ID, "节点「%s」的提示词是空的", n.Name)
 			}
 			if agent := model.GetAgent(n.AgentID); n.AgentID != "" && model.AgentSetLoaded() && agent == nil {
-				issues = append(issues, Issue{NodeID: n.ID, Message: "专家不存在：" + n.AgentID})
+				add(n.ID, "专家不存在：%s", n.AgentID)
 			} else if agent != nil && n.Model != "" && !modelAvailableForAgent(n.AgentID, agent, n.Model) {
-				issues = append(issues, Issue{NodeID: n.ID, Message: "模型不在该专家的可用列表里：" + n.Model})
+				add(n.ID, "模型不在该专家的可用列表里：%s", n.Model)
 			}
 		default:
 			// 老图里可能还留着已删除的节点类型（如 script）：运行前就拦住，
 			// 给一句可读的原因，别让它跑到执行时才报「专家不存在：」。
-			issues = append(issues, Issue{NodeID: n.ID, Message: fmt.Sprintf("未知的节点类型：%q", n.Type)})
+			add(n.ID, "未知的节点类型：%q", n.Type)
 		}
 	}
 	return issues
+}
+
+// checkWorkflow 是「这条流程能不能运行」的唯一判定：结构 + 配置缺失 + 变量引用。
+//
+// 保存不再拦这些问题（半成品也能存），所有入口都以这份清单为准：列表/详情的
+// issues、GET /{id}/check、CreateRun（手动运行与定时触发）。
+func checkWorkflow(g Graph) []Issue {
+	issues := validateGraph(g)
+	for i := range issues {
+		if issues[i].Kind == "" {
+			issues[i].Kind = IssueKindStructure
+		}
+	}
+	issues = append(issues, checkGraphConfig(g)...)
+	issues = append(issues, checkGraphVariables(g)...)
+	return issues
+}
+
+// WorkflowUnrunnableReason 报告一条流程当前能不能运行：空串 = 能跑，非空是
+// 第一条待处理问题（给用户看）。定时任务绑定流程前靠它拒绝半成品。
+func WorkflowUnrunnableReason(workflowID string) string {
+	if !dbReady() {
+		return ""
+	}
+	wf, err := getWorkflow(workflowID)
+	if err != nil || wf == nil {
+		return ""
+	}
+	if issues := checkWorkflow(wf.Graph); len(issues) > 0 {
+		return issues[0].Message
+	}
+	return ""
 }

@@ -24,7 +24,7 @@ import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
 import '@vue-flow/minimap/dist/style.css'
-import { ArrowLeft, History, ListChecks, Map as MapIcon, Pencil, Play, Plus, RefreshCw, Save, Settings, SlidersHorizontal, Wand2, X } from 'lucide-vue-next'
+import { AlertTriangle, ArrowLeft, History, ListChecks, Map as MapIcon, Pencil, Play, Plus, RefreshCw, Save, Settings, SlidersHorizontal, Wand2, X } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
 import SplitDivider from '@/components/common/SplitDivider.vue'
@@ -875,7 +875,9 @@ async function save(): Promise<boolean> {
     workflowUsesInput.value = detail?.usesInput === true
     savedGraphSnapshot = saveableSnapshot()
     dirty.value = false
-    await refreshIssues()
+    // 保存成功也可能带着问题（半成品能存）：以服务端返回的权威清单为准。
+    issues.value = detail?.issues ?? []
+    applyIssueMarks(issues.value)
     return true
   } catch (err) {
     const list = issuesFromError(err)
@@ -910,6 +912,14 @@ async function startRunNow() {
     return
   }
   if (dirty.value && !(await save())) return
+  // 保存后才拿到权威清单（本地检查漏了悬空边、变量引用这类问题）：
+  // 半成品照样存下来了，但运行前要拦。
+  if (!canRun.value) {
+    issuesOpen.value = true
+    await nextTick()
+    positionIssuePanel()
+    return
+  }
   const input = await askWorkflowRunInput(workflowUsesInput.value)
   if (input === null) return
   starting.value = true
@@ -1154,6 +1164,18 @@ defineExpose({ requestBack, confirmLeave })
     </div>
 
     <div v-else class="wf-canvas-body" ref="bodyEl">
+      <!-- 半成品横幅：这条流程能保存、但不能运行。点它展开完整的问题清单。 -->
+      <button
+        v-if="!snapshotMode && issueCount > 0"
+        type="button"
+        class="wf-pending-banner"
+        data-action="workflow-pending-banner"
+        @click="toggleIssues"
+      >
+        <AlertTriangle :size="14" />
+        <span class="wf-pending-banner-text">{{ t('workflow.canvas.pendingBanner', { n: issueCount }) }} · {{ blockingIssues[0]?.message }}</span>
+        <span class="wf-pending-banner-link">{{ t('workflow.check.title') }}</span>
+      </button>
       <WorkflowSnapshotPanel
         v-if="showSnapshots && !snapshotMode"
         :workflow-id="workflowId"
@@ -1519,6 +1541,45 @@ defineExpose({ requestBack, confirmLeave })
   min-height: 0;
   display: flex;
   position: relative;
+}
+
+/* 半成品横幅：贴在画布顶部居中，浮在画布之上，不挤占画布宽度。 */
+.wf-pending-banner {
+  position: absolute;
+  top: var(--space-2);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--dp));
+  max-width: calc(100% - 2 * var(--space-4));
+  padding: calc(5 * var(--dp)) var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--color-warning, #e08a00) 45%, var(--border-color));
+  border-radius: var(--radius-full, 999px);
+  background: color-mix(in srgb, var(--color-warning, #e08a00) 12%, var(--bg-secondary));
+  color: var(--text-primary);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+}
+
+.wf-pending-banner > svg {
+  flex: none;
+  color: var(--color-warning, #e08a00);
+}
+
+.wf-pending-banner-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wf-pending-banner-link {
+  flex: none;
+  color: var(--color-warning, #e08a00);
+  text-decoration: underline;
 }
 
 .wf-vueflow-host {

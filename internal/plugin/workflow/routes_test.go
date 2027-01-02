@@ -213,12 +213,21 @@ func TestRoutes_WorkflowValidationErrorShape(t *testing.T) {
 	r := newRouter()
 	MountWorkflowRoutes(r.mount())
 
-	// 缺入口的环图：400 + details 带 nodeId。
+	// 缺入口的环图：保存成功（半成品），但详情里的 issues 列全问题。
 	bad := Graph{Version: 1, Nodes: []Node{node("a"), node("b")}}
 	bad.Edges = []Edge{edge("e1", "a", "b"), edge("e2", "b", "a")}
 	w := r.serve(t, newReq(t, http.MethodPost, "/api/workflows", project, map[string]any{
 		"name": "环", "graph": bad.normalized(),
 	}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var saved workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &saved))
+	require.NotEmpty(t, saved.Issues)
+	require.Contains(t, msgs(saved.Issues), "入口节点")
+	require.Equal(t, IssueKindStructure, saved.Issues[0].Kind)
+
+	// 这份流程不能运行：运行接口 400 + details 带问题清单。
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows/"+saved.ID+"/run", project, map[string]any{}))
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	var body struct {
 		Error   string  `json:"error"`

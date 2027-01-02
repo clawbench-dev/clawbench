@@ -424,7 +424,16 @@ type Issue struct {
 	NodeID  string `json:"nodeId,omitempty"`
 	EdgeID  string `json:"edgeId,omitempty"`
 	Message string `json:"message"`
+	// Kind 是问题分类：structure（图结构不对）/ config（配置缺失、变量引用取不到）。
+	// 界面按它分徽标；不填按 structure 显示。
+	Kind string `json:"kind,omitempty"`
 }
+
+// Issue.Kind 的两种取值（与前端 CheckIssue.kind 同一套）。
+const (
+	IssueKindStructure = "structure"
+	IssueKindConfig    = "config"
+)
 
 // GraphError 是带定位信息的错误（校验失败、没有命中出边、循环超限等）。
 // Error() 只返回第一条问题的描述，details 由 HTTP 层展开。

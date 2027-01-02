@@ -56,7 +56,7 @@ describe('WorkflowList search wiring', () => {
 
   it('filters the cards with filterWorkflows and renders a no-match empty state', () => {
     expect(sfc).toContain("import { filterWorkflows } from './filterWorkflows'")
-    expect(sfc).toContain('const filtered = computed(() => filterWorkflows(items.value, query.value))')
+    expect(sfc).toContain('const matched = filterWorkflows(items.value, query.value)')
     expect(sfc).toContain('v-for="wf in filtered"')
     expect(sfc).toContain("t('workflow.list.searchNoMatch')")
   })

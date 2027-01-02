@@ -73,26 +73,28 @@ type rawRunBrief struct {
 }
 
 type rawWorkflowSummary struct {
-	ID          string       `json:"id"`
-	Name        string       `json:"name"`
-	Description string       `json:"description"`
-	NodeCount   int          `json:"nodeCount"`
-	EdgeCount   int          `json:"edgeCount"`
-	Agents      []string     `json:"agents"`
-	LastRun     *rawRunBrief `json:"lastRun"`
-	CreatedAt   string       `json:"createdAt"`
-	UpdatedAt   string       `json:"updatedAt"`
+	ID          string             `json:"id"`
+	Name        string             `json:"name"`
+	Description string             `json:"description"`
+	NodeCount   int                `json:"nodeCount"`
+	EdgeCount   int                `json:"edgeCount"`
+	Agents      []string           `json:"agents"`
+	LastRun     *rawRunBrief       `json:"lastRun"`
+	Issues      []rawWorkflowIssue `json:"issues"`
+	CreatedAt   string             `json:"createdAt"`
+	UpdatedAt   string             `json:"updatedAt"`
 }
 
 type rawWorkflowDetail struct {
-	ID          string          `json:"id"`
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Graph       json.RawMessage `json:"graph"`
-	NodeCount   int             `json:"nodeCount"`
-	Agents      []string        `json:"agents"`
-	CreatedAt   string          `json:"createdAt"`
-	UpdatedAt   string          `json:"updatedAt"`
+	ID          string             `json:"id"`
+	Name        string             `json:"name"`
+	Description string             `json:"description"`
+	Graph       json.RawMessage    `json:"graph"`
+	NodeCount   int                `json:"nodeCount"`
+	Agents      []string           `json:"agents"`
+	Issues      []rawWorkflowIssue `json:"issues"`
+	CreatedAt   string             `json:"createdAt"`
+	UpdatedAt   string             `json:"updatedAt"`
 }
 
 type rawWorkflowIssue struct {
@@ -111,25 +113,29 @@ type workflowRunOut struct {
 }
 
 type workflowSummaryOut struct {
-	ID          string          `json:"id"`
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	NodeCount   int             `json:"node_count"`
-	EdgeCount   int             `json:"edge_count"`
-	Agents      []string        `json:"agents,omitempty"`
-	LastRun     *workflowRunOut `json:"last_run,omitempty"`
-	UpdatedAt   string          `json:"updated_at,omitempty"`
+	ID          string             `json:"id"`
+	Name        string             `json:"name"`
+	Description string             `json:"description,omitempty"`
+	NodeCount   int                `json:"node_count"`
+	EdgeCount   int                `json:"edge_count"`
+	Agents      []string           `json:"agents,omitempty"`
+	LastRun     *workflowRunOut    `json:"last_run,omitempty"`
+	Runnable    bool               `json:"runnable"`
+	Issues      []workflowIssueOut `json:"issues,omitempty"`
+	UpdatedAt   string             `json:"updated_at,omitempty"`
 }
 
 type workflowDetailOut struct {
-	ID          string          `json:"id"`
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	Graph       json.RawMessage `json:"graph"`
-	NodeCount   int             `json:"node_count"`
-	Agents      []string        `json:"agents,omitempty"`
-	CreatedAt   string          `json:"created_at,omitempty"`
-	UpdatedAt   string          `json:"updated_at,omitempty"`
+	ID          string             `json:"id"`
+	Name        string             `json:"name"`
+	Description string             `json:"description,omitempty"`
+	Graph       json.RawMessage    `json:"graph"`
+	NodeCount   int                `json:"node_count"`
+	Agents      []string           `json:"agents,omitempty"`
+	Runnable    bool               `json:"runnable"`
+	Issues      []workflowIssueOut `json:"issues,omitempty"`
+	CreatedAt   string             `json:"created_at,omitempty"`
+	UpdatedAt   string             `json:"updated_at,omitempty"`
 }
 
 type workflowIssueOut struct {
@@ -143,7 +149,9 @@ func toWorkflowSummaryOut(s rawWorkflowSummary) workflowSummaryOut {
 		ID: s.ID, Name: s.Name, Description: s.Description,
 		NodeCount: s.NodeCount, EdgeCount: s.EdgeCount,
 		Agents: s.Agents, UpdatedAt: s.UpdatedAt,
+		Runnable: len(s.Issues) == 0,
 	}
+	out.Issues = toWorkflowIssuesOut(s.Issues)
 	if s.LastRun != nil {
 		out.LastRun = &workflowRunOut{
 			Status: s.LastRun.Status, DoneNodes: s.LastRun.DoneNodes,
@@ -154,7 +162,24 @@ func toWorkflowSummaryOut(s rawWorkflowSummary) workflowSummaryOut {
 }
 
 func toWorkflowDetailOut(d rawWorkflowDetail) workflowDetailOut {
-	return workflowDetailOut(d)
+	out := workflowDetailOut{
+		ID: d.ID, Name: d.Name, Description: d.Description, Graph: d.Graph,
+		NodeCount: d.NodeCount, Agents: d.Agents, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
+		Runnable: len(d.Issues) == 0,
+	}
+	out.Issues = toWorkflowIssuesOut(d.Issues)
+	return out
+}
+
+func toWorkflowIssuesOut(in []rawWorkflowIssue) []workflowIssueOut {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]workflowIssueOut, 0, len(in))
+	for _, is := range in {
+		out = append(out, workflowIssueOut(is))
+	}
+	return out
 }
 
 // workflowIDPath 拼 /api/workflows/{id}。
@@ -305,7 +330,8 @@ func registerCreateWorkflow(srv *mcp.Server, gw *Gateway) {
 			"edges 的 from/to 必须是节点 id；指向上游的边就是循环（maxLoops 上限）。" +
 			"坐标可以不填，工具会按层次自动摆好。" +
 			"提示词里可用 {{input}}（本次输入）、{{prev}}（上一步的交接内容）、{{step:节点id}}（指定节点的交接内容）、{{now}}（当前时间）、{{round}}（这个节点第几轮）、{{trigger}}（手动/定时触发）、{{project.path}}（运行所属项目的目录）。节点之间的交接靠 AI 写在回复末尾的 handoff 交接卡（含交接内容与走向），交接卡的说明与示例由引擎自动追加，提示词里不用写。" +
-			"交互模式下节点可以提问、会停下来等用户回答；节点开了 confirmBeforeHandoff 的，AI 写出交接卡后会停下来等用户点「提交到下一步」。无人值守时不问。创建后用 check_workflow 确认没有配置缺失。",
+			"交互模式下节点可以提问、会停下来等用户回答；节点开了 confirmBeforeHandoff 的，AI 写出交接卡后会停下来等用户点「提交到下一步」。无人值守时不问。" +
+			"半成品图也能保存（没入口、没选专家、提示词为空等都存得下），但返回里的 runnable=false + issues 会列出还差什么，按它补齐后再交付。",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args createWorkflowArgs) (*mcp.CallToolResult, any, error) {
 		if strings.TrimSpace(args.Name) == "" {
 			return nil, nil, fmt.Errorf("流程名不能为空")
@@ -342,7 +368,7 @@ func registerUpdateWorkflow(srv *mcp.Server, gw *Gateway) {
 		Name: "update_workflow",
 		Description: "修改工作流的名称、说明或图（只传要改的字段）。" +
 			"graph 是**整张替换**不是增量：先用 get_workflow 读原图，在返回的图上改完再整体传回来；只传一个节点会把其它节点删掉。" +
-			"改完用 check_workflow 复查。删除工作流用 delete_workflow，不在这里。",
+			"返回里的 runnable / issues 会告诉你这条流程还差什么才能跑（半成品也能保存）。删除工作流用 delete_workflow，不在这里。",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args updateWorkflowArgs) (*mcp.CallToolResult, any, error) {
 		path, err := workflowIDPath(args.ID)
 		if err != nil {

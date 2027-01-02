@@ -207,6 +207,8 @@ export interface WorkflowSummary {
   sourceKey?: string
   /** 作用域：project（项目，只属于当前项目，默认）或 global（所有项目可见）。 */
   scope: WorkflowScope
+  /** 「还不能运行」的完整清单（结构 + 配置 + 变量引用）；空 = 能跑。 */
+  issues?: CheckIssue[]
   updatedAt: string
 }
 
@@ -283,6 +285,7 @@ function summarize(detail: Record<string, unknown>): WorkflowSummary {
     sourceApp: typeof detail.sourceApp === 'string' && detail.sourceApp ? detail.sourceApp : undefined,
     sourceKey: typeof detail.sourceKey === 'string' && detail.sourceKey ? detail.sourceKey : undefined,
     scope: detail.scope === 'global' ? 'global' : 'project',
+    issues: Array.isArray(detail.issues) ? (detail.issues as CheckIssue[]) : [],
     updatedAt: String(detail.updatedAt ?? ''),
   }
 }

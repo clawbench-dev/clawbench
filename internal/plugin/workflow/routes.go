@@ -67,9 +67,12 @@ type workflowSummary struct {
 	SourceApp string `json:"sourceApp,omitempty"`
 	SourceKey string `json:"sourceKey,omitempty"`
 	// Scope 是作用域：project（只属于当前项目，默认）或 global（所有项目可见）。
-	Scope     string `json:"scope"`
-	CreatedAt string `json:"createdAt"`
-	UpdatedAt string `json:"updatedAt"`
+	Scope string `json:"scope"`
+	// Issues 是「这条流程还不能运行」的完整清单（结构 + 配置 + 变量引用）。
+	// 空数组 = 能跑；半成品流程能保存，但带着非空的 issues。
+	Issues    []Issue `json:"issues"`
+	CreatedAt string  `json:"createdAt"`
+	UpdatedAt string  `json:"updatedAt"`
 }
 
 // graphPreview 是列表卡片的形状图：按「第几层」把节点压成一组小方块，
@@ -135,9 +138,11 @@ type workflowDetail struct {
 	SourceApp string `json:"sourceApp,omitempty"`
 	SourceKey string `json:"sourceKey,omitempty"`
 	// Scope 是作用域：project（只属于当前项目，默认）或 global（所有项目可见）。
-	Scope     string `json:"scope"`
-	CreatedAt string `json:"createdAt"`
-	UpdatedAt string `json:"updatedAt"`
+	Scope string `json:"scope"`
+	// Issues 同列表行：非空表示这条流程还不能运行。
+	Issues    []Issue `json:"issues"`
+	CreatedAt string  `json:"createdAt"`
+	UpdatedAt string  `json:"updatedAt"`
 }
 
 // runSummary 是运行列表行。
@@ -242,6 +247,7 @@ func listWorkflowSummaries(w http.ResponseWriter, r *http.Request, project strin
 			UsesInput: graphUsesInput(wf.Graph),
 			SourceApp: wf.SourceApp, SourceKey: wf.SourceKey,
 			Scope:     wf.Scope(),
+			Issues:    checkWorkflow(wf.Graph),
 			CreatedAt: wf.CreatedAt, UpdatedAt: wf.UpdatedAt,
 		}
 		if rb, ok := lastRuns[wf.ID]; ok {
@@ -275,10 +281,6 @@ func createWorkflowRoute(w http.ResponseWriter, r *http.Request, project string)
 		return
 	}
 	g := in.Graph.normalized()
-	if issues := validateGraph(g); len(issues) > 0 {
-		writeWorkflowError(w, r, errInvalidGraph(issues...))
-		return
-	}
 	applyAutoLayoutIfBlank(&g)
 	projectID, err := store.ProjectIDForPath(project)
 	if err != nil {
@@ -361,7 +363,7 @@ func handleWorkflowSub(w http.ResponseWriter, r *http.Request, project string, w
 			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
 			return
 		}
-		issues := append(validateGraph(wf.Graph), checkGraphConfig(wf.Graph)...)
+		issues := checkWorkflow(wf.Graph)
 		runnable := len(issues) == 0
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"issues": issues, "runnable": runnable})
 	case "snapshots":
@@ -436,10 +438,6 @@ func updateWorkflowRoute(w http.ResponseWriter, r *http.Request, project string,
 	}
 	if in.Graph != nil {
 		g = in.Graph.normalized()
-		if issues := validateGraph(g); len(issues) > 0 {
-			writeWorkflowError(w, r, errInvalidGraph(issues...))
-			return
-		}
 		applyAutoLayoutIfBlank(&g)
 	} else if replaceGraph {
 		// PUT 是整体替换：没带图就保留原图（前端 PUT 总是带图，这里只是宽容）。
@@ -523,6 +521,7 @@ func toWorkflowDetail(wf *Workflow) workflowDetail {
 		UsesInput: graphUsesInput(wf.Graph),
 		SourceApp: wf.SourceApp, SourceKey: wf.SourceKey,
 		Scope:     wf.Scope(),
+		Issues:    checkWorkflow(wf.Graph),
 		CreatedAt: wf.CreatedAt, UpdatedAt: wf.UpdatedAt,
 	}
 }

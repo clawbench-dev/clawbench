@@ -2975,6 +2975,16 @@ func SetWorkflowNodeSessionChatHook(fn func(sessionID, content string, files []m
 	WorkflowNodeSessionChatHook = fn
 }
 
+// WorkflowRunnableHook 报告一条流程当前能不能运行：空串 = 能跑，非空是第一条
+// 待处理问题（给用户看）。半成品流程能保存，但定时任务不允许绑定它。
+// 判定逻辑只在 workflow 插件里（checkWorkflow），这里只留一条窄钩子。
+var WorkflowRunnableHook func(workflowID string) string
+
+// SetWorkflowRunnableHook installs the hook from the workflow plugin's init().
+func SetWorkflowRunnableHook(fn func(workflowID string) string) {
+	WorkflowRunnableHook = fn
+}
+
 // HasActiveWorkflowRun reports whether this task already has an unfinished
 // workflow run. taskRunning is an in-memory flag released when executeTask
 // returns, and a workflow trigger returns as soon as the run is created, so the

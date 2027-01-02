@@ -84,7 +84,11 @@ func TestRoutes_ValidationAndMethods(t *testing.T) {
 	w = r.serve(t, newReq(t, http.MethodPut, "/api/workflows/"+created.ID, project, map[string]any{
 		"name": "坏图", "graph": badStruct,
 	}))
-	require.Equal(t, http.StatusBadRequest, w.Code)
+	// 结构错误也能保存（半成品），但响应里 issues 非空。
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var savedBad workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &savedBad))
+	require.NotEmpty(t, savedBad.Issues, "悬空边的图保存后应带 issues")
 	w = r.serve(t, newReq(t, http.MethodPatch, "/api/workflows/"+created.ID, project, map[string]any{"description": "新描述"}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var updated workflowDetail
