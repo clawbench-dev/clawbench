@@ -340,4 +340,100 @@ describe('NodeInspector', () => {
     expect(empty.find('[data-role="workflow-node-executions"]').text()).toContain('workflow.node.noExecutions')
     expect(empty.findAll('.wf-exec-card')).toHaveLength(0)
   })
+  // 已取消运行里残留的 paused 行按「已取消」显示，并清掉重复的「已取消」原因行
+  //（与概览时间轴同一口径：nodeChat.nodeExecutionView）。
+  it('shows a paused row of a cancelled run as cancelled and drops the duplicate reason', () => {
+    const node = { id: 'n1', type: 'agent', name: '步骤一', x: 0, y: 0, agentId: 'a1', prompt: '执行' }
+    const wrapper = mount(NodeInspector, {
+      props: {
+        node,
+        prevNodes: [],
+        readonly: true,
+        execRun: { id: 'r1', status: 'cancelled' },
+        executions: [
+          { execId: 'e1', nodeId: 'n1', sessionId: 's1', status: 'paused', iteration: 0, execSeq: 0, output: '', error: 'cancelled', startedAt: '', finishedAt: '' },
+        ],
+      },
+      global: {
+        stubs: {
+          AgentMCPDrawer: true,
+          AgentSkillsDrawer: true,
+          AgentKBDrawer: true,
+          AgentIcon: { template: '<span class="agent-icon-stub" />' },
+        },
+      },
+    })
+    const card = wrapper.find('.wf-exec-card')
+    expect(card.find('.wf-exec-status').text()).toBe('workflow.status.cancelled')
+    expect(card.find('.wf-exec-dot').attributes('data-tone')).toBe('muted')
+    // error='cancelled' 不显示（状态字已经是「已取消」，再显示一遍是重复）
+    expect(card.find('.wf-exec-error').exists()).toBe(false)
+  })
+
+  // 同一个 iteration 跑了多次（续跑时原会话已不在，引擎以同一 iteration 再插一行）：
+  // 轮次后面补「第 N 次」，否则两张卡写一样的「第 N 轮」分不清先后。
+  it('adds an attempt suffix when the same round ran more than once', () => {
+    const node = { id: 'n1', type: 'agent', name: '步骤一', x: 0, y: 0, agentId: 'a1', prompt: '执行' }
+    const wrapper = mount(NodeInspector, {
+      props: {
+        node,
+        prevNodes: [],
+        readonly: true,
+        execRun: { id: 'r1', status: 'running' },
+        executions: [
+          { execId: 'e1', nodeId: 'n1', sessionId: 's1', status: 'succeeded', iteration: 0, execSeq: 0, output: '第一次', error: '', startedAt: '', finishedAt: '' },
+          { execId: 'e2', nodeId: 'n1', sessionId: 's2', status: 'succeeded', iteration: 0, execSeq: 1, output: '第二次', error: '', startedAt: '', finishedAt: '' },
+          { execId: 'e3', nodeId: 'n1', sessionId: 's3', status: 'succeeded', iteration: 1, execSeq: 0, output: '第二轮', error: '', startedAt: '', finishedAt: '' },
+        ],
+      },
+      global: {
+        stubs: {
+          AgentMCPDrawer: true,
+          AgentSkillsDrawer: true,
+          AgentKBDrawer: true,
+          AgentIcon: { template: '<span class="agent-icon-stub" />' },
+        },
+      },
+    })
+    const cards = wrapper.findAll('.wf-exec-card')
+    expect(cards[0].find('.wf-exec-round').text()).toContain('workflow.run.round(1)')
+    expect(cards[0].find('.wf-exec-round').text()).toContain('workflow.run.roundAttempt(1)')
+    expect(cards[1].find('.wf-exec-round').text()).toContain('workflow.run.roundAttempt(2)')
+    // 只跑过一次的轮次不补「第 N 次」
+    expect(cards[2].find('.wf-exec-round').text()).toContain('workflow.run.round(2)')
+    expect(cards[2].find('.wf-exec-round').text()).not.toContain('roundAttempt')
+  })
+
+  // 长错误同样折叠（同概览时间轴 isFoldable：产出或错误过长都给折叠条）。
+  it('collapses a long error too and opens it with the same fold bar', async () => {
+    const node = { id: 'n1', type: 'agent', name: '步骤一', x: 0, y: 0, agentId: 'a1', prompt: '执行' }
+    const longErr = 'backend_failed: ' + '很长的错误说明。'.repeat(40)
+    const wrapper = mount(NodeInspector, {
+      props: {
+        node,
+        prevNodes: [],
+        readonly: true,
+        execRun: { id: 'r1', status: 'paused' },
+        executions: [
+          { execId: 'e1', nodeId: 'n1', sessionId: 's1', status: 'paused', iteration: 0, execSeq: 0, output: '', error: longErr, startedAt: '', finishedAt: '' },
+        ],
+      },
+      global: {
+        stubs: {
+          AgentMCPDrawer: true,
+          AgentSkillsDrawer: true,
+          AgentKBDrawer: true,
+          AgentIcon: { template: '<span class="agent-icon-stub" />' },
+        },
+      },
+    })
+    const err = wrapper.find('.wf-exec-error')
+    expect(err.exists()).toBe(true)
+    expect(err.classes()).toContain('is-collapsed')
+    const fold = wrapper.find('[data-action="workflow-toggle-exec"]')
+    expect(fold.exists()).toBe(true)
+    await fold.trigger('click')
+    expect(wrapper.find('.wf-exec-error').classes()).not.toContain('is-collapsed')
+  })
+
 })

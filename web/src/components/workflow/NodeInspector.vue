@@ -29,9 +29,12 @@
         <div v-if="execList.length === 0" class="wf-exec-empty">{{ t('workflow.node.noExecutions') }}</div>
         <div v-for="ex in execList" :key="ex.execId" class="wf-exec-card" :data-exec-id="ex.execId">
           <div class="wf-exec-head">
-            <span class="wf-exec-dot" :data-tone="runStatusTone(ex.status)"></span>
-            <span class="wf-exec-round">{{ t('workflow.run.round', { n: ex.iteration + 1 }) }}</span>
-            <span class="wf-exec-status">{{ t(`workflow.status.${runStatusKey(ex.status)}`) }}</span>
+            <span class="wf-exec-dot" :data-tone="runStatusTone(viewOf(ex).status)"></span>
+            <span class="wf-exec-round">
+              {{ t('workflow.run.round', { n: viewOf(ex).round }) }}
+              <template v-if="viewOf(ex).attempt">· {{ t('workflow.run.roundAttempt', { n: viewOf(ex).attempt }) }}</template>
+            </span>
+            <span class="wf-exec-status">{{ t(`workflow.status.${runStatusKey(viewOf(ex).status)}`) }}</span>
             <span class="wf-exec-time">{{ formatRelativeTime(ex.startedAt) }}</span>
           </div>
           <div v-if="ex.output" class="wf-exec-output">
@@ -41,9 +44,13 @@
               v-html="outputHtml(ex.output)"
             ></div>
           </div>
-          <div v-if="ex.error" class="wf-exec-error">{{ pauseReasonText(ex.error, t).text }}</div>
+          <div
+            v-if="viewOf(ex).error"
+            class="wf-exec-error"
+            :class="{ 'is-collapsed': isExecErrorCollapsed(ex) }"
+          >{{ pauseReasonText(viewOf(ex).error, t).text }}</div>
           <button
-            v-if="isLongOutput(ex.output || '')"
+            v-if="isExecFoldable(ex)"
             type="button"
             class="wf-exec-fold"
             data-action="workflow-toggle-exec"
@@ -59,7 +66,7 @@
             class="wf-exec-go"
             data-action="workflow-open-execution"
             :disabled="!ex.sessionId"
-            :title="ex.sessionId ? t('workflow.node.openExecution') : t('workflow.node.executionNoSession')"
+            v-tip="ex.sessionId ? t('workflow.node.openExecution') : t('workflow.node.executionNoSession')"
             @click="emit('open-exec', ex)"
           >
             {{ t('workflow.run.openNode') }}
@@ -325,7 +332,8 @@ import { modeDisplayName, effortDisplayName } from '@/utils/optionDisplay'
 import { enabledMcpCount, mcpServersWithApps } from '@/utils/agentCapabilities'
 import { runStatusKey, runStatusTone } from './api'
 import { isLongOutput, outputHtml } from './outputRender'
-import type { NodeExecution } from './nodeChat'
+import { nodeExecutionView, type NodeExecution } from './nodeChat'
+import type { WorkflowRun } from './api'
 import type { FlowNodeData } from './graphAdapter'
 
 const props = defineProps<{
@@ -338,9 +346,11 @@ const props = defineProps<{
   defaultTimeoutSec?: number
   /**
    * 快照页：这一步在打开的那条运行里的全部执行记录（按发生先后）。
-   * 传了才渲染「执行记录」块；编辑页不传（undefined）。
+   * 传了才出现「执行记录」页签；编辑页不传（undefined）。
    */
   executions?: NodeExecution[]
+  /** 快照页：打开的那条运行（已取消运行的残留 paused 行按「已取消」显示）。 */
+  execRun?: WorkflowRun | null
 }>()
 
 const emit = defineEmits<{ delete: []; 'open-exec': [exec: NodeExecution] }>()
@@ -398,9 +408,24 @@ function toggleExec(execId: string) {
   expandedExecs.value = next
 }
 
-/** 这次执行的长产出默认收起；短内容直接平铺，不给「展开」。 */
+/** 一次执行的展示口径（已取消归一化 + 同轮多次的「第 N 次」），见 nodeChat.nodeExecutionView。 */
+function viewOf(ex: NodeExecution) {
+  return nodeExecutionView(props.execRun, ex, execList.value)
+}
+
+/** 折叠条在长产出或长错误时出现（同概览时间轴 isFoldable）。 */
+function isExecFoldable(ex: NodeExecution): boolean {
+  const v = viewOf(ex)
+  return isLongOutput(ex.output || '') || isLongOutput(v.error)
+}
+
+/** 这次执行的长正文（产出或错误）默认收起；短内容直接平铺，不给「展开」。 */
 function isExecCollapsed(ex: NodeExecution): boolean {
-  return isLongOutput(ex.output || '') && !expandedExecs.value.has(ex.execId)
+  return isExecFoldable(ex) && !expandedExecs.value.has(ex.execId)
+}
+
+function isExecErrorCollapsed(ex: NodeExecution): boolean {
+  return isLongOutput(viewOf(ex).error) && !expandedExecs.value.has(ex.execId)
 }
 
 const agentRef = computed(() => (props.node.agentId ? getAgent(props.node.agentId) ?? null : null))
@@ -831,6 +856,14 @@ function onAgentChange(v: unknown) {
   color: var(--text-secondary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* 长错误同样折叠（同概览时间轴的 .wf-structure-row-error.is-collapsed）。 */
+.wf-exec-error.is-collapsed {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
 }
 
 /* 卡片底部的「展开 / 收起」，同概览时间轴那条折叠条的口径。 */

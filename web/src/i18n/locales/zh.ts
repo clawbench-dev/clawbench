@@ -8370,6 +8370,7 @@ export default {
       running: '运行中',
       // 部分暂停：运行还在跑（别的分支照跑），但有节点停住等你处理。
       waiting: '部分暂停 · 等你处理',
+      pending: '待执行',
       paused: '已暂停',
       succeeded: '已完成',
       cancelled: '已取消',
@@ -8639,6 +8640,7 @@ export default {
       structure: '结构视图',
       backToChat: '返回会话',
       round: '第 {n} 轮',
+      roundAttempt: '第 {n} 次',
       breakdown: '成功 {ok} · 跳过 {skipped} · 已暂停 {paused} · 待执行 {pending}',
       cancel: '中止',
       resume: '继续',

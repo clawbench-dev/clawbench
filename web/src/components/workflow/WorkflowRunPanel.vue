@@ -72,13 +72,10 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowLeft } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
-import RunStructure from './RunStructure.vue'
 import WorkflowStageHeader from './WorkflowStageHeader.vue'
 import type { WorkflowRun } from './api'
 
 const props = defineProps<{
-  /** 运行会话 id（= 当前会话）。 */
-  sessionId: string
   /**
    * 这个会话是不是工作流运行。
    *

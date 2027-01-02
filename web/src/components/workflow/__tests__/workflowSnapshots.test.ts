@@ -3,8 +3,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { readWebFile } from '@/testUtils/readWebFile'
 
 /**
- * 工作流「历史快照」：运行详情里的小地图已删掉，换成「流程快照」入口 →
- * 工作流页签的只读快照页；快照列表在画布头部的「历史快照」按钮里（侧边面板），
+ * 工作流「历史快照」：运行会话头部第一行的「流程快照」在会话里就地展示只读快照
+ * （复用 WorkflowCanvas 快照模式）；画布头部的「历史快照」按钮打开侧边面板，
  * 一条 = 一张图（按内容去重），可展开看关联的运行。
  */
 
@@ -155,6 +155,21 @@ describe('snapshot entry points and read-only page wiring (source contract)', ()
     expect(canvas).toMatch(/hostManaged\.value\s*\n\s*\? await waitForHostSnapshotRun\(\)/)
   })
 
+  it('does not replay history when the run detail is cleared on session switch', () => {
+    // 切会话时 workflowRun = null 会触发状态 watcher；空状态不是状态变化，不能 bump / 重放
+    //（否则切到一条正在跑的运行会先把实时气泡换成历史快照）。
+    expect(chat).toMatch(/watch\(\s*\(\) => \[workflowRun\.value\?\.status, workflowRun\.value\?\.pausedCount \?\? 0\],[\s\S]{0,200}?if \(!status\) return/)
+  })
+
+  it('does not hang on a skeleton when the host cannot get the run detail', () => {
+    // 宿主拿不到运行详情（按会话查运行失败 / 没有运行）要能结束等待、显示失败；
+    // 否则快照画布永远停在骨架屏。
+    expect(chat).toContain(':snapshot-run-error=')
+    expect(canvas).toContain('snapshotRunError?: boolean')
+    expect(canvas).toMatch(/if \(props\.snapshotRunError\) return Promise\.resolve\(null\)/)
+    expect(canvas).toMatch(/watch\(\(\) => props\.snapshotRunError/)
+  })
+
   it('opening a snapshot from the conversation stays in the chat (back returns to the run overview)', () => {
     expect(chat).toMatch(/function openWorkflowSnapshot\(payload\) \{[\s\S]*?workflowSnapshotRunId\.value = payload\.runId/)
     expect(chat).toMatch(/function closeWorkflowSnapshot\(\) \{\s*workflowSnapshotRunId\.value = null/)
@@ -164,7 +179,8 @@ describe('snapshot entry points and read-only page wiring (source contract)', ()
     // 换会话时快照视图一起收掉。
     expect(chat).toMatch(/workflowNode\.value = null\s*\n\s*workflowSnapshotRunId\.value = null/)
     // 快照页里点某次执行：就在这条运行会话里进那次执行的节点视图。
-    expect(chat).toMatch(/function openWorkflowExecution\(payload\) \{[\s\S]*?workflowSnapshotRunId\.value = null[\s\S]*?openWorkflowNode\(/)
+    // 先开节点视图、成功了才收快照页（找不到那次执行时不静默把用户丢回总览）。
+    expect(chat).toMatch(/function openWorkflowExecution\(payload\) \{[\s\S]*?if \(!openWorkflowNode\(\{[\s\S]*?\}\)\) return[\s\S]*?workflowSnapshotRunId\.value = null/)
     expect(chat).toContain('@open-exec="openWorkflowExecution"')
     // 工作流页签里的快照页只剩「历史快照」面板这条入口。
     expect(tab).toContain('@open-snapshot="openSnapshot"')
@@ -180,11 +196,6 @@ describe('snapshot entry points and read-only page wiring (source contract)', ()
     // 头部在快照页里不出「保存 / 运行 / 检查 / 改名 / 作用域 / 快照面板」
     expect(canvas).toMatch(/v-if="!snapshotMode"\s+type="button"[\s\S]*?data-action="workflow-save"/)
     expect(canvas).toContain('v-if="!appOwned && !snapshotMode"')
-    // 快照页里也出齿轮按钮（只读查看流程配置），面板控件由 locked 锁住、作用域行隐藏
-    expect(canvas).toMatch(/<button\s+type="button"\s+:class="\{ active: showFlowSettings \}"\s+data-action="workflow-flow-settings"/)
-    expect(canvas).toContain(':hide-scope="snapshotMode"')
-    expect(canvas).toMatch(/function toggleFlowSettings\(\) \{[\s\S]{0,200}?if \(appOwned\.value\) return/)
-    expect(canvas).not.toMatch(/function toggleFlowSettings\(\) \{\s*if \(locked\.value\) return/)
     // 快照列表按钮本身也只在编辑页出现（快照页里不显示）
     expect(canvas).toMatch(/v-if="!snapshotMode"[\s\S]{0,200}?data-action="workflow-snapshots"/)
     // 快照页返回不走未保存守卫

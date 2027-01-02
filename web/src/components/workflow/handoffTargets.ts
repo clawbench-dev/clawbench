@@ -4,8 +4,8 @@
  * 为什么不能靠 `inject`：交接卡是内置卡片，由 `CardHost` 用 `render()` 单独
  * 挂载（只继承了 app 级的 provide），宿主组件里的 `provide` 它拿不到——之前
  * 「下一步」显示成 `e1` 就是这个原因。这里改成模块级的 reactive 表，按
- * 节点会话 id 查，跟 `speakers.ts` 同一套路；`WorkflowRunPanel` 每轮轮询到的
- * 运行详情由宿主灌进来。
+ * 节点会话 id 查，跟 `speakers.ts` 同一套路；`ChatPanelContent` 拿到的
+ * 运行详情由它灌进来。
  *
  * 口径与引擎一致（`internal/plugin/workflow/graph.go` 的 `evaluateEdges`）：
  *   - 卡里的 `routes` 非空 → 走的就是那几条条件边；

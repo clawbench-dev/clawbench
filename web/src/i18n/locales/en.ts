@@ -8354,6 +8354,7 @@ export default {
     status: {
       running: 'Running',
       waiting: 'Partially paused · waiting for you',
+      pending: 'Pending',
       paused: 'Paused',
       succeeded: 'Completed',
       cancelled: 'Cancelled',
@@ -8623,6 +8624,7 @@ export default {
       structure: 'Structure',
       backToChat: 'Back to chat',
       round: 'Round {n}',
+      roundAttempt: 'Attempt {n}',
       breakdown: 'OK {ok} · Skipped {skipped} · Paused {paused} · Pending {pending}',
       cancel: 'Abort',
       resume: 'Resume',

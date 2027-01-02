@@ -99,7 +99,7 @@
  * （命令组最右端）。流程快照入口在头部 WorkflowStageHeader。
  *
  * 挂载位置：ChatPanelContent 在 ChatInputBar **之后**（整块面板的最底部）。
- * 运行详情由 WorkflowRunPanel 经 `run-change` 交给宿主、再作为 prop 传进来；
+ * 运行详情由 ChatPanelContent 统一持有（useRunPolling）并作为 prop 传进来；
  * 操作成功后 emit `refresh` 让面板与历史立刻重拉。
  *
  * 命令顺序：继续 / 暂停（或全部暂停）在前，中止在最后（破坏性、折进「更多」

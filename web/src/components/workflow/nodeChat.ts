@@ -43,6 +43,35 @@ export function nodeExecutions(run: WorkflowRun | null | undefined, nodeId: stri
 }
 
 /**
+ * 一次执行的**展示口径**（快照页的「执行记录」卡片用）：
+ *
+ *  - status：已取消的运行里残留的 `paused` 显示成 `cancelled`（同 runStages.displayNodeStatus）。
+ *  - error：已取消运行里 `error === 'cancelled'` 的那条不显示（状态字已经是「已取消」，
+ *    再显示一遍是重复）——与概览时间轴（原 RunStructure）同一条规则。
+ *  - round：第几轮（1 起）。**同一个 iteration 跑了多次**（续跑时原会话已不在，引擎
+ *    以同一 iteration 再插一行，execSeq+1）时补「第 N 次」，否则两张卡写一样的轮次分不清。
+ */
+export interface NodeExecutionView {
+  status: NodeStatus
+  error: string
+  /** 轮次文案键的参数：round = iteration + 1；attempt 只在同轮多次时有值（1 起）。 */
+  round: number
+  attempt: number | null
+}
+
+export function nodeExecutionView(
+  run: WorkflowRun | null | undefined,
+  exec: NodeExecution,
+  siblings: NodeExecution[] = [],
+): NodeExecutionView {
+  const status = run?.status === 'cancelled' && exec.status === 'paused' ? 'cancelled' : exec.status
+  const error = run?.status === 'cancelled' && exec.status === 'paused' ? '' : (exec.error || '')
+  const sameRound = siblings.filter((e) => e.iteration === exec.iteration)
+  const attempt = sameRound.length > 1 ? sameRound.findIndex((e) => e.execId === exec.execId) + 1 : null
+  return { status, error, round: exec.iteration + 1, attempt }
+}
+
+/**
  * 这一步交接到下一步之后，下一步的那次执行（节点视图自动跟随用）。
  *
  * 口径只看运行详情，不加接口：`run.nodes` 按实际发生的先后排（服务端按

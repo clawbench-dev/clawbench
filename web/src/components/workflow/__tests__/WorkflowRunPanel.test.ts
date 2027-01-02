@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import WorkflowRunPanel from '@/components/workflow/WorkflowRunPanel.vue'
 
@@ -52,7 +52,7 @@ function makeRun(overrides: Record<string, unknown> = {}) {
 /** 运行详情由宿主 ChatPanelContent 持有并刷新，面板只收 prop。 */
 function mountPanel(props: Record<string, unknown> = {}) {
   return mount(WorkflowRunPanel, {
-    props: { sessionId: 's1', enabled: true, run: null, ...props },
+    props: { enabled: true, run: null, ...props },
     slots: { default: '<div class="messages-stub">messages</div>' },
   })
 }

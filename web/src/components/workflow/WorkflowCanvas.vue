@@ -89,6 +89,11 @@ const props = defineProps<{
    * 拉取也不再自己订阅事件；不传（工作流页签里的快照页）照旧自拉自订。
    */
   snapshotRun?: WorkflowRun | null
+  /**
+   * 快照模式可选（配 snapshotRun 用）：宿主拿不到这条运行的详情了
+   * （按会话查运行失败 / 没有运行）。等它的话直接以失败收场，不要停在骨架屏。
+   */
+  snapshotRunError?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -226,17 +231,28 @@ function applyRunStatuses(run: WorkflowRun | null | undefined) {
   }
 }
 
-/** 宿主托管的运行详情：还没到时等它到（宿主拿到后会触发 watcher 落状态）。 */
+/**
+ * 宿主托管的运行详情：还没到时等它到（宿主拿到后会触发 watcher 落状态）。
+ *
+ * 宿主那边可能是「拿不到」而不是「晚点到」（按会话查运行失败 / 没有运行）：
+ * 宿主经 `snapshotRunError` 告知，这时立即以 null 结束等待，别让页面永远停在
+ * 骨架屏上。卸载时也结束等待（返回 null → loadError）。
+ */
 function waitForHostSnapshotRun(): Promise<WorkflowRun | null> {
   if (hostSnapshotRun.value) return Promise.resolve(hostSnapshotRun.value)
+  if (props.snapshotRunError) return Promise.resolve(null)
   return new Promise((resolve) => {
-    const stop = watch(hostSnapshotRun, (run) => {
-      if (!run) return
-      stop()
+    let settled = false
+    const finish = (run: WorkflowRun | null) => {
+      if (settled) return
+      settled = true
+      stopWatch()
+      stopErr()
       resolve(run)
-    })
-    // 快照页卸载时别让等待挂住。
-    onBeforeUnmount(() => { stop(); resolve(null) })
+    }
+    const stopWatch = watch(hostSnapshotRun, (run) => { if (run) finish(run) })
+    const stopErr = watch(() => props.snapshotRunError, (err) => { if (err) finish(null) })
+    onBeforeUnmount(() => finish(null))
   })
 }
 
@@ -447,7 +463,7 @@ async function load() {
         ? await waitForHostSnapshotRun()
         : await getRun(props.snapshotRunId || '')
       if (!run) {
-        // 宿主托管但运行详情一直没来：显示加载失败（宿主那边有自己的加载/失败态）。
+        // 宿主托管但运行详情拿不到（或等待期间页面卸载了）：显示加载失败。
         loadError.value = true
         return
       }
@@ -1363,6 +1379,7 @@ defineExpose({ requestBack, confirmLeave })
           :run-status="selectedNodeData.runStatus"
           :default-timeout-sec="flowDefaultTimeoutSec"
           :executions="selectedNodeExecutions"
+          :exec-run="snapshotRunDetail"
           @delete="deleteSelected"
           @open-exec="onOpenExecution"
         />

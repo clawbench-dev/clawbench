@@ -25,12 +25,12 @@
       :workflow-id="workflowSnapshotWorkflowId"
       :snapshot-run-id="workflowSnapshotRunId"
       :snapshot-run="workflowRun"
+      :snapshot-run-error="workflowResolveError || (!workflowResolving && !workflowRunId && !workflowRun)"
       @back="closeWorkflowSnapshot"
       @open-exec="openWorkflowExecution"
     />
     <WorkflowRunPanel
       v-else
-      :session-id="identity.currentSessionId.value"
       :enabled="isWorkflowSession"
       :run="workflowRun"
       :run-loading="workflowResolving || workflowRunLoading"
@@ -579,7 +579,7 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
  */
 import { resolveWorkflowAskTarget, normalizeAskAnswer } from '@/components/workflow/askRouting'
 import { advanceNodeFollow, filterMessagesForNode, mergeNodeMessages, nodeExecutions, oldestDbMessageId, viewedExecOfRun } from '@/components/workflow/nodeChat'
-import { isWaitingNode, waitingAnswerTargetOf } from '@/components/workflow/runStages'
+import { waitingAnswerTargetOf, waitingNodes } from '@/components/workflow/runStages'
 import { playNodeFollowSlideIn } from '@/components/workflow/nodeFollowMotion'
 import { setWorkflowHandoffTargets } from '@/components/workflow/handoffTargets'
 import { setWorkflowSpeakerRuns } from '@/components/workflow/speakers'
@@ -1079,6 +1079,10 @@ watch(
 watch(
   () => [workflowRun.value?.status, workflowRun.value?.pausedCount ?? 0],
   ([status], prev) => {
+    // 运行详情被清空（切会话时 workflowRun = null）不是状态变化：不 bump、不重放。
+    // 否则切到一条正在跑的运行会话会先触发一次 status=undefined 的重放，
+    // 把刚接上的实时气泡换成历史快照。
+    if (!status) return
     if (prev && status === prev[0] && (workflowRun.value?.pausedCount ?? 0) === prev[1]) return
     store.state.sessionListVersion++
     if (status === 'running') return
@@ -1319,17 +1323,8 @@ const workflowWaitingRow = computed(() => {
   // 停着（paused）或还在跑但有节点停住等你处理（部分暂停）都算在等你。
   // cancelled 不算（已取消不再催你，isWaitingNode 也一律 false）。
   if (!run || !(run.status === 'paused' || run.status === 'running')) return null
-  // 以账本 nodeStatuses 为准（见 runStages.isWaitingNode）：只看 nodes 里的历史
-  // paused 记录会把已经被后续轮次取代的那一步当成「现在在等你」。
-  const byNode = new Map()
-  for (const n of run.nodes ?? []) {
-    if (!isWaitingNode(run, n.nodeId)) continue
-    const prev = byNode.get(n.nodeId)
-    if (!prev || n.iteration > prev.iteration || (n.iteration === prev.iteration && n.execSeq >= prev.execSeq)) {
-      byNode.set(n.nodeId, n)
-    }
-  }
-  return [...byNode.values()]
+  // 以账本 nodeStatuses 为准（waitingNodes 内部按 isWaitingNode 判，同一步只取最新一次）。
+  return waitingNodes(run)
     .sort((a, b) => b.iteration - a.iteration || b.execSeq - a.execSeq)[0] ?? null
 })
 
@@ -1527,8 +1522,9 @@ function closeWorkflowSnapshot() {
 /** 快照页的节点面板点了某次执行：就在这条运行会话里进那次执行的节点视图。 */
 function openWorkflowExecution(payload) {
   if (!payload?.nodeId) return
+  // 先试着打开节点视图：那次执行还没有会话 id（找不到）时不静默丢掉快照页。
+  if (!openWorkflowNode({ nodeId: payload.nodeId, name: payload.name, execId: payload.execId || '' })) return
   workflowSnapshotRunId.value = null
-  openWorkflowNode({ nodeId: payload.nodeId, name: payload.name, execId: payload.execId || '' })
 }
 
 // 快照视图也是下钻页：内滑 / 安卓返回退回运行总览。
@@ -4189,7 +4185,7 @@ async function sendMessageNow(text, filePaths, files) {
 
 /**
  * 运行状态变化时重放一次消息：刚切到运行会话时订阅可能还没建好，卡片/节点
- * 气泡的 WS 事件会被丢掉。状态轮询是可靠信号，用它兜底（见 WorkflowRunPanel）。
+ * 气泡的 WS 事件会被丢掉。运行详情刷新是可靠信号，用它兜底（见本文件 workflowRun watch）。
  */
 function onWorkflowRunStatusChanged() {
     void session.loadHistory(false, false, true)
