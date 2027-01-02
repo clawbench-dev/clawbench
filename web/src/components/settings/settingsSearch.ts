@@ -48,7 +48,7 @@ export type SettingsHitKind = 'category' | 'item'
 
 export interface SettingsHit {
   /**
-   * Row hits use the item's setting key (`usage_meter.quota`) — the same value
+   * Row hits use the item's setting key (`mail.sync_interval_minutes`) — the same value
    * `SettingsItem` carries in `data-settings-key`. Category hits use the plain
    * category id, which the index rows already expose as `data-category`.
    */

@@ -76,7 +76,7 @@ func TestGate_NilEnabledIsAlwaysOn(t *testing.T) {
 	p := &Plugin{ID: "stats"}
 	next, ran := gateProbe()
 
-	Gate(p, next, nil)(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/usage/stats", http.NoBody))
+	Gate(p, next, nil)(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/usage/monitors", http.NoBody))
 	assert.True(t, *ran, "a plugin without an Enabled func can never be gated")
 }
 

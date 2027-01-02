@@ -55,7 +55,6 @@ import (
 	plugbrowser "clawbench/internal/plugin/browser"
 	pluginconfig "clawbench/internal/plugin/config"
 	pluglive "clawbench/internal/plugin/live"
-	plugstats "clawbench/internal/plugin/stats"
 	plugtodo "clawbench/internal/plugin/todo"
 	plugworkflow "clawbench/internal/plugin/workflow"
 	"clawbench/internal/plugins"
@@ -1424,7 +1423,6 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	defer kb.Shutdown()
 	defer service.StopSessionCleanupWorker()
 	defer uploadcleanup.StopUploadCleanupWorker()
-	defer service.StopUsageMeterWorker()
 	defer service.StopQueueReaper()
 	defer wallpaper.StopBingWallpaperWorker()
 	defer metricspusher.StopMetricsPusher()
@@ -1604,11 +1602,6 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// only runs when the user opted in. Even then it never touches a file a
 	// message still references.
 	uploadcleanup.StartUploadCleanupWorker(cfg)
-
-	// Start the usage-meter worker. Its tick is a no-op while no quota is
-	// configured; it exists so a rule that is already past its baseline at
-	// startup (or one crossed by a non-interactive turn) still notifies.
-	service.StartUsageMeterWorker()
 
 	// Register every server-side feature BEFORE anything reads the registry.
 	//
@@ -2081,10 +2074,6 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	wallpaper.SetPersistBingStateFn(handler.PersistBingWallpaperState)
 	handler.SetTriggerBingSyncFunc(wallpaper.TriggerBingSync)
 	wallpaper.StartBingWallpaperWorker()
-
-	// Usage meter notification state lives in config.yaml, which the handler
-	// owns (configMutex + atomic YAML write); the service only computes.
-	service.SetUsageMeterStateSaver(plugstats.PersistUsageMeterState)
 
 	// Wire up the user-message command renderer for GROUP host prompts. The
 	// templates live in the handler package (OpenAPI-rendered), and the group
@@ -2631,12 +2620,6 @@ func hotReloadReconfigure(port int) {
 
 	// --- Upload cleanup: apply a changed retention policy without a restart ---
 	uploadcleanup.ReconfigureUploadCleanup(cfg)
-
-	// --- Usage meter: recreate the worker so a changed rule is evaluated now ---
-	// The worker itself is unconditional (its tick no-ops when no quota is set);
-	// recreating it resets the startup delay so the new rule is checked in
-	// seconds rather than after a full interval.
-	service.ReconfigureUsageMeterWorker()
 
 	// --- DingTalk: reconfigure or toggle enabled ---
 	hotReloadDingTalk(cfg)

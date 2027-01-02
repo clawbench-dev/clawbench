@@ -52,6 +52,10 @@ const (
 	NotificationKindApp     = model.NotificationKindApp
 )
 
+// UsageMonitorEventType is the WS event name for a usage monitor threshold
+// notification (kept for compatibility with the existing frontend handler).
+const UsageMonitorEventType = "usage_meter_update"
+
 // AppNotificationEventType 是应用写通知时的 WS 事件名。
 //
 // 同时也是 pending_events 里的 event_type：应用通知的"弹一次"要靠客户端
@@ -560,9 +564,9 @@ func RecordForgeNotification(eventID string, repo ForgeRepoRef, eventType, title
 	})
 }
 
-// RecordUsageNotification logs a usage-meter threshold crossing.
+// RecordUsageNotification logs a usage monitor threshold crossing.
 //
-// Title and body arrive pre-rendered (see renderUsageMeterMessage) because they
+// Title and body arrive pre-rendered by the providerusage package because they
 // carry numbers, which no client-side enum can produce. projectID stays 0: the
 // meter aggregates ALL projects, so attributing the row to one of them would
 // make the notification center's project filter lie.

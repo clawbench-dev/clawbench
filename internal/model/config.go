@@ -327,7 +327,6 @@ type Config struct {
 	// It is a top-level block rather than part of SkillsConfig because it
 	// governs BEHAVIOR (when to run, what may be written), not skill discovery.
 	SelfImprove SelfImproveConfig `yaml:"self_improve"`
-	UsageMeter  UsageMeterConfig  `yaml:"usage_meter"` // Periodic usage budget + over-plan notification
 	Drawio      DrawioConfig      `yaml:"drawio"`      // On-demand draw.io editor (downloaded, not embedded)
 	WebDAV      WebDAVConfig      `yaml:"webdav"`      // WebDAV share of one server-side directory
 	// PdfTrans controls the PDF reading view's translation rail: per-page
@@ -540,89 +539,6 @@ type ShellEnvConfig struct {
 	// entries always win, and the shell is queried at most once every few
 	// minutes (see platform.LoginShellEnv).
 	Inherit bool `yaml:"inherit"`
-}
-
-// UsageMeterConfig is the single global usage budget rule.
-//
-// Deliberately ONE rule, not a list: the header shows exactly one capsule, and
-// the notification has to name which rule fired. A user who wants both a
-// short-horizon and a long-horizon budget has to pick one. Widening this to a
-// list later is a backward-compatible YAML change (an old single object reads
-// as a one-element list).
-//
-// The rule is opt-in via Enabled. Every field below it is optional: the meter
-// reports whatever it can, and only a rule with nothing at all is silent.
-// (Quota used to double as the on/off switch, which made "I want to see my
-// spend since this date" impossible without inventing a budget.)
-type UsageMeterConfig struct {
-	// Enabled turns the meter on. It is the ONLY switch: a rule with an anchor
-	// but no quota is meaningful ("how much have I used since then"), so the
-	// absence of a quota can no longer stand for "off".
-	//
-	// Existing installs have no such key. ApplyDefaults treats a missing key
-	// with a configured rule as enabled, so upgrading does not silently turn
-	// anyone's meter off.
-	Enabled bool `yaml:"enabled"`
-	// AnchorDate is the cycle start, in the SERVER's local timezone (same
-	// convention as cron expressions). Two shapes are accepted:
-	//
-	//   "YYYY-MM-DD"           → 00:00:00 on that day
-	//   "YYYY-MM-DDTHH:MM[:SS]" → that exact wall-clock instant
-	//
-	// The date-only form is what every pre-existing install holds and keeps its
-	// original meaning, so no migration is needed. Use
-	// ParseUsageMeterAnchor/FormatUsageMeterAnchor rather than parsing this
-	// string directly — they are the single definition of the accepted shapes.
-	//
-	// Empty means "since the beginning of the ledger": the meter then reports a
-	// single running total with no cycle boundary and no rollover.
-	AnchorDate string `yaml:"anchor_date"`
-	// CycleMode selects how cycles roll: a fixed number of days, or the
-	// calendar month. Empty means "fixed" (every install written before this
-	// field existed), so no migration is needed.
-	//
-	// The two modes answer different questions. "Fixed" keeps every cycle the
-	// same length, which is what a rolling 30-day budget means. "Monthly" makes
-	// the cycle end at the same wall-clock instant each month, so the budget
-	// lines up with a calendar month (and with monthly billing), at the price
-	// of cycles that are 28-31 days long.
-	CycleMode string `yaml:"cycle_mode"`
-	// PeriodDays is the cycle length in days, used by CycleMode "fixed" only.
-	// Cycle boundaries are computed as fixed 24h spans from the anchor rather
-	// than calendar-date differences, so the cycle length stays constant across
-	// DST transitions.
-	//
-	// 0 means "no cycle": the window runs from the anchor to now and never
-	// rolls over. That is the honest reading of "the user never configured a
-	// period" — inventing 30 days would silently reset their total every month.
-	PeriodDays int `yaml:"period_days"`
-	// Metric selects what is counted: "tokens" | "credit" | "cost".
-	Metric string `yaml:"metric"`
-	// AgentIDs limits what the meter counts. Empty means every agent (the
-	// historical behavior).
-	//
-	// A quota is ONE shared budget, so this narrows the monitored set rather
-	// than giving each agent its own budget: the capsule, the popover and the
-	// over-plan notifications all report these agents against the same quota.
-	AgentIDs []string `yaml:"agent_ids,omitempty"`
-	// Quota is the budget for one full cycle, in the metric's own unit
-	// (tokens / credit / USD). 0 means "no budget": the meter still reports the
-	// running total, it just has no baseline, no remaining amount and no
-	// exhaustion projection.
-	Quota float64 `yaml:"quota"`
-
-	// NotifiedCycleStart is the cycle start (RFC3339) the last notification
-	// belonged to. A new cycle start means the cycle rolled over, which
-	// re-arms notification without any cleanup task.
-	NotifiedCycleStart string `yaml:"notified_cycle_start"`
-	// NotifiedStage records how far notification has progressed within the
-	// current cycle: "" → "over" → "full". Monotonic; never goes backwards.
-	//
-	// Both fields are internal state, not user settings: they are hidden from
-	// the settings page and never accepted from PATCH /api/config (see
-	// PatchableConfigPaths). They are written by the service layer under
-	// configMutex.
-	NotifiedStage string `yaml:"notified_stage"`
 }
 
 // ForgeConfig holds the GitHub/GitLab integration settings.

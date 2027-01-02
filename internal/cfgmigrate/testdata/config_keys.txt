@@ -1,4 +1,4 @@
-config_version: 5
+config_version: 6
 app_idle_stop_minutes
 appearance.bing.copyright
 appearance.bing.file
@@ -303,15 +303,6 @@ upload.max_files
 upload.max_size_mb
 upload.retention_days
 upload.retention_enabled
-usage_meter.agent_ids
-usage_meter.anchor_date
-usage_meter.cycle_mode
-usage_meter.enabled
-usage_meter.metric
-usage_meter.notified_cycle_start
-usage_meter.notified_stage
-usage_meter.period_days
-usage_meter.quota
 user.nickname
 user.profile
 webdav.enabled

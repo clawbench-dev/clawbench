@@ -84,44 +84,6 @@
             </div>
           </section>
 
-          <!-- Efficiency group: spend per 1K net added lines over the same
-               window. Deliberately inside the delta tab (not the usage tab):
-               the denominator is the code change measured above, so the two
-               halves of the ratio are read side by side. -->
-          <section class="stats-card-panel">
-            <div class="stats-card-title">
-              <Zap :size="13" class="stats-card-title-icon" />
-              <span>{{ t('gitStats.efficiencyTitle') }}</span>
-            </div>
-            <p v-if="efficiency" class="git-eff-hint">
-              {{ t('gitStats.efficiencyHint', { net: formatNetDelta(totalsNet) }) }}
-            </p>
-            <div v-if="efficiency" class="git-totals">
-              <div class="stats-total">
-                <span class="stats-total-label">
-                  <Sigma :size="14" class="stats-total-icon" aria-hidden="true" />
-                  <span class="stats-total-label-text">{{ t('gitStats.effTokens') }}</span>
-                </span>
-                <span class="stats-total-value">{{ formatPerKTokens(efficiency.tokens) }}</span>
-              </div>
-              <div class="stats-total">
-                <span class="stats-total-label">
-                  <Coins :size="14" class="stats-total-icon" aria-hidden="true" />
-                  <span class="stats-total-label-text">{{ t('gitStats.effCredit') }}</span>
-                </span>
-                <span class="stats-total-value">{{ formatPerKCredit(efficiency.credit) }}</span>
-              </div>
-              <div class="stats-total">
-                <span class="stats-total-label">
-                  <CircleDollarSign :size="14" class="stats-total-icon" aria-hidden="true" />
-                  <span class="stats-total-label-text">{{ t('gitStats.effCost') }}</span>
-                </span>
-                <span class="stats-total-value">{{ formatPerKCost(efficiency.costUsd) }}</span>
-              </div>
-            </div>
-            <p v-else class="git-eff-hint git-eff-hint-muted">{{ efficiencyUnavailableText }}</p>
-          </section>
-
           <!-- Per-author detail table -->
           <section class="stats-card-panel">
             <div class="stats-card-title">
@@ -217,19 +179,15 @@ import '@/assets/stats-panel.css'
 import DateTimeField from '@/components/common/DateTimeField.vue'
 import { ref, computed, watch, onMounted, onBeforeUnmount, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Clock, Gauge, Table, ChartLine, GitBranch, Code2, Plus, Minus, Scale, GitCommitHorizontal, Zap, Sigma, Coins, CircleDollarSign } from 'lucide-vue-next'
+import { Clock, Gauge, Table, ChartLine, GitBranch, Code2, Plus, Minus, Scale, GitCommitHorizontal } from 'lucide-vue-next'
 import StatsSkeleton from '@/components/stats/StatsSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import UsageChart from '@/components/stats/UsageChart.vue'
 import { useGitCodeStats } from '@/composables/useGitCodeStats'
-import type { UsageRangeKey } from '@/composables/useUsageStats'
+import type { UsageRangeKey } from '@/utils/statsRange'
 import {
   formatLineCount,
   formatNetDelta,
-  efficiencyPerK,
-  formatPerKTokens,
-  formatPerKCredit,
-  formatPerKCost,
 } from '@/components/stats/gitStatsFormat'
 import { buildGitTrendOption } from '@/components/stats/gitStatsChart'
 import { store } from '@/stores/app'
@@ -241,7 +199,7 @@ const props = defineProps<{
 const { t } = useI18n()
 const stats = useGitCodeStats()
 const range = stats.range
-const { raw, loading, error, visibleTotals, tableRows, trend, usageTotals, usageLoading, usageError } = stats
+const { raw, loading, error, visibleTotals, tableRows, trend } = stats
 
 const rangePresets: { key: UsageRangeKey; labelKey: string }[] = [
   { key: '24h', labelKey: 'gitStats.range24h' },
@@ -294,41 +252,6 @@ const skeletonVisible = computed(() => loading.value && !rawLoaded.value)
 const totalsPresent = computed(() => {
   const t0 = raw.value?.totals
   return !!t0 && (t0.added > 0 || t0.deleted > 0 || t0.commitCnt > 0 || t0.net !== 0)
-})
-
-// --- Efficiency group ---
-const totalsNet = computed(() => raw.value?.totals?.net ?? 0)
-
-/**
- * Spend per 1K net added lines; null when the ratio is undefined.
- *
- * Both halves must belong to the same window, and they arrive from two
- * independent requests. Two guards cover both arrival orders:
- *   - usage lands first → `loading` is still true, so no ratio;
- *   - git lands first   → `usageTotals` was cleared when its request started,
- *                         so `efficiencyPerK` has no numerator and returns null.
- * A ratio computed from mismatched windows is worse than no ratio: it looks
- * real. (No separate `usageLoading` guard: the cleared totals already cover
- * that order, and a second check would just be dead code.)
- */
-const efficiency = computed(() =>
-  loading.value ? null : efficiencyPerK(totalsNet.value, usageTotals.value))
-
-/**
- * Why the ratio is missing. The two causes are genuinely different (one is a
- * property of the code change, the other of the usage query), so they must not
- * collapse into a generic "no data" — a user with a net-negative week should
- * not be told to check their usage data.
- */
-const efficiencyUnavailableText = computed(() => {
-  if (loading.value || usageLoading.value) return t('common.loading')
-  if (usageError.value) {
-    return usageError.value.message || (usageError.value.status
-      ? `${t('gitStats.effLoadFailed')} (${usageError.value.status})`
-      : t('gitStats.effLoadFailed'))
-  }
-  if (totalsNet.value <= 0) return t('gitStats.effNoNet')
-  return t('gitStats.effNoUsage')
 })
 
 const sortedRows = computed(() => {
@@ -390,7 +313,7 @@ function metricValueClass(metric: string, value: number): string {
 }
 
 // Theme tick — the git trend chart option is rebuilt from CSS palette vars, so
-// it must be recomputed on theme change (same pattern as UsageStatsPanel).
+// it must be recomputed on theme change.
 const themeTick = ref(0)
 function onThemeChange() {
   themeTick.value++

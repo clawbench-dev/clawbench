@@ -79,21 +79,6 @@ export function isDependsOnMet(
   return isSingleDependsOnMet(dependsOn, getValue)
 }
 
-/**
- * Render a stored usage-meter anchor for display.
- *
- * The canonical value is "YYYY-MM-DD" or "YYYY-MM-DDTHH:MM:SS". The raw form
- * leaks the ISO "T" separator into a settings row, which reads as machine
- * output; a space reads as a timestamp. Midnight is already stored date-only,
- * so no special case is needed here.
- */
-export function formatAnchorForDisplay(value: unknown): string {
-  const raw = String(value ?? '').trim()
-  if (!raw) return ''
-  const sep = raw.indexOf('T')
-  if (sep < 0) return raw
-  return `${raw.slice(0, sep)} ${raw.slice(sep + 1)}`
-}
 
 /** Sentinel option value for "type it yourself" in a model select. */
 export const CUSTOM_OPTION_VALUE = '__custom__'
@@ -664,68 +649,11 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
   // (cycle, metric, budget) is a distinct subject — burying it as a card
   // under 推送通知 made it read as one more push channel.
   usageMeter: [
-    // A single global rule. Every field is optional: the meter shows the largest
-    // readout the configuration supports, from "total for all time" up to
-    // "day N of M against a budget". The enable switch is the only on/off.
-  { type: 'panel', config: {
-    panelId: 'usageMeter',
-    titleKey: 'settings.items.usageMeter',
-    // The switch is its own row at the top of the panel rather than a field in
-    // the list: it decides whether ANY of the rows below take effect. While it
-    // is off the rows are disabled (not hidden), so the stored rule stays
-    // visible — switching it back on does not require retyping anything.
-    enableKey: 'usage_meter.enabled',
-    enableLabelKey: 'settings.items.usageMeterEnabled',
-    entrySelector: {
-      // "Usage type", not "Usage": the row selects WHAT is counted (tokens /
-      // credit / cost). Reusing the category title made it read as a repeat of
-      // the page heading with no hint about what the value means.
-      labelKey: 'settings.items.usageMeterMetric',
-      // The metric row is where the unit changes, so the "switching clears
-      // the quota" warning belongs here — it was previously written into
-      // i18n but never referenced, so users lost their quota with no notice.
-      descriptionKey: 'settings.items.usageMeterMetricDesc',
-      key: 'usage_meter.metric',
-      type: 'select',
-      source: 'server',
-      options: [
-        { labelKey: 'settings.items.usageMeterMetricTokens', value: 'tokens' },
-        { labelKey: 'settings.items.usageMeterMetricCredit', value: 'credit' },
-        { labelKey: 'settings.items.usageMeterMetricCost', value: 'cost' },
-      ],
-      defaultValue: 'cost',
-    },
-    commonFields: [
-      // Cycle type first: it decides whether the "period (days)" row below is
-      // shown at all, so reading the two in the other order would present a
-      // number whose meaning is not yet known.
-      { labelKey: 'settings.items.usageMeterCycleMode', descriptionKey: 'settings.items.usageMeterCycleModeDesc', key: 'usage_meter.cycle_mode', type: 'select', source: 'server', options: [
-        { labelKey: 'settings.items.usageMeterCycleModeMonthly', value: 'monthly' },
-        { labelKey: 'settings.items.usageMeterCycleModeFixed', value: 'fixed' },
-      ], defaultValue: 'fixed' },
-      { labelKey: 'settings.items.usageMeterAnchor', descriptionKey: 'settings.items.usageMeterAnchorDesc', key: 'usage_meter.anchor_date', type: 'datetime', source: 'server', displayTransform: formatAnchorForDisplay },
-      // Hidden in monthly mode: the cycle length comes from the calendar, so an
-      // editable day count would be a value the user can change that has no
-      // effect.
-      //
-      // 0 is meaningful ("no cycle: the total never resets"), so it is not
-      // replaced with a default — inventing 30 would silently roll the user's
-      // running total over every month.
-      { labelKey: 'settings.items.usageMeterPeriod', descriptionKey: 'settings.items.usageMeterPeriodDesc', key: 'usage_meter.period_days', type: 'number', source: 'server', min: 0, max: 366, dependsOn: { key: 'usage_meter.cycle_mode', value: 'fixed' } },
-      // 0 is meaningful here too ("no budget"), which is why the row is not
-      // required and the panel never blocks a save on it.
-      { labelKey: 'settings.items.usageMeterQuota', descriptionKey: 'settings.items.usageMeterQuotaDesc', key: 'usage_meter.quota', type: 'number', source: 'server', min: 0 },
-      // What the quota is measured against. Empty = every agent, which is why
-      // the row is not required: an empty selection IS the default.
-      { labelKey: 'settings.items.usageMeterAgents', descriptionKey: 'settings.items.usageMeterAgentsDesc', key: 'usage_meter.agent_ids', type: 'multi-select', source: 'server', allOptionKey: 'settings.items.usageMeterAgentsAll' },
-    ],
-    requiredFields: [],
-    // Switching the metric changes the unit, so a stored quota would silently
-    // change meaning ($20 becoming 20 tokens). The SERVER clears it in the
-    // same patch (see applyConfigPatch) — a second client-side request would
-    // open a window where the new metric runs against the old number, and the
-    // worker wakes within seconds of a PATCH. So no afterSave here.
-  }},
+    // The usage monitor page is a custom card: multiple provider/command
+    // monitors, each with its own list/add/edit drawer. The empty entry keeps
+    // the "every category exists" contract without pretending to be a flat
+    // settings form.
+    { type: 'item', spec: { labelKey: 'settings.items.usageMeter', descriptionKey: 'settings.items.usageMonitorDesc', key: 'usageMonitorCard', type: 'info', source: 'server', sectionHeader: 'settings.items.usageMeter', cardBody: { load: () => import('./UsageMonitorsSetting.vue'), descriptionKey: 'settings.items.usageMonitorDesc' } } },
   ],
   about: [
     { type: 'item', spec: { labelKey: 'settings.items.aboutServerVersion', descriptionKey: 'settings.items.aboutServerVersionDesc', key: 'serverVersion', type: 'info', source: 'server', sectionHeader: 'settings.items.aboutVersionSection' } },

@@ -70,7 +70,6 @@ const EMPTY_STATES = [
   'src/components/share/ShareCenterPanel.vue',
   'src/components/stats/ClocStatsPanel.vue',
   'src/components/stats/GitCodeStatsPanel.vue',
-  'src/components/stats/UsageStatsPanel.vue',
   'src/components/task/TaskHistoryTab.vue',
   'src/components/task/TaskListPage.vue',
   'src/components/terminal/TerminalPanelContent.vue',

@@ -69,13 +69,13 @@ func TestCatalogMatchesRegisteredTools(t *testing.T) {
 	sort.Strings(metas)
 	require.Equal(t, registered, metas, "metas 里不能多出或缺少工具")
 
-	// 业务工具数量固定为 94（41 个原有工具 + 23 个 browser_* + 2 个记忆工具 +
+	// 业务工具数量固定为 93（40 个原有工具 + 23 个 browser_* + 2 个记忆工具 +
 	// 5 个知识库写工具 + 7 个端口映射工具 + 3 个桥接器/映射探测工具 + 1 个 skill_write
 	// + 7 个工作流工具 + 4 个待办工具 + 1 个 start_chat；不含已删除的 ping 验证工具、list_skills 与 read_user_guide ——
 	// 后者现在是出厂技能）。
 	// 端口映射与「设备服务」已合并：网络、服务两层的 5 个工具退场，设备服务
 	// 的登记/修改/删除就是建/改/删一条桥接器映射（端口映射那 7 个工具）。
-	require.Len(t, registered, 94)
+	require.Len(t, registered, 93)
 }
 
 func TestCatalogShape(t *testing.T) {
@@ -94,7 +94,6 @@ func TestCatalogShape(t *testing.T) {
 	require.True(t, isReadOnly("list_tasks"))
 	require.True(t, isReadOnly("get_task"))
 	require.True(t, isReadOnly("search_conversations"))
-	require.True(t, isReadOnly("query_usage"))
 	require.True(t, isReadOnly("list_task_executions"))
 	require.True(t, isReadOnly("get_forge_binding"))
 	// 新加的三个浏览器工具里，两个网络工具是只读；cookies 不是（交出的
@@ -149,7 +148,6 @@ func TestCatalogGroupMembership(t *testing.T) {
 			"add_kb_document", "create_kb_collection", "delete_kb_collection", "delete_kb_document",
 			"list_kb_collections", "list_kb_documents", "reindex_kb_collection", "search_knowledge_base",
 		},
-		GroupUsage: {"query_usage"},
 		GroupTodo:  {"add_todo", "delete_todo", "list_todos", "update_todo"},
 		GroupWorkflow: {
 			"check_workflow", "create_workflow", "delete_workflow",

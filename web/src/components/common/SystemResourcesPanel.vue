@@ -90,50 +90,34 @@
           <span class="resource-value">{{ formatRate(resources.network.download_rate) }}</span>
         </div>
       </div>
-      <!-- Usage meter, last. The header capsule is a desktop surface; on a
-           phone this panel is the only place the same numbers appear, so it
-           sits at the tail rather than competing with machine health.
-           The whole row is the entry point to the rule's settings: there is
-           nothing to interact with here beyond "why is it this number".
-
-           With no rule the row still renders, as a placeholder that says so.
-           Hiding it would leave a phone user with no discoverable path to the
-           feature at all. -->
+      <!-- Usage monitor entry, last. The header capsule is a desktop surface;
+           on a phone this panel is the only place the same numbers appear. -->
       <button
-        v-if="showUsageMeter"
+        v-if="showUsageMonitor"
         type="button"
         class="resource-row usage-row"
-        :class="{ 'usage-row--placeholder': !meterStatus.enabled }"
-        :aria-label="meterStatus.enabled ? t('usageMeter.adjust') : t('usageMeter.setupHint')"
-        :title="meterStatus.enabled ? t('usageMeter.adjust') : t('usageMeter.setupHint')"
+        :class="{ 'usage-row--placeholder': !monitorSelected }"
+        :aria-label="monitorSelected ? t('usageMonitor.manage') : t('usageMonitor.setupHint')"
+        :title="monitorSelected ? t('usageMonitor.manage') : t('usageMonitor.setupHint')"
         data-action="usage-settings"
         @click="$emit('open-usage-settings')"
       >
         <span class="resource-header">
-          <Gauge :size="13" class="resource-icon" :class="`usage-icon is-${meterState}`" />
-          <!-- Placeholder: name the feature and what to do, not a label plus a
-               blank value. An empty value slot reads as "no data", which is a
-               different (and wrong) message from "not configured". -->
-          <template v-if="meterStatus.enabled">
-            <span class="resource-label">{{ t(metricLabelKey) }}</span>
-            <span class="resource-value" :class="`usage-value is-${meterState}`">
-              {{ meterUsed }}<span class="usage-quota"> / {{ hasQuota ? meterQuota : INFINITE }}</span>
-            </span>
+          <Gauge :size="13" class="resource-icon usage-icon" :class="`is-${monitorState}`" />
+          <template v-if="monitorSelected">
+            <span class="resource-label">{{ monitorSelected.name }}</span>
+            <span class="resource-value usage-value" :class="`is-${monitorState}`">{{ monitorValue }}</span>
           </template>
-          <span v-else class="resource-label">{{ t('usageMeter.setupHint') }}</span>
+          <span v-else class="resource-label">{{ t('usageMonitor.setupHint') }}</span>
           <ChevronRight :size="12" class="usage-chevron" />
         </span>
-        <template v-if="meterStatus.enabled">
-          <!-- The bar only means something against a budget: without one it
-               would be an empty track claiming a measurement that does not
-               exist. Same rule as the desktop capsule. -->
-          <span v-if="hasQuota" class="progress-bar usage-bar">
-            <span class="usage-fill" :class="`is-${meterState}`" :style="{ width: fillPercent + '%' }"></span>
-            <span v-if="hasCycle" class="usage-mark" :style="{ left: expectedPercent + '%' }"></span>
+        <template v-if="monitorSelected && monitorWorst">
+          <span class="progress-bar usage-bar">
+            <span class="usage-fill" :class="`is-${monitorState}`" :style="{ width: monitorPercent + '%' }"></span>
           </span>
           <span class="usage-meta">
-            <span>{{ periodLabel }}</span>
-            <span class="usage-badge" :class="`is-${meterState}`">{{ meterBadge }}</span>
+            <span>{{ monitorWindowLabel }}</span>
+            <span class="usage-badge" :class="`is-${monitorState}`">{{ monitorStatusText }}</span>
           </span>
         </template>
       </button>
@@ -154,77 +138,52 @@
 <script setup>
 import { Cpu, Activity, MemoryStick, Database, HardDriveDownload, HardDriveUpload, CloudDownload, CloudUpload, Server, ArrowLeftRight, WifiOff, Gauge, ChevronRight } from 'lucide-vue-next'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useSystemResources } from '@/composables/useSystemResources'
-import { useUsageMeter } from '@/composables/useUsageMeter'
+import { useUsageMonitors } from '@/composables/useUsageMonitors'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
-import { formatUsageMeterValue, usageMeterMetricLabelKey } from '@/utils/usageFormat'
+import { formatPercent, windowStatus, worstStatus, worstWindow } from '@/utils/usageMonitor'
 
 const { t } = useI18n()
 const { resources, startPolling, stopPolling } = useSystemResources()
-const { status: meterStatus, meterState, fillPercent, expectedPercent, hasData, hasQuota, hasCycle } = useUsageMeter()
+const { selected: monitorSelected, loaded: monitorsLoaded, load: loadMonitors } = useUsageMonitors()
 const { isWideScreen } = useWideScreenLayout()
+
+onMounted(() => {
+    void loadMonitors()
+})
 
 const props = defineProps({
     showServerSwitch: { type: Boolean, default: false },
     wsStatus: { type: String, default: 'connected' },
 })
 
-// Wide screens have the header capsule, so repeating the meter here would show
-// the same numbers twice on one screen. Phones have no capsule (deliberately:
-// the header is a desktop surface), which is exactly why this row exists.
-//
-// Gated on `hasData` (the first fetch landed), not on `enabled`: with no rule
-// the row renders as a placeholder pointing at the settings page, and hiding it
-// would leave a phone user with no way to discover the feature.
-const showUsageMeter = computed(
-    () => !isWideScreen.value && hasData.value,
+// Wide screens have the header capsule, so repeating the monitor here would show
+// the same numbers twice on one screen. Phones have no capsule.
+const showUsageMonitor = computed(
+    () => !isWideScreen.value && monitorsLoaded.value,
 )
 
-const meterUsed = computed(() =>
-    formatUsageMeterValue(meterStatus.value.metric ?? 'cost', meterStatus.value.actual ?? 0, { compact: true }),
-)
-/** The row's word names what is counted, same rule as the header capsule. */
-const metricLabelKey = computed(() => usageMeterMetricLabelKey(meterStatus.value.metric))
-const meterQuota = computed(() =>
-    formatUsageMeterValue(meterStatus.value.metric ?? 'cost', meterStatus.value.quota ?? 0, { compact: true }),
-)
-
-/** An unset quota / period means infinite, not absent (same rule as the capsule). */
-const INFINITE = '\u221e'
-
-
-const meterBadge = computed(() => {
-    if (meterState.value === 'full') return t('usageMeter.badgeFull')
-    if (meterState.value === 'over') {
-        const expected = meterStatus.value.expected ?? 0
-        const actual = meterStatus.value.actual ?? 0
-        const pct = expected > 0 ? Math.round(((actual - expected) / expected) * 100) : 0
-        return t('usageMeter.badgeOver', { pct })
-    }
-    // Without a quota there is nothing to be within; without a cycle there is no
-    // "by now" to compare against. Either way the badge reports what it can see
-    // rather than asserting a budget the user never set.
-    if (!hasQuota.value) return t('usageMeter.badgeNoQuota')
-    if (!hasCycle.value) return t('usageMeter.badgeNoCycle')
-    return t('usageMeter.badgeOk')
+const monitorWorst = computed(() => worstWindow(monitorSelected.value?.snapshot))
+const monitorState = computed(() => {
+    const st = worstStatus(monitorSelected.value?.snapshot)
+    return st === 'exhausted' ? 'full' : st === 'warning' ? 'over' : st === 'ok' ? 'ok' : 'off'
 })
-
-/**
- * The window line. Same three shapes as the desktop popover: no cycle counts
- * against ∞ (it never rolls over), and no anchor at all means the whole ledger.
- */
-const periodLabel = computed(() => {
-    const start = meterStatus.value.cycleStart
-    if (!hasCycle.value) {
-        if (!start) return t('usageMeter.allTime')
-        return t('usageMeter.dayOfCycle', { day: meterStatus.value.dayInCycle, days: INFINITE })
-    }
-    return t('usageMeter.dayOfCycle', {
-        day: meterStatus.value.dayInCycle,
-        days: meterStatus.value.periodDays ?? 0,
-    })
+const monitorPercent = computed(() => Math.min(100, Math.max(0, monitorWorst.value?.win.usedPercent ?? 0)))
+const monitorValue = computed(() => monitorWorst.value ? formatPercent(monitorWorst.value.win.usedPercent) : t('usageMonitor.noData'))
+const monitorWindowLabel = computed(() => {
+    const k = monitorWorst.value?.kind
+    if (k === '5h') return t('usageMonitor.window5h')
+    if (k === 'week') return t('usageMonitor.windowWeek')
+    if (k === 'month') return t('usageMonitor.windowMonth')
+    return k || ''
+})
+const monitorStatusText = computed(() => {
+    const st = windowStatus(monitorWorst.value?.win)
+    if (st === 'exhausted') return t('usageMonitor.statusExhausted')
+    if (st === 'warning') return t('usageMonitor.statusWarning')
+    return t('usageMonitor.statusOk')
 })
 
 const wsDisconnected = computed(() => props.wsStatus === 'disconnected' || props.wsStatus === 'reconnecting')

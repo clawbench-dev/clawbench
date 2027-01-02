@@ -11,9 +11,9 @@
  */
 export default {
   zh: {
-    desc: '查看 token、积分和耗时统计。',
+    desc: '查看模型提供商的用量额度与代码统计。',
   },
   en: {
-    desc: 'Token, credit and wall-clock usage.',
+    desc: 'Provider usage quotas and code statistics.',
   },
 } as const

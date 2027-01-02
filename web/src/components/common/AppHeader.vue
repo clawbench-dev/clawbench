@@ -76,14 +76,7 @@
          no rule the component renders a placeholder entry that leads to the
          settings page. Gating on `enabled` would hide the only hint that the
          feature exists. -->
-    <UsageMeterPopover
-      v-if="showUsageMeter"
-      :status="usageMeter.status.value"
-      :state="usageMeter.meterState.value"
-      :fill-percent="usageMeter.fillPercent.value"
-      :expected-percent="usageMeter.expectedPercent.value"
-      class="usage-meter-slot"
-    />
+    <UsageMeterPopover v-if="showUsageMeter" class="usage-meter-slot" />
 
     <AppMenuPanel :open="dropdownOpen" :panel-style="dropdownStyle" :register-panel="setProjectPanelRef">
       <div class="app-menu-title">{{ t('appHeader.projects') }}</div>
@@ -348,7 +341,7 @@ import { useDirtyCheckoutConfirm } from '@/composables/useDirtyCheckoutConfirm'
 import { apiGet, apiPost } from '@/utils/api'
 import { localConfig, serverConfig } from '@/composables/useSettingsConfig'
 import { useSystemResources } from '@/composables/useSystemResources'
-import { useUsageMeter } from '@/composables/useUsageMeter'
+import { useUsageMonitors } from '@/composables/useUsageMonitors'
 import UsageMeterPopover from '@/components/common/UsageMeterPopover.vue'
 import { useSystemPressure } from '@/composables/useSystemPressure'
 import { useBadgeHighlight } from '@/composables/useBadgeHighlight'
@@ -376,7 +369,7 @@ const {
   close: closeWindow,
 } = useWindowControls()
 const { resources, startBackgroundPolling, stopBackgroundPolling } = useSystemResources()
-const usageMeter = useUsageMeter()
+const usageMonitors = useUsageMonitors()
 const switchTab = inject<(tab: string) => void>('switchTab')
 const { isWideScreen, leftTab, activePane } = useWideScreenLayout()
 // Single source for "is the capsule in the header" — the template gate and the
@@ -384,7 +377,7 @@ const { isWideScreen, leftTab, activePane } = useWideScreenLayout()
 // the style block) must never disagree: a class without the element leaves the
 // theme button unpushed, and an element without the class leaves the capsule
 // stranded next to the project badge.
-const showUsageMeter = computed(() => isWideScreen.value && usageMeter.hasData.value)
+const showUsageMeter = computed(() => isWideScreen.value && usageMonitors.loaded.value)
 const activeTab = inject<Ref<string>>('activeTab', ref('chat'))
 const shortcutContext = computed<ShortcutContext>(() =>
   resolveShortcutContext({
@@ -1151,10 +1144,8 @@ onMounted(() => {
     document.addEventListener('click', onClickOutside)
     document.addEventListener('visibilitychange', onBlinkVisibilityChange)
     startBackgroundPolling()
-    // Usage meter: one fetch on mount, then WS-driven (see useUsageMeter).
-    // Fetched here rather than in the capsule component so the popover opens
-    // with data already present.
-    void usageMeter.refresh()
+    // Usage monitor: one fetch on mount, then WS-driven (see useUsageMonitors).
+    void usageMonitors.load()
     // Warm the recent-projects cache so the first open is already instant.
     // Failures are swallowed inside loadRecentProjects (the cache stays cold
     // and the open path falls back to the loading state).

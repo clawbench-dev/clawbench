@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { getServerFieldToLabelKey, categoryItems, categoryHasPanels, isPanelOnlyCategory, getCategoryPanels, isSubPageRoute, getSubPagePanel, getSubPageTitleKey, subPagePanelMap, buildFontFamilyOptions, isDependsOnMet, formatAnchorForDisplay } from '@/components/settings/settingsFieldMap'
+import { getServerFieldToLabelKey, categoryItems, categoryHasPanels, isPanelOnlyCategory, getCategoryPanels, isSubPageRoute, getSubPagePanel, getSubPageTitleKey, subPagePanelMap, buildFontFamilyOptions, isDependsOnMet } from '@/components/settings/settingsFieldMap'
 import { UI_SCALE_STEP, UI_SCALE_MANUAL_MIN, UI_SCALE_MANUAL_MAX } from '@/utils/uiScale'
 import { SETTINGS_KEY_PREFIX } from '@/utils/settingsStorage'
 import { localConfig } from '@/composables/useSettingsConfig'
@@ -1478,149 +1478,25 @@ describe('placeholder items (section openers)', () => {
   })
 })
 
-// The usage meter is its own settings category, sitting beside 消息推送 in the
-// 功能 group — not a card nested inside the push-channel category. It is
-// a notification feature, but "cycle / metric / budget" is a separate subject;
-// nesting it under push made it read as one more push channel.
-describe('usage meter is a sibling of push notifications', () => {
-  it('has its own category with exactly one panel', () => {
-    const panels = getCategoryPanels('usageMeter')
-    expect(panels.length).toBe(1)
-    expect(panels[0].panelId).toBe('usageMeter')
-    // Panel-only, so the category title is not repeated inside the card.
-    expect(isPanelOnlyCategory('usageMeter')).toBe(true)
+// The usage monitor is its own settings category, sitting beside 消息推送 in the
+// 功能 group. Its page is a custom card (multiple monitors, add/edit drawer),
+// not a flat field list, so the category holds one cardBody item.
+describe('usage monitor is a sibling of push notifications', () => {
+  it('has its own category with a custom card body', () => {
+    const entries = categoryItems.usageMeter ?? []
+    expect(entries).toHaveLength(1)
+    const entry = entries[0]
+    expect(entry.type).toBe('item')
+    const spec = (entry as { type: 'item'; spec: ItemSpec }).spec
+    expect(spec.key).toBe('usageMonitorCard')
+    expect(spec.sectionHeader).toBe('settings.items.usageMeter')
+    expect(spec.cardBody).toBeDefined()
+    expect(typeof spec.cardBody!.load).toBe('function')
   })
 
   it('is no longer inside the push-notification category', () => {
     const ids = getCategoryPanels('notification').map(p => p.panelId)
     expect(ids).toEqual(['push'])
-  })
-
-  it('the cycle start uses a picker, not free text', () => {
-    const cfg = getCategoryPanels('usageMeter')[0]
-    const anchor = cfg.commonFields.find(f => f.key === 'usage_meter.anchor_date')
-    expect(anchor).toBeDefined()
-    // `datetime` (date + time inputs), not `text`: the point of this assertion
-    // is that the value comes from native pickers rather than a free-text box
-    // the user can mistype. The anchor accepts an optional time of day, so it
-    // is no longer the date-only editor.
-    expect(anchor!.type).toBe('datetime')
-    expect(anchor!.type).not.toBe('text')
-  })
-
-  // The stored form is "YYYY-MM-DD" or "YYYY-MM-DDTHH:MM:SS"; a raw ISO "T" in
-  // a settings row reads as machine output. Midnight is stored date-only, so
-  // the transform only has to swap the separator.
-  it('formats a stored anchor without the ISO T separator', () => {
-    expect(formatAnchorForDisplay('2026-10-05')).toBe('2026-10-05')
-    expect(formatAnchorForDisplay('2026-10-05T14:30:00')).toBe('2026-10-05 14:30:00')
-    expect(formatAnchorForDisplay('')).toBe('')
-    expect(formatAnchorForDisplay(undefined)).toBe('')
-  })
-
-  // The entry row selects WHAT is counted, so it must be labelled "usage type"
-  // rather than reusing the category title ("Usage"). Sharing the title made the
-  // row read as a repeat of the page heading, with no hint about its value.
-  it('labels the entry row as the usage type, not the category title', () => {
-    const cfg = getCategoryPanels('usageMeter')[0]
-    const sel = cfg.entrySelector!
-    expect(sel.key).toBe('usage_meter.metric')
-    expect(sel.labelKey).toBe('settings.items.usageMeterMetric')
-    expect(sel.labelKey).not.toBe(cfg.titleKey)
-  })
-
-  // The description carries the "switching clears the quota" warning — the only
-  // notice a user gets before losing their stored quota. It must be wired up,
-  // not merely present in the locale table.
-  it('the entry row carries the quota-clearing warning as its description', () => {
-    const cfg = getCategoryPanels('usageMeter')[0]
-    expect(cfg.entrySelector!.descriptionKey).toBe('settings.items.usageMeterMetricDesc')
-  })
-})
-
-// The cycle can be a calendar month or a fixed number of days. The mode selector
-// decides which; a hard-coded day count would make "calendar month" impossible to
-// express, and a visible-but-ignored day field would let the user set a value
-// that does nothing.
-describe('usage meter cycle type', () => {
-  const cfg = () => getCategoryPanels('usageMeter')[0]
-
-  it('offers calendar month and fixed length', () => {
-    const mode = cfg().commonFields.find(f => f.key === 'usage_meter.cycle_mode')
-    expect(mode).toBeDefined()
-    expect(mode!.type).toBe('select')
-    expect(mode!.source).toBe('server')
-    expect((mode!.options ?? []).map(o => o.value)).toEqual(['monthly', 'fixed'])
-    // Fixed is the historical behaviour, so it must be what an unconfigured or
-    // pre-existing rule shows before the server responds.
-    expect(mode!.defaultValue).toBe('fixed')
-  })
-
-  // The day count only governs fixed cycles. Leaving it visible in monthly mode
-  // would present an editable number that the server ignores — the user would
-  // change it, see it saved, and get a 28-31 day cycle anyway.
-  it('hides the day count in monthly mode and shows it for fixed', () => {
-    const period = cfg().commonFields.find(f => f.key === 'usage_meter.period_days')
-    expect(period).toBeDefined()
-    expect(period!.dependsOn).toEqual({ key: 'usage_meter.cycle_mode', value: 'fixed' })
-
-    const getValue = (mode: unknown) => (key: string) =>
-      key === 'usage_meter.cycle_mode' ? mode : undefined
-    expect(isDependsOnMet(period!.dependsOn, getValue('monthly'))).toBe(false)
-    expect(isDependsOnMet(period!.dependsOn, getValue('fixed'))).toBe(true)
-  })
-
-  // The monitored set is part of the rule, not a per-request filter: the
-  // capsule and the alerts read the same value, so it has to be saved.
-  it('scopes the meter to agents and treats an empty selection as every agent', () => {
-    const scope = cfg().commonFields.find(f => f.key === 'usage_meter.agent_ids')
-    expect(scope).toBeDefined()
-    expect(scope!.type).toBe('multi-select')
-    expect(scope!.source).toBe('server')
-    // An empty list is a valid value ("every agent"), so the picker needs a
-    // one-click 全部 row instead of making the user untick every agent.
-    expect(scope!.allOptionKey).toBe('settings.items.usageMeterAgentsAll')
-    expect(cfg().requiredFields ?? []).not.toContain('usage_meter.agent_ids')
-  })
-
-  // Reading the panel top-down must answer "what does the number below mean?"
-  // before showing the number.
-  it('puts the cycle type above the start time and the day count', () => {
-    const keys = cfg().commonFields.map(f => f.key)
-    const modeAt = keys.indexOf('usage_meter.cycle_mode')
-    expect(modeAt).toBe(0)
-    expect(keys.indexOf('usage_meter.anchor_date')).toBeGreaterThan(modeAt)
-    expect(keys.indexOf('usage_meter.period_days')).toBeGreaterThan(modeAt)
-  })
-})
-
-
-// Every field of the usage-meter rule is optional; the enable switch is the only
-// on/off. These pin the panel wiring that makes that visible: the switch must be
-// part of the snapshot/save contract, and the numeric fields must accept 0
-// rather than treating it as "unset" (0 means "no cycle" / "no budget").
-describe('usage meter enable switch and optional fields', () => {
-  const cfg = () => getCategoryPanels('usageMeter')[0]
-
-  it('exposes the enable switch as the panel enable key', () => {
-    expect(cfg().enableKey).toBe('usage_meter.enabled')
-    // The label must exist and name the action, or the switch renders blank.
-    expect(cfg().enableLabelKey).toBe('settings.items.usageMeterEnabled')
-  })
-
-  // The enable key must be in the server-side field→label map, otherwise the
-  // restart dialog (and the panel's own save) cannot name it.
-  it('maps the enable key to its label', () => {
-    expect(getServerFieldToLabelKey()['usage_meter.enabled']).toBe('settings.items.usageMeterEnabled')
-  })
-
-  it('accepts 0 for the period and the quota', () => {
-    const period = cfg().commonFields.find(f => f.key === 'usage_meter.period_days')
-    const quota = cfg().commonFields.find(f => f.key === 'usage_meter.quota')
-    expect(period!.min).toBe(0)
-    expect(quota!.min).toBe(0)
-    // Neither is required: a rule with only an anchor is valid.
-    expect(cfg().requiredFields).toEqual([])
   })
 })
 

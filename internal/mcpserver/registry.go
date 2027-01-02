@@ -191,7 +191,6 @@ const (
 	GroupHistory  = "history"  // 对话记录：搜会话、项目清单、导出
 	GroupSession  = "session"  // 会话：启动一条新单聊会话并开始对话
 	GroupKB       = "kb"       // 知识库：检索 + 写入
-	GroupUsage    = "usage"    // 用量与花费
 	GroupTask     = "task"     // 定时任务（含事件任务要先查的仓库绑定）
 	GroupTodo     = "todo"     // 待办：列出 / 新建 / 修改 / 删除
 	GroupWorkflow = "workflow" // 工作流：流程的读写与检查
@@ -209,7 +208,7 @@ const (
 // Groups 返回分组顺序，也是设置页弹窗里的展示顺序。
 func Groups() []string {
 	return []string{
-		GroupHistory, GroupSession, GroupKB, GroupUsage, GroupTask, GroupTodo, GroupWorkflow, GroupAgent, GroupSkill,
+		GroupHistory, GroupSession, GroupKB, GroupTask, GroupTodo, GroupWorkflow, GroupAgent, GroupSkill,
 		GroupMemory, GroupMCP, GroupProfile, GroupSecret, GroupDevice, GroupProxy,
 		GroupBrowser,
 	}
@@ -220,7 +219,7 @@ func Groups() []string {
 // 名字必须与 tools_*.go 里 AddTool 的 Name 一致；两者由测试钉住
 // （缺一条元数据或多一条不存在的工具都会红），所以新增工具的人必须在这里补一行。
 //
-// 只读：list_* / get_* / search_* / query_usage，以及 export_session（只往
+// 只读：list_* / get_* / search_*，以及 export_session（只往
 // .clawbench/exports/ 写一个自动清理的文本文件，不改任何用户数据、不弹确认框）。
 // 危险：删除类 + 改配置。危险的工具即便被勾选启用，执行时仍由
 // internal/confirm 强制弹窗——开关只决定「暴不暴露」，不放宽这一步。
@@ -245,9 +244,6 @@ var toolMetas = map[string]toolMeta{
 	"add_kb_document":       {Label: "往知识库加文件", Group: GroupKB, NeedsConfirm: true},
 	"delete_kb_document":    {Label: "删除知识库文件", Group: GroupKB, NeedsConfirm: true},
 	"reindex_kb_collection": {Label: "重建知识库索引", Group: GroupKB, NeedsConfirm: true},
-
-	// ---- 用量与花费：只统计花费，不属于检索也不属于任务 ----
-	"query_usage": {Label: "查询用量与花费", Group: GroupUsage, ReadOnly: true},
 
 	// ---- 定时任务 + 事件任务要先查的仓库绑定 ----
 	"list_tasks":           {Label: "列出定时任务", Group: GroupTask, ReadOnly: true},

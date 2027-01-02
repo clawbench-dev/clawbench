@@ -29,7 +29,7 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 	t.Helper()
 	env, teardown := handlertest.Setup(t)
 	// 完整生产 schema 之外，用量统计的查询还 LEFT JOIN agents。
-	for _, ddl := range []string{handlertest.FullSchema, dbschema.AgentDDL} {
+	for _, ddl := range []string{handlertest.FullSchema, dbschema.AgentDDL, dbschema.UsageMonitorsDDL} {
 		_, err := store.WriteExec(ddl)
 		require.NoError(t, err)
 	}

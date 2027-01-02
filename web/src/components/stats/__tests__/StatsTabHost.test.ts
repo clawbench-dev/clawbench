@@ -20,7 +20,7 @@ vi.mock('@/stores/app', () => ({
 }))
 
 import StatsTabHost from '@/components/stats/StatsTabHost.vue'
-import { resetUsageStats, useUsageStats } from '@/composables/useUsageStats'
+import { __resetUsageMonitorsForTest } from '@/composables/useUsageMonitors'
 import { resetGitStats, useGitCodeStats } from '@/composables/useGitCodeStats'
 import { localConfig } from '@/composables/useSettingsConfig'
 import { readPanelState, writePanelState } from '@/utils/panelState'
@@ -28,7 +28,7 @@ import { readPanelState, writePanelState } from '@/utils/panelState'
 const zhMessages = {
   common: { loading: '加载中' },
   nav: { refresh: '刷新' },
-  gitStats: { tabUsage: '用量统计', tabCloc: '代码存量', tabDelta: '代码增量' },
+  gitStats: { tabUsage: '用量监控', tabCloc: '代码存量', tabDelta: '代码增量' },
   stats: { rangeTitle: 'x' },
 }
 
@@ -54,7 +54,7 @@ async function mountHost() {
     global: {
       plugins: [makeI18n()],
       stubs: {
-        UsageStatsPanel: stubChild('usage-panel'),
+        UsageMonitorPanel: stubChild('usage-panel'),
         ClocStatsPanel: stubChild('cloc-panel'),
         GitCodeStatsPanel: stubChild('git-panel'),
         AsyncComponentLoader: { template: '<span />' },
@@ -73,15 +73,15 @@ async function mountHost() {
 describe('StatsTabHost', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    resetUsageStats()
+    __resetUsageMonitorsForTest()
     resetGitStats()
-    mockApiGet.mockResolvedValue({ totals: {}, rows: [], languages: [] })
+    mockApiGet.mockResolvedValue({ totals: {}, rows: [], languages: [], monitors: [], providers: [] })
   })
 
   it('renders three page tabs and defaults to the usage panel active', async () => {
     const wrapper = await mountHost()
     const btns = wrapper.findAll('.panel-tab').map(b => b.text())
-    expect(btns).toEqual(['用量统计', '代码存量', '代码增量'])
+    expect(btns).toEqual(['用量监控', '代码存量', '代码增量'])
     const usage = wrapper.findComponent({ name: 'usage-panel' })
     const cloc = wrapper.findComponent({ name: 'cloc-panel' })
     const git = wrapper.findComponent({ name: 'git-panel' })
@@ -121,7 +121,7 @@ describe('StatsTabHost', () => {
   it('marks the clicked tab as active (accent indicator)', async () => {
     const wrapper = await mountHost()
     let activeTabs = wrapper.findAll('.panel-tab.active')
-    expect(activeTabs.map(b => b.text())).toEqual(['用量统计'])
+    expect(activeTabs.map(b => b.text())).toEqual(['用量监控'])
     const gitTab = wrapper.findAll('.panel-tab').find(b => b.text() === '代码增量')
     await gitTab!.trigger('click')
     await nextTick()
@@ -143,7 +143,7 @@ describe('StatsTabHost', () => {
 
   it('refresh button triggers a reload of the active panel', async () => {
     const wrapper = await mountHost()
-    const countUsage = () => mockApiGet.mock.calls.filter(c => String(c[0]).includes('/api/usage/stats')).length
+    const countUsage = () => mockApiGet.mock.calls.filter(c => String(c[0]).includes('/api/usage/monitors')).length
     const countCloc = () => mockApiGet.mock.calls.filter(c => String(c[0]).includes('/api/git/cloc')).length
     const countGit = () => mockApiGet.mock.calls.filter(c => String(c[0]).includes('/api/git/stats')).length
 
@@ -278,9 +278,9 @@ describe('StatsTabHost lazy panels', () => {
 describe('StatsTabHost — configured defaults', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    resetUsageStats()
+    __resetUsageMonitorsForTest()
     resetGitStats()
-    mockApiGet.mockResolvedValue({ totals: {}, rows: [], languages: [] })
+    mockApiGet.mockResolvedValue({ totals: {}, rows: [], languages: [], monitors: [], providers: [] })
     localConfig.statsDefaultTab = 'usage'
     localConfig.statsDefaultRange = '24h'
     localConfig.statsRememberLast = false
@@ -331,36 +331,19 @@ describe('StatsTabHost — configured defaults', () => {
     expect(activePanel(wrapper)).toBe('git')
   })
 
-  it('resets both panels to the configured range on reopen when not remembering', async () => {
+  it('resets the git panel to the configured range on reopen when not remembering', async () => {
     localConfig.statsDefaultRange = '7d'
     const wrapper = await mountHost()
-    const usage = useUsageStats()
     const git = useGitCodeStats()
 
-    usage.setRange({ rangeKey: '30d' })
     git.setRange({ rangeKey: '30d' })
-    expect(usage.filter.value.range.rangeKey).toBe('30d')
+    expect(git.range.value.rangeKey).toBe('30d')
 
     await wrapper.setProps({ active: false })
     await wrapper.setProps({ active: true })
     await nextTick()
 
-    expect(usage.filter.value.range.rangeKey).toBe('7d')
     expect(git.range.value.rangeKey).toBe('7d')
-  })
-
-  it('leaves a chosen range alone when 记住上次选择 is on', async () => {
-    localConfig.statsRememberLast = true
-    localConfig.statsDefaultRange = '7d'
-    const wrapper = await mountHost()
-    const usage = useUsageStats()
-
-    usage.setRange({ rangeKey: '30d' })
-    await wrapper.setProps({ active: false })
-    await wrapper.setProps({ active: true })
-    await nextTick()
-
-    expect(usage.filter.value.range.rangeKey).toBe('30d')
   })
 })
 
@@ -373,9 +356,9 @@ describe('StatsTabHost — configured defaults', () => {
 describe('StatsTabHost — 记住上次选择 persistence', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    resetUsageStats()
+    __resetUsageMonitorsForTest()
     resetGitStats()
-    mockApiGet.mockResolvedValue({ totals: {}, rows: [], languages: [] })
+    mockApiGet.mockResolvedValue({ totals: {}, rows: [], languages: [], monitors: [], providers: [] })
     localStorage.clear()
     localConfig.statsDefaultTab = 'usage'
     localConfig.statsRememberLast = false

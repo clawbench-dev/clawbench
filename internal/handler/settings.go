@@ -306,16 +306,6 @@ var hotReloadFields = map[string]bool{
 	// reconnects with the new list. Reporting it as cold would tell the user to
 	// restart for a feature whose whole point is not needing one.
 	"mcp.servers": true,
-	// Usage meter — the worker re-reads the rule every tick, so a changed rule
-	// takes effect without a restart. The handler also recreates the worker so
-	// the new rule is checked immediately instead of up to one interval later.
-	"usage_meter.enabled":     true,
-	"usage_meter.anchor_date": true,
-	"usage_meter.cycle_mode":  true,
-	"usage_meter.period_days": true,
-	"usage_meter.metric":      true,
-	"usage_meter.agent_ids":   true,
-	"usage_meter.quota":       true,
 	// Agent process environment. Read from ConfigInstance at spawn time, so a
 	// change applies to the next process without a restart.
 	"shell_env.inherit": true,
@@ -452,7 +442,6 @@ type configResponse struct {
 	KB                    configKB             `json:"kb"`
 	WebDAV                configWebDAV         `json:"webdav"`
 	GitHistory            configGitHistory     `json:"git_history"`
-	UsageMeter            configUsageMeter     `json:"usage_meter"`
 	SelfImprove           configSelfImprove    `json:"self_improve"`
 	MCP                   configMCP            `json:"mcp"`
 	ShellEnv              configShellEnv       `json:"shell_env"`
@@ -559,21 +548,6 @@ func parseMCPServers(raw []any) ([]model.MCPServer, error) {
 		out = append(out, srv)
 	}
 	return out, nil
-}
-
-// configUsageMeter exposes the usage-meter rule.
-//
-// The two internal bookkeeping fields (notified_cycle_start / notified_stage)
-// are deliberately absent: they describe the server's notification progress,
-// not user configuration, and the UI has nothing to do with them.
-type configUsageMeter struct {
-	Enabled    bool     `json:"enabled"`
-	AnchorDate string   `json:"anchor_date"`
-	CycleMode  string   `json:"cycle_mode"`
-	PeriodDays int      `json:"period_days"`
-	Metric     string   `json:"metric"`
-	AgentIDs   []string `json:"agent_ids"`
-	Quota      float64  `json:"quota"`
 }
 
 // configShellEnv exposes the agent process environment switch.
@@ -1371,7 +1345,7 @@ func absWallpaperPath(name string) string {
 // Any path not in this list will be rejected with 400 Bad Request.
 //
 // 这张表**只放不属于任何功能的字段**（user.nickname、chat.*、upload.*、
-// usage_meter.* …）。属于某个功能的字段（mail.*、kb.*、forge.*、share.*、
+// mail.* …）。属于某个功能的字段（mail.*、kb.*、forge.*、share.*、
 // tasks.*、terminal.*）由功能自己在其 plugins.Plugin.ConfigFields 里声明，
 // 见 IsPatchablePath。
 //
@@ -1542,17 +1516,6 @@ var PatchableConfigPaths = map[string]bool{
 	// MCP server list — hot: connections compare a policy hash each turn, so a
 	// change takes effect on the next turn without a restart.
 	"mcp.servers": true,
-	// Usage meter rule. The two internal state fields
-	// (notified_cycle_start / notified_stage) are deliberately absent: they are
-	// service-owned bookkeeping, and letting a client write them would let it
-	// suppress or duplicate the notification.
-	"usage_meter.enabled":     true,
-	"usage_meter.anchor_date": true,
-	"usage_meter.cycle_mode":  true,
-	"usage_meter.period_days": true,
-	"usage_meter.metric":      true,
-	"usage_meter.agent_ids":   true,
-	"usage_meter.quota":       true,
 	// Agent process environment (opt-in, off by default).
 	"shell_env.inherit": true,
 	// draw.io editor download source. Validated and applied below; without this
@@ -2014,18 +1977,6 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			Hide:         cfg.WebDAV.Hide,
 		},
 		GitHistory: configGitHistory{PageSize: cfg.GitHistory.PageSize},
-		UsageMeter: configUsageMeter{
-			Enabled:    cfg.UsageMeter.Enabled,
-			AnchorDate: cfg.UsageMeter.AnchorDate,
-			// Normalized, never the raw stored value: an install from before
-			// cycle_mode existed stores "" and the settings page has to show a
-			// selected option, not a blank dropdown.
-			CycleMode:  model.NormalizeUsageMeterCycleMode(cfg.UsageMeter.CycleMode),
-			PeriodDays: cfg.UsageMeter.PeriodDays,
-			Metric:     cfg.UsageMeter.Metric,
-			AgentIDs:   cfg.UsageMeter.AgentIDs,
-			Quota:      cfg.UsageMeter.Quota,
-		},
 		SelfImprove: configSelfImprove{
 			Enabled:             cfg.SelfImprove.Enabled,
 			Interval:            cfg.SelfImprove.Interval,
@@ -2146,16 +2097,7 @@ func serveConfigPatch(w http.ResponseWriter, r *http.Request) {
 	model.PublishMCPSnapshot(model.ConfigInstance.MCP)
 	model.PublishCompactionSnapshot(model.ConfigInstance.Chat.Compaction)
 
-	// The usage-meter rule change may have cleared the notification state in
-	// memory. Those two fields are service-owned and absent from the patch, so
-	// writeConfigYAML (which only merges keys present in the patch) would leave
-	// the OLD values on disk — and a restart before the new rule notifies would
-	// read them back, silently suppressing the notification for the rest of the
-	// cycle. Merge them into the same atomic write.
 	writePatch := patch
-	if _, ok := patch["usage_meter"].(map[string]any); ok {
-		writePatch = mergeUsageMeterStateIntoPatch(patch)
-	}
 	// The WebDAV password generated during applyConfigPatch has the same shape
 	// of problem: it exists only in ConfigInstance (and in the patch that
 	// triggered it, not at all). writeConfigYAML merges only the keys present in
@@ -2478,7 +2420,7 @@ var errInvalidUserNickname = errors.New("invalid user nickname")
 type configValueError struct {
 	// MsgKey is the message id in internal/i18n/locales.
 	MsgKey string
-	// Field is the config path that failed, e.g. "usage_meter.period_days".
+	// Field is the config path that failed, e.g. "mail.sync_interval_minutes".
 	Field string
 	// Data supplies the template variables the message references.
 	Data map[string]any
@@ -2696,92 +2638,6 @@ func validMeetingAttendeeName(s string) bool {
 // profile is optional, so an empty value is valid.
 func validUserProfile(s string) bool {
 	return utf8.RuneCountInString(strings.TrimSpace(s)) <= model.MaxUserProfileRunes
-}
-
-// usageMeterAgentIDs decodes the rule's agent filter. The wire shape is a JSON
-// array of ids; anything else (a bare string, a non-string element) is a client
-// error rather than something to coerce, because coercing would persist a rule
-// that silently monitors the wrong set.
-func usageMeterAgentIDs(raw any) ([]string, bool) {
-	arr, ok := raw.([]any)
-	if !ok {
-		return nil, false
-	}
-	out := make([]string, 0, len(arr))
-	for _, e := range arr {
-		s, ok := e.(string)
-		if !ok {
-			return nil, false
-		}
-		out = append(out, s)
-	}
-	return out, true
-}
-
-// validateUsageMeterRule checks a usage-meter rule that has already been merged
-// with the stored config, so a partial PATCH is validated against the values it
-// will actually run with.
-//
-// Every field is optional. A rule with nothing configured is valid (it means
-// "off in practice" — the meter reports nothing), and so is any subset:
-// an anchor with no quota, a quota with no anchor, an anchor with no period.
-// The point of the feature is to show the largest thing the user's input
-// supports, so a missing field is a smaller readout, not an error.
-//
-// What is NOT allowed is a value the arithmetic cannot use: an unparsable
-// anchor, an unknown metric or cycle mode, or a negative quota / period. Those
-// would silently produce wrong numbers rather than obviously missing ones.
-func validateUsageMeterRule(r model.UsageMeterConfig) error {
-	if r.Quota < 0 {
-		return &configValueError{MsgKey: "UsageMeterQuotaNegative", Field: "usage_meter.quota"}
-	}
-	if r.PeriodDays < 0 {
-		return &configValueError{
-			MsgKey: "UsageMeterPeriodRange", Field: "usage_meter.period_days",
-			Data: map[string]any{"Max": model.MaxUsageMeterPeriodDays},
-		}
-	}
-	if !model.IsValidUsageMeterCycleMode(r.CycleMode) {
-		return &configValueError{MsgKey: "UsageMeterCycleModeInvalid", Field: "usage_meter.cycle_mode"}
-	}
-	// An empty anchor is legal ("since the beginning of the ledger"). Only a
-	// value that is present but unparsable is an error.
-	if r.AnchorDate != "" {
-		// Parsed in local time to match how the service interprets the anchor: a
-		// date-only value means 00:00, a date-time value means that wall-clock
-		// instant, both in the server's timezone.
-		if _, err := model.ParseUsageMeterAnchor(r.AnchorDate); err != nil {
-			return &configValueError{MsgKey: "UsageMeterAnchorInvalid", Field: "usage_meter.anchor_date"}
-		}
-	}
-	// PeriodDays only governs "fixed" cycles. In "monthly" mode the cycle
-	// length comes from the calendar, so a stored day count is dormant.
-	if model.NormalizeUsageMeterCycleMode(r.CycleMode) == model.UsageMeterCycleFixed {
-		if r.PeriodDays > model.MaxUsageMeterPeriodDays {
-			return &configValueError{
-				MsgKey: "UsageMeterPeriodRange",
-				Field:  "usage_meter.period_days",
-				Data:   map[string]any{"Max": model.MaxUsageMeterPeriodDays},
-			}
-		}
-	}
-	// Metric may be empty on a rule that was never configured; the service
-	// treats that as "disabled" until ApplyDefaults fills the default in.
-	if r.Metric != "" && !model.IsValidUsageMeterMetric(r.Metric) {
-		return &configValueError{MsgKey: "UsageMeterMetricInvalid", Field: "usage_meter.metric"}
-	}
-	if len(r.AgentIDs) > model.MaxUsageMeterAgents {
-		return &configValueError{
-			MsgKey: "UsageMeterAgentsTooMany", Field: "usage_meter.agent_ids",
-			Data: map[string]any{"Max": model.MaxUsageMeterAgents},
-		}
-	}
-	for _, id := range r.AgentIDs {
-		if strings.TrimSpace(id) == "" {
-			return &configValueError{MsgKey: "UsageMeterAgentsInvalid", Field: "usage_meter.agent_ids"}
-		}
-	}
-	return nil
 }
 
 // applySTTVLLMPatch writes the OpenAI-compatible engine's own fields.
@@ -3195,71 +3051,6 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 					return fmt.Errorf("mcp.servers[%d].command %q not found in PATH", i, srv.Command)
 				}
 			}
-		}
-	}
-
-	// Usage meter. Validation is cross-field on the MERGED value (existing
-	// config overlaid with the patch), because a partial patch — e.g. only
-	// `quota` — must be validated against the anchor and metric it will
-	// actually run with, not against empty strings.
-	if um, ok := patch["usage_meter"].(map[string]any); ok {
-		effective := model.ConfigInstance.UsageMeter
-		// A present-but-wrong-typed value is an ERROR, not "skip this field".
-		// Skipping would leave the bad value in the patch, which writeConfigYAML
-		// writes verbatim: a string quota persists as `quota: "5000000"` and the
-		// NEXT STARTUP FAILS to unmarshal the config and exits. The frontend
-		// happens to send numbers today; the server must not depend on that.
-		if raw, present := um["enabled"]; present {
-			v, ok := raw.(bool)
-			if !ok {
-				return &configValueError{MsgKey: "UsageMeterEnabledNotBool", Field: "usage_meter.enabled"}
-			}
-			effective.Enabled = v
-		}
-		if raw, present := um["anchor_date"]; present {
-			v, ok := raw.(string)
-			if !ok {
-				return &configValueError{MsgKey: "UsageMeterAnchorNotString", Field: "usage_meter.anchor_date"}
-			}
-			effective.AnchorDate = v
-		}
-		if raw, present := um["cycle_mode"]; present {
-			v, ok := raw.(string)
-			if !ok {
-				return &configValueError{MsgKey: "UsageMeterCycleModeInvalid", Field: "usage_meter.cycle_mode"}
-			}
-			effective.CycleMode = v
-		}
-		if raw, present := um["period_days"]; present {
-			v, ok := raw.(float64)
-			if !ok {
-				return &configValueError{MsgKey: "UsageMeterPeriodNotNumber", Field: "usage_meter.period_days"}
-			}
-			effective.PeriodDays = int(v)
-		}
-		if raw, present := um["metric"]; present {
-			v, ok := raw.(string)
-			if !ok {
-				return &configValueError{MsgKey: "UsageMeterMetricNotString", Field: "usage_meter.metric"}
-			}
-			effective.Metric = v
-		}
-		if raw, present := um["agent_ids"]; present {
-			ids, ok := usageMeterAgentIDs(raw)
-			if !ok {
-				return &configValueError{MsgKey: "UsageMeterAgentsInvalid", Field: "usage_meter.agent_ids"}
-			}
-			effective.AgentIDs = ids
-		}
-		if raw, present := um["quota"]; present {
-			v, ok := raw.(float64)
-			if !ok {
-				return &configValueError{MsgKey: "UsageMeterQuotaNotNumber", Field: "usage_meter.quota"}
-			}
-			effective.Quota = v
-		}
-		if err := validateUsageMeterRule(effective); err != nil {
-			return err
 		}
 	}
 
@@ -4269,110 +4060,6 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 		}
 	}
 
-	// Usage meter: the rule itself. The two internal state fields
-	// (notified_cycle_start / notified_stage) are NOT patchable — they are
-	// written by the service layer under configMutex.
-	//
-	// A rule that actually CHANGED re-arms notification: the user asked for a
-	// different budget, so the new budget deserves its own warning instead of
-	// inheriting the old one's "already told you" flag. A patch that leaves the
-	// rule identical must NOT re-arm — the settings panel sends the whole panel
-	// on every save, so an unconditional clear would re-notify the user every
-	// time they opened the panel and pressed save without changing anything.
-	if um, ok := patch["usage_meter"].(map[string]any); ok {
-		before := cfg.UsageMeter
-		// Normalize the BASELINE the same way as the post-patch value below, so
-		// the change detection compares like with like. An empty cycle_mode IS
-		// "fixed" and an empty metric IS the default, so filling them in must not
-		// register as "the user changed the rule" — that would re-arm the
-		// notification and clear the quota on a save that changed nothing.
-		before.CycleMode = model.NormalizeUsageMeterCycleMode(before.CycleMode)
-		if before.Metric == "" {
-			before.Metric = model.UsageMeterMetricCost
-		}
-		if v, ok := um["enabled"].(bool); ok {
-			cfg.UsageMeter.Enabled = v
-		}
-		if v, ok := um["anchor_date"].(string); ok {
-			cfg.UsageMeter.AnchorDate = v
-		}
-		if v, ok := um["cycle_mode"].(string); ok {
-			cfg.UsageMeter.CycleMode = v
-		}
-		if v, ok := um["period_days"].(float64); ok {
-			cfg.UsageMeter.PeriodDays = int(v)
-		}
-		if v, ok := um["metric"].(string); ok {
-			cfg.UsageMeter.Metric = v
-		}
-		if v, ok := um["agent_ids"]; ok {
-			ids, idsOK := usageMeterAgentIDs(v)
-			if !idsOK {
-				// The validator rejected this shape before we got here; a
-				// hand-built patch that skipped it must not silently clear the
-				// filter either, so leave the stored value alone.
-				slog.Warn("settings: ignoring malformed usage_meter.agent_ids")
-			} else {
-				cfg.UsageMeter.AgentIDs = ids
-			}
-		}
-		if v, ok := um["quota"].(float64); ok {
-			cfg.UsageMeter.Quota = v
-		}
-		// A metric change invalidates the quota's meaning ($20 becoming 20
-		// tokens). Clear it here, in the SAME patch, rather than leaving it to a
-		// second client request: two writes would expose a window where the new
-		// metric runs against the old quota's number, and the worker wakes
-		// within seconds of a PATCH.
-		if _, quotaInPatch := um["quota"]; !quotaInPatch && before.Metric != cfg.UsageMeter.Metric {
-			cfg.UsageMeter.Quota = 0
-		}
-		// Clamp the period to the range the arithmetic can aggregate. Unlike the
-		// quota-derived defaults, 0 is a MEANINGFUL value here ("no cycle"), so
-		// it is left alone rather than replaced with a synthesized 30 days —
-		// that would silently reset the user's running total every month.
-		if cfg.UsageMeter.PeriodDays < 0 {
-			cfg.UsageMeter.PeriodDays = 0
-		}
-		if cfg.UsageMeter.PeriodDays > model.MaxUsageMeterPeriodDays {
-			cfg.UsageMeter.PeriodDays = model.MaxUsageMeterPeriodDays
-		}
-		// A rule the user just configured (anything set, but no enable flag
-		// written) is implicitly on: the whole panel is sent on save, and a
-		// checkbox the user never touched reads as false. Only a rule with
-		// nothing configured stays off, so an untouched panel cannot turn a
-		// working meter off by accident.
-		//
-		// Deliberately NOT here: enabling is not implied by the patch. The
-		// settings panel always sends `enabled` (it is a field of the panel), so
-		// inferring it would only cover hand-written API calls — at the price of
-		// making every partial patch look like a change and re-arming the
-		// notification. Upgrades are covered by ApplyDefaults instead.
-		//
-		// Mirror ApplyDefaults for the shape a rule needs in order to compute
-		// anything. Without this, a rule created from a fresh install (where the
-		// metric has never been written) would reach the service with an empty
-		// metric and report itself disabled until the next restart: the panel
-		// would look saved while the capsule stayed a placeholder.
-		if model.UsageMeterConfigured(cfg.UsageMeter) {
-			cfg.UsageMeter.CycleMode = model.NormalizeUsageMeterCycleMode(cfg.UsageMeter.CycleMode)
-			if cfg.UsageMeter.Metric == "" {
-				cfg.UsageMeter.Metric = model.UsageMeterMetricCost
-			}
-		}
-		changed := before.Enabled != cfg.UsageMeter.Enabled ||
-			before.AnchorDate != cfg.UsageMeter.AnchorDate ||
-			before.CycleMode != cfg.UsageMeter.CycleMode ||
-			before.PeriodDays != cfg.UsageMeter.PeriodDays ||
-			before.Metric != cfg.UsageMeter.Metric ||
-			!slices.Equal(before.AgentIDs, cfg.UsageMeter.AgentIDs) ||
-			before.Quota != cfg.UsageMeter.Quota
-		if changed {
-			cfg.UsageMeter.NotifiedCycleStart = ""
-			cfg.UsageMeter.NotifiedStage = ""
-		}
-	}
-
 	// Also update global variables for hot-reloadable fields
 	applyHotReloadGlobals()
 }
@@ -4883,39 +4570,6 @@ func joinArgs(args []string) string {
 // quotes using the '\” idiom safe for POSIX shells.
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
-// mergeUsageMeterStateIntoPatch returns a shallow copy of patch whose
-// usage_meter object also carries the two service-owned notification-state
-// fields from the CURRENT in-memory config.
-//
-// Needed because a rule change clears that state in memory (see
-// applyConfigPatch) while writeConfigYAML only merges the keys the patch
-// mentions — so without this the cleared state never reaches disk, and a
-// restart before the new rule notifies would resurrect the old stage and
-// suppress the notification for the rest of the cycle.
-//
-// The values are read from ConfigInstance rather than taken as arguments: at
-// this point applyConfigPatch has already applied the new rule and cleared the
-// state, so memory is the authority. Caller must hold configMutex.
-func mergeUsageMeterStateIntoPatch(patch map[string]any) map[string]any {
-	um, ok := patch["usage_meter"].(map[string]any)
-	if !ok {
-		return patch
-	}
-	merged := make(map[string]any, len(um)+2)
-	for k, v := range um {
-		merged[k] = v
-	}
-	merged["notified_cycle_start"] = model.ConfigInstance.UsageMeter.NotifiedCycleStart
-	merged["notified_stage"] = model.ConfigInstance.UsageMeter.NotifiedStage
-
-	out := make(map[string]any, len(patch))
-	for k, v := range patch {
-		out[k] = v
-	}
-	out["usage_meter"] = merged
-	return out
 }
 
 // mergeGeneratedWebDAVPasswordIntoPatch 把"刚刚自动生成的 WebDAV 密码"并进

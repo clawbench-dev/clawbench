@@ -4,15 +4,20 @@
 // 见 routes.go。
 package stats
 
-import "clawbench/internal/plugins"
+import (
+	"clawbench/internal/model"
+	"clawbench/internal/plugins"
+)
 
 // Register 把用量统计功能登记进注册表。
 func Register() {
 	plugins.Register(&plugins.Plugin{
 		ID:        "stats",
 		DefaultOn: true,
-		// 用量统计页：token/积分账本 + git 统计。
+		// 用量监控页（模型提供商接口 / 自定义命令）+ git 统计。
 		APIPrefixes: []string{"/api/usage/", "/api/git/stats", "/api/git/cloc"},
 		MountRoutes: MountStatsRoutes,
+		Start:       func(model.Config) { StartUsageMonitors() },
+		Stop:        StopUsageMonitors,
 	})
 }

@@ -1477,6 +1477,10 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if _, err := store.WriteExec(dbschema.ProvidersDDL); err != nil {
 		return fmt.Errorf("failed to create providers table: %w", err)
 	}
+	// Usage monitor sources (built-in provider adapters + custom commands).
+	if _, err := store.WriteExec(dbschema.UsageMonitorsDDL); err != nil {
+		return fmt.Errorf("failed to create usage_monitors table: %w", err)
+	}
 	// Mail client (accounts, folders, cached headers, attachments, drafts).
 	// Defined in mail_store.go so tests share one source of truth.
 	if _, err := store.WriteExec(dbschema.MailDDL); err != nil {

@@ -623,26 +623,10 @@ PortForwardUnavailable: port forwarding is not available
 TunnelTransportDisabled: the server uses the SSH tunnel, so the HTTP/2 tunnel is disabled
 TunnelTargetUnreachable: tunnel target is unreachable
 TunnelReverseRequiresHTTP2: reverse forwarding requires HTTP/2; use the SSH transport on HTTP/1.1
-UsageMeterOverTitle: Usage above plan
-UsageMeterFullTitle: Usage quota exhausted
-UsageMeterOverBody: Used {{.Actual}} this cycle vs {{.Expected}} expected (quota {{.Quota}}, day {{.Day}} of {{.Days}})
-UsageMeterFullBody: The {{.Quota}} quota for this cycle is used up; actual usage {{.Actual}}
 # Config PATCH rejections for the usage-meter rule. One key per field so the
 # settings panel can name what is wrong instead of the old generic
 # "invalid_value" (which never reached the user — the API helper only surfaces
 # the `error` field). The field path travels separately in `detail.field`.
-UsageMeterQuotaNegative: The quota cannot be negative
-UsageMeterQuotaNotNumber: The quota must be a number
-UsageMeterEnabledNotBool: The enable switch must be true or false
-UsageMeterAnchorInvalid: "The start time must be a valid date (YYYY-MM-DD) or date and time (YYYY-MM-DDTHH:MM[:SS])"
-UsageMeterAnchorNotString: "The start time must be text in YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS] form"
-UsageMeterPeriodRange: The cycle length must be between 0 and {{.Max}} days (0 means no cycle, so it never rolls over)
-UsageMeterPeriodNotNumber: The cycle length must be a number
-UsageMeterMetricInvalid: "The metric must be one of: tokens, credit, cost"
-UsageMeterMetricNotString: "The metric must be one of: tokens, credit, cost"
-UsageMeterCycleModeInvalid: "The cycle type must be fixed (a set number of days) or monthly (calendar month)"
-UsageMeterAgentsInvalid: The agent scope must be a list of non-empty agent ids
-UsageMeterAgentsTooMany: The agent scope accepts at most {{.Max}} agents
 # Config PATCH rejections for the skill settings (skills.*). The field path
 # travels separately in `detail.field`.
 SkillDirEmpty: A skill directory cannot be empty
@@ -877,3 +861,60 @@ BridgeTargetMissing: Target missing
 BridgeMappingDisabled: Mapping disabled
 BridgeStreamOverflow: Too many concurrent streams
 BridgeInternal: Internal error
+UsageProviderClaudeDesc: "Reads the local Claude Code login and queries the 5-hour and weekly windows"
+UsageProviderCodexDesc: "Reads the local Codex login and queries the 5-hour and weekly windows"
+UsageProviderCodeBuddyDesc: "Reads the local CodeBuddy login and queries credit packages and quotas"
+UsageProviderOpenCodeGoDesc: "Reads the local OpenCode login and queries the 5-hour / weekly / monthly windows"
+UsageProviderKimiDesc: "Reads the local Kimi Code login and queries the 5-hour and weekly/monthly quotas"
+UsageProviderGLMDesc: "Uses a GLM Coding Plan API key to query the 5-hour and weekly quotas"
+UsageProviderMiniMaxDesc: "Uses an M Plan API key to query the 5-hour and weekly quotas"
+UsageProviderCommandName: "Custom command"
+UsageProviderCommandDesc: "Registers a command that the server runs on a timer and reads its JSON output"
+UsageProviderRequiresKey: "API key required"
+UsageProviderDetected: "Detected local {{.Name}} login"
+UsageProviderNotDetected: "No local {{.Name}} login detected"
+UsageMonitorErrRequestFailed: "Request failed: {{.Err}}"
+UsageMonitorErrReadResponse: "Failed to read response: {{.Err}}"
+UsageMonitorErrInvalidJSON: "Response is not valid JSON: {{.Err}}"
+UsageMonitorErrCodeBuddyNoFile: "No CodeBuddy login file detected"
+UsageMonitorErrCodeBuddyNoToken: "The CodeBuddy login file has no token"
+UsageMonitorErrCodeBuddyDomain: "CodeBuddy login domain is not allowed: {{.Domain}}"
+UsageMonitorErrNoClaudeLogin: "No Claude Code login detected; run claude login or enter a token in the monitor"
+UsageMonitorErrNoCodexLogin: "No Codex login detected; run codex login first"
+UsageMonitorErrCodeBuddyAPI: "CodeBuddy returned an error: code={{.Code}} {{.Msg}}"
+UsageMonitorErrNoOpenCodeKey: "No OpenCode Go key detected; enter an API key in the monitor"
+UsageMonitorErrNoKimiLogin: "No Kimi Code login detected; enter an API key in the monitor"
+UsageMonitorErrNoGLMKey: "Enter a GLM Coding Plan API key"
+UsageMonitorErrGLMAPI: "GLM returned an error: code={{.Code}} {{.Msg}}"
+UsageMonitorErrGLMMissingData: "GLM response has no data"
+UsageMonitorErrNoMiniMaxKey: "Enter a MiniMax M Plan API key"
+UsageMonitorErrMiniMaxAPI: "MiniMax returned an error: code={{.Code}} {{.Msg}}"
+UsageMonitorErrMiniMaxNoQuota: "MiniMax response has no usable quota"
+UsageMonitorErrCommandTimeout: "Command timed out ({{.Seconds}}s)"
+UsageMonitorErrCommandExit: "Command exited with code {{.Code}}: {{.Msg}}"
+UsageMonitorErrCommandFailed: "Failed to run command: {{.Err}}"
+UsageMonitorErrCommandTooLarge: "Command output exceeds {{.Bytes}} bytes"
+UsageMonitorErrEmptyOutput: "Command produced no output"
+UsageMonitorErrTrailingJSON: "Unexpected content after the JSON"
+UsageMonitorErrWindowInvalid: "Window {{.Key}}: {{.Err}}"
+UsageMonitorErrExtraInvalid: "Extra window {{.Label}}: {{.Err}}"
+UsageMonitorErrBalanceInvalid: "Balance {{.Label}}: {{.Err}}"
+UsageMonitorErrWindowField: "A window must carry usedPercent or used+limit"
+UsageMonitorErrNotFinite: "Window usedPercent is not a finite number"
+UsageMonitorLabelOpusWeek: "Opus weekly window"
+UsageMonitorLabelSonnetWeek: "Sonnet weekly window"
+UsageMonitorLabelModelWeek: "{{.Name}} weekly window"
+UsageMonitorLabelAdditionalWindow: "Additional window"
+UsageMonitorLabelCreditsPack: "Credit packages"
+UsageMonitorLabelRollingWeek: "Rolling weekly window"
+UsageMonitorLabelMinuteWindow: "{{.Minutes}} minute window"
+UsageMonitorLabelMCPMonthly: "MCP monthly"
+UsageMonitorLabelExtraQuota: "Extra quota"
+UsageMonitorWindow5h: "5 hours"
+UsageMonitorWindowWeek: "Week"
+UsageMonitorWindowMonth: "Month"
+UsageMonitorNotifyExhaustedTitle: "{{.Name}} {{.Window}} quota exhausted"
+UsageMonitorNotifyExhaustedBody: "Used {{.Pct}}%{{.Reset}}"
+UsageMonitorNotifyWarningTitle: "{{.Name}} {{.Window}} usage near the limit"
+UsageMonitorNotifyWarningBody: "Used {{.Pct}}%{{.Reset}}"
+UsageMonitorNotifyResetSuffix: ", resets at {{.Reset}}"

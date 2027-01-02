@@ -69,7 +69,7 @@ func IsNotifiableEvent(event string, data any) bool {
 	// through to the map branch and reject it (there is no "status" key the
 	// session/task predicates would accept... it has one, but "over"/"full" are
 	// not session statuses).
-	if event == UsageMeterEventType {
+	if event == UsageMonitorEventType {
 		return true
 	}
 	// A mail event carries no status to inspect either: the sync pass only
