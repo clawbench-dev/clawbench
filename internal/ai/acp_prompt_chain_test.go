@@ -145,6 +145,25 @@ func TestPromptChain_RefusedSteerLeavesTheTurnAlone(t *testing.T) {
 	require.NoError(t, recvWithin(t, h.result, "the turn").err)
 }
 
+func TestPromptChain_SteerBeforeTheFirstPromptIsLaunchedDeclines(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sent := make(chan struct{}, 1)
+	c := newPromptChain(ctx, func(context.Context, []acp.ContentBlock) (acp.PromptResponse, error) {
+		sent <- struct{}{}
+		return acp.PromptResponse{}, errors.New("refused")
+	})
+	joined, err := c.steer(context.Background(), []acp.ContentBlock{acp.TextBlock("early")})
+	require.NoError(t, err)
+	assert.False(t, joined, "nothing is running before the first prompt is launched")
+	select {
+	case <-sent:
+		t.Fatal("a steer must not send a prompt before the turn's first one")
+	default:
+	}
+	c.wait()
+}
+
 func TestPromptChain_SteerAfterTheTurnEndedSendsNothing(t *testing.T) {
 	h, first := startChain(t)
 	first.end(acp.StopReasonEndTurn)
@@ -307,7 +326,8 @@ func TestACPConn_SteerPrompt_CancelStopsTheNewPromptAndKeepsUsage(t *testing.T) 
 	first := peer.next(t, "session/prompt")
 	s := steerConn(conn)
 	peer.next(t, "session/prompt")
-	peer.reply(t, first.ID, `{"stopReason":"end_turn","usage":{"inputTokens":100,"outputTokens":10,"totalTokens":110}}`)
+	// Cached tokens are reported outside inputTokens (total = 100 + 10 + 40).
+	peer.reply(t, first.ID, `{"stopReason":"end_turn","usage":{"inputTokens":100,"outputTokens":10,"cachedReadTokens":40,"totalTokens":150}}`)
 	require.True(t, recvWithin(t, s, "the steer").joined)
 
 	cancel()
@@ -316,7 +336,10 @@ func TestACPConn_SteerPrompt_CancelStopsTheNewPromptAndKeepsUsage(t *testing.T) 
 
 	meta := lastMetadata(events)
 	require.NotNil(t, meta, "the handed-over prompt was billed and must reach the ledger")
-	assert.Equal(t, 110, meta.TotalTokens)
+	assert.Equal(t, 150, meta.TotalTokens)
+	assert.Equal(t, 140, meta.InputTokens, "ledger convention: input includes the cached part")
+	assert.Equal(t, 40, meta.CacheHitTokens)
+	assert.Equal(t, 100, meta.CacheMissTokens)
 	assert.Equal(t, string(acp.StopReasonCancelled), meta.StopReason)
 }
 

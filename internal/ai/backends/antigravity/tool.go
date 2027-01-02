@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -181,17 +182,39 @@ func parseToolCallUpdate(tcu acp.SessionToolCallUpdate) *ai.ToolCall {
 var storedOutputURI = regexp.MustCompile(
 	`^file://(/[^\x00-\x1f]*/\.gemini/antigravity[\w-]*/brain/[\w-]+/\.system_generated/steps/\d+/output\.txt)$`)
 
+// storedOutputPath validates the link and turns it into a local path. It decodes
+// the URI (agy may percent-encode spaces/non-ASCII) and rejects any ".." segment
+// on either slash style, so the link cannot walk out of the step's directory.
+func storedOutputPath(output string) (string, bool) {
+	m := storedOutputURI.FindStringSubmatch(strings.TrimSpace(output))
+	if len(m) != 2 {
+		return "", false
+	}
+	path := m[1]
+	if decoded, err := url.PathUnescape(path); err == nil {
+		path = decoded
+	}
+	if strings.ContainsRune(path, '\x00') {
+		return "", false
+	}
+	for _, seg := range strings.FieldsFunc(strings.ReplaceAll(path, "\\", "/"), func(r rune) bool { return r == '/' }) {
+		if seg == ".." {
+			return "", false
+		}
+	}
+	if len(path) > 2 && path[2] == ':' {
+		path = path[1:] // "/C:/…" → "C:/…"
+	}
+	return path, true
+}
+
 // resolveToolOutput implements ai.ACPBehavior.ResolveToolOutput: it replaces a
 // link to a stored MCP result with the result. The link is kept when the file is
 // gone, so the user still learns where the output went.
 func resolveToolOutput(output string) string {
-	m := storedOutputURI.FindStringSubmatch(strings.TrimSpace(output))
-	if len(m) != 2 || strings.Contains(m[1], "/../") {
+	path, ok := storedOutputPath(output)
+	if !ok {
 		return output
-	}
-	path := m[1]
-	if len(path) > 2 && path[2] == ':' {
-		path = path[1:] // "/C:/…" → "C:/…"
 	}
 	f, err := os.Open(path)
 	if err != nil {

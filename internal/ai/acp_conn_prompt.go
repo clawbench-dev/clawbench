@@ -138,6 +138,9 @@ func (c *ACPConn) Prompt(ctx context.Context, prompt []acp.ContentBlock, streamC
 	chain := newPromptChain(promptCtx, func(ctx context.Context, blocks []acp.ContentBlock) (acp.PromptResponse, error) {
 		return conn.Prompt(ctx, acp.PromptRequest{SessionId: acp.SessionId(acpSID), Prompt: blocks})
 	})
+	// Start the first leg BEFORE the chain is visible on the connection, so a
+	// concurrent SteerPrompt always finds a running prompt to chain onto.
+	firstLeg := chain.start(prompt)
 	c.mu.Lock()
 	c.promptCancel = promptCancel
 	c.promptChain = chain
@@ -168,7 +171,7 @@ func (c *ACPConn) Prompt(ctx context.Context, prompt []acp.ContentBlock, streamC
 	// A mid-turn message can take the turn over from this prompt, so the response
 	// that ends the turn is the last one of the chain, not necessarily the first.
 	var handedOver *acp.Usage
-	resp, err := chain.run(prompt, func(superseded acp.PromptResponse) {
+	resp, err := chain.finish(firstLeg, func(superseded acp.PromptResponse) {
 		handedOver = c.noteHandedOverPrompt(handedOver, superseded)
 	})
 	c.applyHandedOverUsage(handedOver, &resp, err)

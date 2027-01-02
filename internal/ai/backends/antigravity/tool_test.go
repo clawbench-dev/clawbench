@@ -157,6 +157,27 @@ func TestResolveToolOutput(t *testing.T) {
 	}
 }
 
+func TestResolveToolOutput_EncodedAndTraversal(t *testing.T) {
+	root := t.TempDir()
+	step := filepath.Join(root, "with space", ".gemini", "antigravity-cli", "brain", "5c98191b-ff1f", ".system_generated", "steps", "7")
+	require.NoError(t, os.MkdirAll(step, 0o755))
+	stored := filepath.Join(step, "output.txt")
+	require.NoError(t, os.WriteFile(stored, []byte("spaced body"), 0o600))
+
+	// A percent-encoded URI (space → %20) still resolves to the file.
+	encoded := strings.ReplaceAll(fileURI(stored), " ", "%20")
+	assert.Equal(t, "spaced body", resolveToolOutput(encoded))
+
+	// A traversal that still ends in the expected suffix must not be opened.
+	for _, out := range []string{
+		fileURI(root) + "/sub/../with space/.gemini/antigravity-cli/brain/5c98191b-ff1f/.system_generated/steps/7/output.txt",
+		fileURI(root) + `/sub\..\with space/.gemini/antigravity-cli/brain/5c98191b-ff1f/.system_generated/steps/7/output.txt`,
+		strings.ReplaceAll(fileURI(root)+"/sub/../with space/.gemini/antigravity-cli/brain/5c98191b-ff1f/.system_generated/steps/7/output.txt", " ", "%20"),
+	} {
+		assert.Equal(t, out, resolveToolOutput(out), "traversal links must be left alone")
+	}
+}
+
 func TestPresentStoredToolCall(t *testing.T) {
 	cases := []struct{ name, stored, input, output, wantInput, wantOutput string }{
 		{"edit", "Edit", `{"Path":"a","Target":"b","Replacement":"B"}`, "{}", `{"file_path":"a","old_string":"b","new_string":"B"}`, ""},

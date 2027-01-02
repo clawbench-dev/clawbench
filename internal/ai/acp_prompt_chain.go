@@ -99,12 +99,19 @@ func (p *promptChain) launchLocked(blocks []acp.ContentBlock) *promptLeg {
 	return leg
 }
 
-// run sends the turn's first prompt and returns the response that really ends
-// the turn. onHandover receives the response of every prompt that was taken over.
-func (p *promptChain) run(blocks []acp.ContentBlock, onHandover func(acp.PromptResponse)) (acp.PromptResponse, error) {
+// start sends the turn's first prompt and returns its leg. Callers must do this
+// BEFORE publishing the chain (Prompt installs it on the connection): a steer
+// arriving while the chain has no leg yet would otherwise become the head of
+// the chain, or dereference a nil predecessor when it is refused.
+func (p *promptChain) start(blocks []acp.ContentBlock) *promptLeg {
 	p.mu.Lock()
-	leg := p.launchLocked(blocks)
-	p.mu.Unlock()
+	defer p.mu.Unlock()
+	return p.launchLocked(blocks)
+}
+
+// finish waits for the turn to settle and returns the response that really ends
+// it. onHandover receives the response of every prompt that was taken over.
+func (p *promptChain) finish(leg *promptLeg, onHandover func(acp.PromptResponse)) (acp.PromptResponse, error) {
 	for {
 		<-leg.done
 		next := p.advance(leg)
@@ -114,6 +121,11 @@ func (p *promptChain) run(blocks []acp.ContentBlock, onHandover func(acp.PromptR
 		onHandover(leg.resp)
 		leg = next
 	}
+}
+
+// run starts the turn's first prompt and waits for it to settle.
+func (p *promptChain) run(blocks []acp.ContentBlock, onHandover func(acp.PromptResponse)) (acp.PromptResponse, error) {
+	return p.finish(p.start(blocks), onHandover)
 }
 
 // advance moves the turn from a finished leg to its successor, or closes the
@@ -143,6 +155,13 @@ func (p *promptChain) steer(ctx context.Context, blocks []acp.ContentBlock) (boo
 		return false, nil
 	}
 	prev := p.tail
+	if prev == nil {
+		// The turn's first prompt has not been sent yet: there is no running
+		// prompt to join. (Prompt starts it before publishing the chain, so
+		// this is a defensive guard, not the normal path.)
+		p.mu.Unlock()
+		return false, nil
+	}
 	leg := p.launchLocked(blocks)
 	p.mu.Unlock()
 
@@ -238,13 +257,21 @@ func (c *ACPConn) applyHandedOverUsage(banked *acp.Usage, resp *acp.PromptRespon
 	if c.metaAccum.Usage == nil {
 		c.metaAccum.Usage = &MetaTokenUsage{}
 	}
+	// Normalize through the same ledger convention the normal end-of-turn path
+	// uses (InputTokens includes the cached part, with hit/miss split), so a
+	// cancelled turn records the same shape as a completed one.
+	norm := &Metadata{}
+	applyPromptResponseUsageToMetadata(norm, banked)
 	c.metaAccum.Usage.addFrom(&MetaTokenUsage{
-		InputTokens:       int(banked.InputTokens),
-		OutputTokens:      int(banked.OutputTokens),
-		TotalTokens:       int(banked.TotalTokens),
-		CachedReadTokens:  ptrInt64Val(banked.CachedReadTokens),
-		CachedWriteTokens: ptrInt64Val(banked.CachedWriteTokens),
-		ThoughtTokens:     ptrInt64Val(banked.ThoughtTokens),
+		InputTokens:         norm.InputTokens,
+		OutputTokens:        norm.OutputTokens,
+		TotalTokens:         norm.TotalTokens,
+		CachedReadTokens:    norm.CachedReadTokens,
+		CachedWriteTokens:   norm.CachedWriteTokens,
+		ThoughtTokens:       norm.ThoughtTokens,
+		CacheCreationTokens: norm.CacheCreationTokens,
+		CacheHitTokens:      norm.CacheHitTokens,
+		CacheMissTokens:     norm.CacheMissTokens,
 	})
 	c.metaAccum.Usage.Present = true
 }
