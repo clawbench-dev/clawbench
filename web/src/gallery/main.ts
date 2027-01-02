@@ -37,9 +37,13 @@ import GalleryRoot from './GalleryRoot.vue'
 import i18n from '@/i18n'
 import { TipDirective } from '@/directives/tip'
 import { LongPressDirective } from '@/directives/longPress'
+import { installFooterBarScroll } from '@/utils/footerBarScroll'
 
 const app = createApp(GalleryRoot)
 app.use(i18n)
 app.directive('tip', TipDirective)
 app.directive('long-press', LongPressDirective)
+// The gallery renders real ModalDialog / BottomSheet footers, so it needs the
+// same footer scroll wiring as the app.
+installFooterBarScroll()
 app.mount('#app')

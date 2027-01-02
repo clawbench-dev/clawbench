@@ -1611,10 +1611,14 @@ watch(() => props.open, (open) => {
 .market-detail__footer {
   flex: none;
   display: flex;
+  flex-wrap: nowrap;
   justify-content: flex-end;
+  justify-content: safe flex-end;
   gap: var(--space-4);
   padding: var(--space-4) var(--space-6);
   border-top: 1px solid var(--border-color);
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 /* ── Sources ── */

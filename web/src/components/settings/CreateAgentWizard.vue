@@ -636,7 +636,11 @@ onBeforeUnmount(() => {
    (design-guide §按钮 — form footers). */
 .create-agent-wizard__actions {
   display: flex;
+  flex-wrap: nowrap;
   justify-content: flex-end;
+  justify-content: safe flex-end;
   gap: var(--space-4);
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 </style>

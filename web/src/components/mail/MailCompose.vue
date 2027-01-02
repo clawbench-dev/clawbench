@@ -432,11 +432,14 @@ function close(): void {
 }
 .mail-compose__actions {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--space-2, 4px);
   padding: var(--space-2, 4px) var(--space-3, 6px);
   border-top: 1px solid var(--border-color);
   flex-shrink: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 .mail-compose__spacer {
   flex: 1;

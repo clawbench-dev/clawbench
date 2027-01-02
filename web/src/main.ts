@@ -33,6 +33,7 @@ import { installWebviewBoldCompensation } from './utils/webviewBoldCompensation.
 import { installMediaFullscreenGuard } from './utils/mediaFullscreenGuard.ts'
 import { installInlineZoom } from './utils/inlineZoom.ts'
 import { installSvgMediaAutoFit } from './utils/svgMediaFit.ts'
+import { installFooterBarScroll } from './utils/footerBarScroll.ts'
 import { installHtmlPreviewHeightListener } from './utils/htmlPreviewBlock.ts'
 import { installChunkLoadRecovery } from './utils/chunkLoadRecovery.ts'
 import { installJankMonitor } from './utils/jankMonitor.ts'
@@ -96,6 +97,9 @@ installInlineZoom()
 // figure↔media sizing cycle), so they have to be re-measured when the space
 // available changes — window resize, or a side panel collapsing.
 installSvgMediaAutoFit()
+// Footer action bars: drag / wheel scroll + an edge fade on the side that still
+// hides actions (stamped from measured geometry, so a bar that fits has none).
+installFooterBarScroll()
 // An inline html-preview iframe reports its document height via postMessage
 // (the sandbox is an opaque origin, so the host cannot measure it itself).
 installHtmlPreviewHeightListener()
