@@ -453,10 +453,10 @@ describe('apiPatch', () => {
       ok: false,
       status: 400,
       json: () => Promise.resolve({
-        error: '周期长度必须在 1 到 366 天之间',
+        error: '语速必须在 0.5 到 3.0 之间',
         code: 400,
-        msgKey: 'UsageMeterPeriodRange',
-        detail: { Max: 366, field: 'usage_meter.period_days' },
+        msgKey: 'TtsSpeedRange',
+        detail: { field: 'tts.speed' },
       }),
     })
 
@@ -464,9 +464,9 @@ describe('apiPatch', () => {
       msgKey?: string
       detail?: { field?: string }
     }
-    expect(err.message).toBe('周期长度必须在 1 到 366 天之间')
-    expect(err.msgKey).toBe('UsageMeterPeriodRange')
-    expect(err.detail?.field).toBe('usage_meter.period_days')
+    expect(err.message).toBe('语速必须在 0.5 到 3.0 之间')
+    expect(err.msgKey).toBe('TtsSpeedRange')
+    expect(err.detail?.field).toBe('tts.speed')
   })
 
   it('throws with statusText when no error field', async () => {

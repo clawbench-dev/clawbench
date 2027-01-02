@@ -64,9 +64,9 @@
     />
     <ShortcutTipsDialog :open="shortcutTipsOpen" @close="shortcutTipsOpen = false" />
 
-    <!-- Usage meter capsule. Wide screens only: the header is a desktop
-         surface, and on a phone the same numbers live at the end of the
-         system-resources popover (SystemResourcesPanel).
+    <!-- Usage meter capsule. Shown in the header whenever it has room (tablets
+         and desktop); only when the viewport is too narrow does the same data
+         move into the system-resources popover (SystemResourcesPanel).
          Sits after the tips ticker so it lands in the right-hand control
          cluster, immediately left of the theme button. It carries the
          margin-left:auto that used to sit on the theme button — with both set,
@@ -76,14 +76,7 @@
          no rule the component renders a placeholder entry that leads to the
          settings page. Gating on `enabled` would hide the only hint that the
          feature exists. -->
-    <UsageMeterPopover
-      v-if="showUsageMeter"
-      :status="usageMeter.status.value"
-      :state="usageMeter.meterState.value"
-      :fill-percent="usageMeter.fillPercent.value"
-      :expected-percent="usageMeter.expectedPercent.value"
-      class="usage-meter-slot"
-    />
+    <UsageMeterPopover v-if="showUsageMeter" class="usage-meter-slot" />
 
     <AppMenuPanel :open="dropdownOpen" :panel-style="dropdownStyle" :register-panel="setProjectPanelRef">
       <div class="app-menu-title">{{ t('appHeader.projects') }}</div>
@@ -348,7 +341,7 @@ import { useDirtyCheckoutConfirm } from '@/composables/useDirtyCheckoutConfirm'
 import { apiGet, apiPost } from '@/utils/api'
 import { localConfig, serverConfig } from '@/composables/useSettingsConfig'
 import { useSystemResources } from '@/composables/useSystemResources'
-import { useUsageMeter } from '@/composables/useUsageMeter'
+import { useUsageMonitors } from '@/composables/useUsageMonitors'
 import UsageMeterPopover from '@/components/common/UsageMeterPopover.vue'
 import { useSystemPressure } from '@/composables/useSystemPressure'
 import { useBadgeHighlight } from '@/composables/useBadgeHighlight'
@@ -376,15 +369,15 @@ const {
   close: closeWindow,
 } = useWindowControls()
 const { resources, startBackgroundPolling, stopBackgroundPolling } = useSystemResources()
-const usageMeter = useUsageMeter()
+const usageMonitors = useUsageMonitors()
 const switchTab = inject<(tab: string) => void>('switchTab')
-const { isWideScreen, leftTab, activePane } = useWideScreenLayout()
+const { isWideScreen, hasHeaderUsageSpace, leftTab, activePane } = useWideScreenLayout()
 // Single source for "is the capsule in the header" — the template gate and the
 // `header--has-meter` class (which moves the auto margin onto the capsule, see
 // the style block) must never disagree: a class without the element leaves the
 // theme button unpushed, and an element without the class leaves the capsule
 // stranded next to the project badge.
-const showUsageMeter = computed(() => isWideScreen.value && usageMeter.hasData.value)
+const showUsageMeter = computed(() => hasHeaderUsageSpace.value && usageMonitors.loaded.value)
 const activeTab = inject<Ref<string>>('activeTab', ref('chat'))
 const shortcutContext = computed<ShortcutContext>(() =>
   resolveShortcutContext({
@@ -1151,10 +1144,8 @@ onMounted(() => {
     document.addEventListener('click', onClickOutside)
     document.addEventListener('visibilitychange', onBlinkVisibilityChange)
     startBackgroundPolling()
-    // Usage meter: one fetch on mount, then WS-driven (see useUsageMeter).
-    // Fetched here rather than in the capsule component so the popover opens
-    // with data already present.
-    void usageMeter.refresh()
+    // Usage monitor: one fetch on mount, then WS-driven (see useUsageMonitors).
+    void usageMonitors.load()
     // Warm the recent-projects cache so the first open is already instant.
     // Failures are swallowed inside loadRecentProjects (the cache stays cold
     // and the open path falls back to the loading state).

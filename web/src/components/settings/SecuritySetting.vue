@@ -39,6 +39,7 @@
       @close="closeEnterprise"
       @saved="loadEnterprise"
     />
+    <ConfigCenterDrawer :open="configCenterOpen" @close="configCenterOpen = false; void loadConfigCenter()" />
     <SecretsDrawer
       :open="secretsOpen"
       @close="closeSecrets"
@@ -62,6 +63,7 @@ import SettingsSearchFilter from './SettingsSearchFilter.vue'
 import PasswordChangeDialog from './PasswordChangeDialog.vue'
 import TlsCertDrawer from './TlsCertDrawer.vue'
 import EnterpriseLoginDrawer from './EnterpriseLoginDrawer.vue'
+import ConfigCenterDrawer from './ConfigCenterDrawer.vue'
 import SecretsDrawer from './SecretsDrawer.vue'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { useToast } from '@/composables/useToast'
@@ -104,6 +106,15 @@ const secretsLoaded = ref(false)
 
 const tlsOpen = ref(false)
 const enterpriseOpen = ref(false)
+const configCenterOpen = ref(false)
+const configCenterStatus = ref<{ url?: string; last_sync_at?: string; last_version?: number; last_error?: string } | null>(null)
+const configCenterValue = computed(() => {
+  const s = configCenterStatus.value
+  if (!s || !s.url) return ''
+  if (s.last_error) return `${s.url} · ${t('settings.items.configCenterRowError')}`
+  if (s.last_version) return `${s.url} · v${s.last_version}`
+  return s.url
+})
 const secretsOpen = ref(false)
 const passwordOpen = ref(false)
 
@@ -134,6 +145,14 @@ async function loadEnterprise() {
   }
 }
 
+async function loadConfigCenter() {
+  try {
+    configCenterStatus.value = await apiGet('/api/config-center')
+  } catch (err) {
+    appLog.w('SecuritySetting', 'load config center failed', err)
+  }
+}
+
 async function loadSecrets() {
   try {
     const resp = await apiGet<{ secrets?: unknown[] }>('/api/secrets')
@@ -147,7 +166,7 @@ async function loadSecrets() {
 
 // ── 行 ────────────────────────────────────────────────────────────
 
-type SecurityRowKey = 'changePassword' | 'enterpriseLogin' | 'secrets' | 'tls' | 'trustedCerts'
+type SecurityRowKey = 'changePassword' | 'enterpriseLogin' | 'configCenter' | 'secrets' | 'tls' | 'trustedCerts'
 
 interface SecurityRow {
   key: SecurityRowKey
@@ -191,6 +210,15 @@ const rows = computed<SecurityRow[]>(() => {
         ? t(enterpriseEnabled.value ? 'settings.items.enterpriseRowEnabled' : 'settings.items.enterpriseRowDisabled')
         : '',
       onOpen: () => { enterpriseOpen.value = true },
+    },
+    {
+      key: 'configCenter',
+      action: 'security-config-center',
+      hitKeys: ['configCenter'],
+      label: t('settings.items.configCenter'),
+      description: t('settings.items.configCenterShortDesc'),
+      value: configCenterValue.value,
+      onOpen: () => { configCenterOpen.value = true },
     },
     {
       key: 'secrets',
@@ -290,6 +318,7 @@ function handlePasswordChanged(needsRestart: boolean) {
 onMounted(() => {
   void loadTls()
   void loadEnterprise()
+  void loadConfigCenter()
   void loadSecrets()
 })
 </script>

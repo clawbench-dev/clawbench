@@ -466,6 +466,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/ws/delivery-stats", ServeWSDeliveryStats)
 	register("/api/roots", ServeRoots)
 	register("/api/config", ServeConfig)
+	register("/api/config-center", ServeConfigCenter)
 	register("/api/server/instance", ServeServerInstance)
 	register("/api/server/addresses", ServeServerAddresses)
 	register("/api/config/test", ServeConfigTest)

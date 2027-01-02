@@ -19,7 +19,6 @@
         :chat-unread-count="chatUnreadCount"
         :chat-running="chatRunning"
         show-label
-        size="lg"
         @open="emit('open-session-list')"
       />
     </div>
@@ -34,18 +33,20 @@
         v-show="i < visibleCount"
         :key="cmd.key"
         type="button"
-        class="fbtn fbtn--lg"
+        class="fbtn"
         :class="cmd.cls"
         :data-action="cmd.action"
         :data-cmd="cmd.key"
         :disabled="ctlBusy"
         @click="cmd.run()"
       >{{ cmd.label }}</button>
+      <!-- 「更多」：放不下的命令 + 会话操作（归档 / 删除）。会话操作收进菜单而不是
+           平铺在底栏上，底栏只留整条运行的命令与无人值守开关。 -->
       <button
-        v-show="hiddenCount > 0"
+        v-show="hasMenuItems"
         ref="moreBtnRef"
         type="button"
-        class="fbtn fbtn--lg wf-run-footer-more"
+        class="fbtn wf-run-footer-more"
         data-action="workflow-run-more"
         :title="t('nav.more')"
         :aria-label="t('nav.more')"
@@ -55,10 +56,10 @@
       </button>
       <!-- 只在打开时挂载：PopupMenu teleport 到 body，常驻会让测试之间互相干扰。 -->
       <PopupMenu
-        v-if="menuOpen && hiddenCount > 0"
+        v-if="menuOpen && hasMenuItems"
         v-model:show="menuOpen"
         :target-element="moreBtnRef"
-        :menu-items-count="hiddenCount + 4"
+        :menu-items-count="hiddenCount + sessionActions.length + 4"
         anchor="right"
       >
         <button
@@ -71,13 +72,26 @@
         >
           <span class="ab-menu-text">{{ cmd.label }}</span>
         </button>
+        <div v-if="hiddenCount > 0 && sessionActions.length" class="menu-divider" />
+        <button
+          v-for="act in sessionActions"
+          :key="act.key"
+          type="button"
+          class="ab-menu-item"
+          :class="{ 'is-danger': act.danger }"
+          :data-menu-action="act.action"
+          @click.stop="runSessionAction(act)"
+        >
+          <component :is="act.icon" :size="14" />
+          <span class="ab-menu-text">{{ act.label }}</span>
+        </button>
       </PopupMenu>
-      <!-- 无人值守开关：跟命令同排、在最右端；底栏按钮样式（.fbtn--lg），
+      <!-- 无人值守开关：跟命令同排、在最右端；底栏按钮样式（小档 .fbtn，与同排命令一致），
            开着用警示色，终态禁用，悬停 v-tip 说明切换后果。 -->
       <button
         v-if="hasModeChip"
         type="button"
-        class="fbtn fbtn--lg wf-run-footer-mode"
+        class="fbtn wf-run-footer-mode"
         :class="{ 'is-on': unattended }"
         data-action="workflow-unattended"
         :aria-pressed="unattended"
@@ -105,12 +119,13 @@
  * 命令顺序：继续 / 暂停（或全部暂停）在前，中止在最后（破坏性、折进「更多」
  * 时先收它）。宽度不够时靠右的命令收进「更多」弹出菜单，不横向滚动。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Bot, MoreHorizontal } from 'lucide-vue-next'
+import { Archive, Bot, MoreHorizontal, Trash2 } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 import { appLog } from '@/utils/appLog'
 import { useToast } from '@/composables/useToast'
+import { useDialog } from '@/composables/useDialog'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
 import { useSessionSidebar } from '@/composables/useSessionSidebar'
 import PopupMenu from '@/components/common/PopupMenu.vue'
@@ -133,6 +148,10 @@ const emit = defineEmits<{
   refresh: []
   /** 点了最左侧的会话列表胶囊：宿主打开会话抽屉。 */
   'open-session-list': []
+  /** 归档这条运行会话（宿主走 manager.archiveCurrentSession）。 */
+  'archive-session': []
+  /** 删除这条运行会话（宿主走 manager.destroyCurrentSession）。 */
+  'destroy-session': []
 }>()
 
 const { t } = useI18n()
@@ -180,6 +199,9 @@ interface RunCommand {
   cls: string
   action: string
   run: () => void
+  /** 会话操作（菜单项）带的图标与危险色。 */
+  icon?: Component
+  danger?: boolean
 }
 
 const ctlBusy = ref(false)
@@ -236,6 +258,55 @@ const commands = computed<RunCommand[]>(() => {
   return out
 })
 
+// ── 会话操作（收进「更多」菜单）：归档 / 删除 ──
+// 这两条后端对运行会话是放开的（归档/删除会在服务端顺带结束这次运行），
+// 所以确认框里必须写清「会结束这次运行」。动作本身交给宿主走同一套
+// manager.archiveCurrentSession / destroyCurrentSession。
+const dialog = useDialog()
+const sessionActions = computed<RunCommand[]>(() => {
+  const r = props.run
+  if (!r?.sessionId) return []
+  return [
+    {
+      key: 'archive',
+      label: t('workflow.run.archiveSession'),
+      cls: '',
+      action: 'workflow-session-archive',
+      icon: Archive,
+      run: () => emit('archive-session'),
+    },
+    {
+      key: 'destroy',
+      label: t('workflow.run.destroySession'),
+      cls: '',
+      action: 'workflow-session-destroy',
+      danger: true,
+      icon: Trash2,
+      run: () => emit('destroy-session'),
+    },
+  ]
+})
+const hasMenuItems = computed(() => hiddenCount.value > 0 || sessionActions.value.length > 0)
+async function runSessionAction(act: RunCommand) {
+  menuOpen.value = false
+  if (act.key === 'archive') {
+    const confirmed = await dialog.confirm(t('workflow.run.archiveSessionConfirm'), {
+      confirmText: t('workflow.run.archiveSession'),
+      extraText: t('workflow.run.destroySession'),
+      extraPrimedText: t('chat.archive.destroyBtnPrimed'),
+      onExtraAction: () => emit('destroy-session'),
+    })
+    if (confirmed) act.run()
+    return
+  }
+  const running = props.run?.status === 'running' || props.run?.status === 'paused'
+  const confirmed = await dialog.confirm(
+    t(running ? 'workflow.run.destroySessionConfirmRunning' : 'workflow.run.destroySessionConfirm'),
+    { confirmText: t('workflow.run.destroySession'), title: t('workflow.run.destroySession'), dangerous: true },
+  )
+  if (confirmed) act.run()
+}
+
 // ── 放不下就收进「更多」：按宽度决定留几颗在外面 ──
 const rootRef = ref<HTMLElement | null>(null)
 const leftRef = ref<HTMLElement | null>(null)
@@ -285,23 +356,22 @@ function measure() {
   buttons.forEach((b) => { b.style.display = '' })
   const widths = buttons.map((b) => b.getBoundingClientRect().width)
   const left = leftRef.value?.getBoundingClientRect().width ?? 0
-  // 「更多」按钮此刻可能还藏着（v-show），量出来是 0：按图标 14 + 左右 padding 兜底。
+  // 「更多」按钮现在常驻（里面有归档 / 删除），量出来是 0 时按图标 14 + 左右 padding 兜底。
   const more = moreBtnRef.value?.getBoundingClientRect().width || 34
   const gap = gapPx(cmds)
-  const available = inner - left - gapPx(root)
+  // 「更多」常驻，始终给它留位置。
+  const available = inner - left - gapPx(root) - more - gap
   const total = widths.reduce((a, b) => a + b, 0) + gap * Math.max(0, buttons.length - 1)
   if (total <= available) {
     visibleCount.value = buttons.length
     return
   }
-  // 放不下：给「更多」留位置，从左边开始数能留几颗。
+  // 放不下：从左边开始数能留几颗（其余收进「更多」）。
   let used = 0
   let count = 0
   for (let i = 0; i < buttons.length; i++) {
     const add = widths[i] + (i > 0 ? gap : 0)
-    const needMore = i < buttons.length - 1
-    const cap = available - (needMore ? more + gap : 0)
-    if (used + add > cap) break
+    if (used + add > available) break
     used += add
     count++
   }
@@ -329,7 +399,7 @@ watch(() => commands.value.map((c) => c.key).join(','), () => { void nextTick(me
 const { isWideScreen } = useWideScreenLayout()
 const sessionSidebar = useSessionSidebar()
 const sessionListPinned = computed(() => isWideScreen.value && sessionSidebar.open.value)
-const hasContent = computed(() => hasModeChip.value || commands.value.length > 0)
+const hasContent = computed(() => hasModeChip.value || commands.value.length > 0 || sessionActions.value.length > 0)
 /** 概览视图才渲染底栏：节点视图有自己的输入栏。 */
 const showFooter = computed(() => !props.nodeChat && (hasContent.value || !sessionListPinned.value))
 </script>
@@ -373,7 +443,7 @@ const showFooter = computed(() => !props.nodeChat && (hasContent.value || !sessi
   padding: 0 var(--space-4);
 }
 
-/* 无人值守开关：底栏按钮样式（.fbtn--lg），开着用警示色。 */
+/* 无人值守开关：底栏按钮样式（小档 .fbtn），开着用警示色。 */
 .wf-run-footer-mode.is-on {
   background: color-mix(in srgb, #ca8a04 15%, var(--bg-tertiary, #f1f3f5));
   border-color: color-mix(in srgb, #ca8a04 55%, #b45309);

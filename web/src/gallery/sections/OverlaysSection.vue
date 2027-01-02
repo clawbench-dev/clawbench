@@ -298,13 +298,12 @@ closeBlockLandscape()"
     <DemoCard
       title="UsageMeterPopover / SystemResourcesPanel"
       file="web/src/components/common/UsageMeterPopover.vue"
-      desc="用量胶囊（带浮层）与系统资源面板。两者都读全局状态，样例里传入固定数据。"
-      code="<UsageMeterPopover :status=&quot;meterStatus&quot; state=&quot;ok&quot; :fill-percent=&quot;42&quot; :expected-percent=&quot;38&quot; />
+      desc="用量监控胶囊（带浮层）与系统资源面板。两者都读全局状态，样例里不传固定数据。"
+      code="<UsageMeterPopover />
 <SystemResourcesPanel ws-status=&quot;connected&quot; />"
     >
       <div class="meter-row">
-        <UsageMeterPopover :status="meterStatus" state="ok" :fill-percent="42" :expected-percent="38" />
-        <UsageMeterPopover :status="{ enabled: false, dayInCycle: 0, actual: 0, expected: 0, remainingDays: 0, projectedExhaustDay: 0 }" state="off" :fill-percent="0" :expected-percent="0" />
+        <UsageMeterPopover />
       </div>
       <div class="resources-frame">
         <SystemResourcesPanel ws-status="connected" />
@@ -357,7 +356,6 @@ import { askUploadConflict } from '@/composables/useUploadConflict'
 import { useCompletionPopover } from '@/composables/useCompletionPopover'
 import { restartingOverlay } from '@/composables/useSettingsNavigation'
 import { openBlockLandscape } from '@/composables/useBlockLandscape'
-import type { UsageMeterStatus } from '@/composables/useUsageMeter'
 import type { CompletionItem } from '@/utils/completionMatch'
 
 const modal = ref('')
@@ -397,25 +395,6 @@ const completionItems: CompletionItem[] = [
   { key: 'chat.session.rename', label: '/rename', description: '重命名当前会话', source: 'clawbench' },
 ]
 const landscapeWrapper = ref<HTMLElement | null>(null)
-const meterStatus: UsageMeterStatus = {
-  enabled: true,
-  metric: 'cost',
-  periodDays: 30,
-  quota: 20,
-  cycleStart: '2026-12-01T00:00:00Z',
-  cycleEnd: '2026-12-31T00:00:00Z',
-  dayInCycle: 27,
-  actual: 8.4,
-  expected: 7.6,
-  remainingDays: 4,
-  projectedExhaustDay: 29,
-  series: [
-    { day: '1', actual: 0.4, expected: 0.28 },
-    { day: '10', actual: 3.2, expected: 2.8 },
-    { day: '20', actual: 6.1, expected: 5.6 },
-    { day: '27', actual: 8.4, expected: 7.6 },
-  ],
-}
 
 async function askConfirm() {
   const ok = await dialog.confirm('确定删除这个会话吗？', { title: '删除会话', dangerous: true })

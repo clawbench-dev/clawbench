@@ -26,7 +26,6 @@ const GATED: Array<[file: string, emptyConditions: string[]]> = [
   ['web/src/components/git/GitBranchList.vue', ['branches.length === 0']],
   ['web/src/components/git/GitTagList.vue', ['tags.length === 0']],
   ['web/src/components/git/GitWorktreeList.vue', ['worktrees.length === 0']],
-  ['web/src/components/stats/UsageStatsPanel.vue', ['skeletonVisible']],
   ['web/src/components/stats/GitCodeStatsPanel.vue', ['skeletonVisible']],
   ['web/src/components/stats/ClocStatsPanel.vue', ['skeletonVisible']],
 ]
@@ -67,8 +66,6 @@ describe('左栏页签骨架屏：已有数据时刷新不切骨架屏', () => {
   }
 
   it('统计三页的 skeletonVisible 同时判断「正在加载」和「还没有数据」', () => {
-    const usage = readSource('web/src/components/stats/UsageStatsPanel.vue')
-    expect(usage).toMatch(/const skeletonVisible = computed\(\(\) => loading\.value && !stats\.raw\.value\)/)
     const git = readSource('web/src/components/stats/GitCodeStatsPanel.vue')
     expect(git).toMatch(/const skeletonVisible = computed\(\(\) => loading\.value && !rawLoaded\.value\)/)
     const cloc = readSource('web/src/components/stats/ClocStatsPanel.vue')

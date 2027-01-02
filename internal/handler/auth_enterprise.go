@@ -269,6 +269,12 @@ func ServeEnterpriseLogin(w http.ResponseWriter, r *http.Request) {
 	enterpriseReset(ip)
 	issueEnterpriseSession(w)
 	persistEnterpriseIdentity(identity)
+	// Per-user config is fetched in the background: a slow or unreachable
+	// config center must not hold up the login response, and the generation
+	// guard in fetchUserConfigAfterLogin discards stale results if another
+	// login races this one.
+	fetchUserConfigAfterLoginAsync(enterpriseIdentityKey(identity))
+	reportEnterpriseProfileAsync(identity)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":           true,
 		"display_name": identity.DisplayOrUsername(),
@@ -411,6 +417,8 @@ func ServeEnterpriseOIDCCallback(w http.ResponseWriter, r *http.Request) {
 
 	issueEnterpriseSession(w)
 	persistEnterpriseIdentity(identity)
+	fetchUserConfigAfterLoginAsync(enterpriseIdentityKey(identity))
+	reportEnterpriseProfileAsync(identity)
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
@@ -724,4 +732,19 @@ func ServeEnterpriseTest(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeEnterpriseError(w, http.StatusBadRequest, "not_enabled", "unknown enterprise login kind")
 	}
+}
+
+// enterpriseIdentityKey picks the stable identity string used to look up
+// per-user config at the config center: employee id first, then username,
+// then email.
+func enterpriseIdentityKey(id *model.EnterpriseIdentity) string {
+	if id == nil {
+		return ""
+	}
+	for _, v := range []string{id.EmployeeID, id.Username, id.Email} {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
 }

@@ -488,6 +488,25 @@ CREATE TABLE IF NOT EXISTS providers (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_providers_name ON providers(name);
 `
 
+const UsageMonitorsDDL = `
+CREATE TABLE IF NOT EXISTS usage_monitors (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL COLLATE NOCASE,
+	provider TEXT NOT NULL DEFAULT 'command',
+	command TEXT NOT NULL DEFAULT '',
+	secret TEXT NOT NULL DEFAULT '',
+	interval_seconds INTEGER NOT NULL DEFAULT 60,
+	timeout_seconds INTEGER NOT NULL DEFAULT 10,
+	enabled INTEGER NOT NULL DEFAULT 1,
+	notify_threshold INTEGER NOT NULL DEFAULT 80,
+	notify_exhausted INTEGER NOT NULL DEFAULT 1,
+	notify_state TEXT NOT NULL DEFAULT '{}',
+	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_usage_monitors_name ON usage_monitors(name);
+`
+
 const SessionSharesDDL = `
 CREATE TABLE IF NOT EXISTS session_shares (
 	token TEXT PRIMARY KEY,

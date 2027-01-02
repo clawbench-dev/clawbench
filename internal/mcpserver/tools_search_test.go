@@ -88,7 +88,7 @@ func TestToolsSearchRegisteredAll(t *testing.T) {
 	}
 	want := []string{
 		"search_conversations", "list_projects", "get_message", "export_session", "search_sessions",
-		"search_knowledge_base", "list_kb_collections", "list_kb_documents", "query_usage",
+		"search_knowledge_base", "list_kb_collections", "list_kb_documents",
 	}
 	require.Len(t, listed.Tools, len(want), "工具清单不能多也不能少")
 	for _, name := range want {
@@ -108,7 +108,7 @@ func TestToolsSearchRegisteredAll(t *testing.T) {
 	}
 
 	// 能限定项目的工具都要暴露 project 参数。
-	for _, name := range []string{"search_conversations", "search_sessions", "query_usage"} {
+	for _, name := range []string{"search_conversations", "search_sessions"} {
 		b, _ := json.Marshal(got[name].InputSchema)
 		var schema map[string]any
 		require.NoError(t, json.Unmarshal(b, &schema))
@@ -389,68 +389,6 @@ func TestListKBCollectionsAndDocuments(t *testing.T) {
 	_, err = callToolJSON(t, cs, "list_kb_documents", map[string]any{"collection_id": 0})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "list_kb_collections")
-}
-
-func TestQueryUsageParamsAndTrim(t *testing.T) {
-	cs, _ := newToolsTestServer(t, map[string]http.HandlerFunc{
-		"/api/usage/stats": func(w http.ResponseWriter, r *http.Request) {
-			q := r.URL.Query()
-			require.Equal(t, "2026-12-01T00:00:00Z", q.Get("start"))
-			require.Equal(t, "2026-12-08T00:00:00Z", q.Get("end"), "until=12-07 要含整天，即次日起")
-			require.Equal(t, "all", q.Get("scope"))
-			require.Equal(t, []string{"project", "model"}, q["dims"])
-			require.Contains(t, q["metrics"], "total")
-			_, _ = w.Write([]byte(`{"totals":{"input":100,"output":50,"total":150,"credit":1.5,"costUsd":0.02,"messageCnt":3,"durationMs":9},
-				"rows":[{"key":{"project":"/p/a","model":"m1"},"input":100,"output":50,"total":150,"credit":1.5,"costUsd":0.02,"messageCnt":3}]}`))
-		},
-	})
-	out, err := callToolJSON(t, cs, "query_usage", map[string]any{
-		"since": "2026-12-01", "until": "2026-12-07", "project": "all", "group_by": "project, model",
-	})
-	require.NoError(t, err)
-	require.Equal(t, "all", out["scope"])
-	totals := out["totals"].(map[string]any)
-	require.EqualValues(t, 150, totals["total_tokens"])
-	require.NotContains(t, totals, "durationMs", "内部字段不下发")
-	rows := out["rows"].([]any)
-	require.Equal(t, "/p/a", rows[0].(map[string]any)["group"].(map[string]any)["project"])
-}
-
-func TestQueryUsageWithoutGroupByOmitsRows(t *testing.T) {
-	cs, _ := newToolsTestServer(t, map[string]http.HandlerFunc{
-		"/api/usage/stats": func(w http.ResponseWriter, r *http.Request) {
-			q := r.URL.Query()
-			require.Equal(t, "project", q.Get("scope"))
-			require.NotEmpty(t, q["dims"], "接口要求 dims 必填")
-			_, _ = w.Write([]byte(`{"totals":{"total":10},"rows":[{"key":{"backend":"b"},"total":10}]}`))
-		},
-	})
-	out, err := callToolJSON(t, cs, "query_usage", map[string]any{"since": "2026-12-01", "until": "2026-12-02"})
-	require.NoError(t, err)
-	require.NotContains(t, out, "rows", "没要分组就不下发明细行")
-	require.EqualValues(t, 10, out["totals"].(map[string]any)["total_tokens"])
-}
-
-func TestQueryUsageValidation(t *testing.T) {
-	cs, fg := newToolsTestServer(t, map[string]http.HandlerFunc{})
-	cases := []struct {
-		name string
-		args map[string]any
-		want string
-	}{
-		{"bad since", map[string]any{"since": "last week", "until": "2026-12-07"}, "since"},
-		{"bad until", map[string]any{"since": "2026-12-01", "until": "07/12/2026"}, "until"},
-		{"reversed", map[string]any{"since": "2026-12-08", "until": "2026-12-07"}, "later"},
-		{"bad dim", map[string]any{"since": "2026-12-01", "until": "2026-12-07", "group_by": "country"}, "group_by"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := callToolJSON(t, cs, "query_usage", tc.args)
-			require.Error(t, err)
-			require.Contains(t, err.Error(), tc.want)
-		})
-	}
-	require.Empty(t, fg.seen, "参数不合法时不该打到主进程")
 }
 
 func TestErrFromGatewayMapping(t *testing.T) {

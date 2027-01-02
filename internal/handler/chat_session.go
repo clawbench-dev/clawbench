@@ -320,13 +320,20 @@ func parseSessionPageParams(r *http.Request, defaultLimit, maxLimit int) session
 
 // writeSessionPageResponse writes the shared list response shape, adding the
 // keyset cursor of the last returned row for the next page.
-func writeSessionPageResponse(w http.ResponseWriter, sessions []model.ChatSession, hasMore bool, totalCount *int, spec service.SessionSortSpec) {
+//
+// hiddenEmptyCount is non-nil only when the caller asked for hide_empty=1: it
+// is how many empty sessions that switch is dropping, so the footer can show
+// the "已隐藏 N 个空会话" bar and offer to unhide them.
+func writeSessionPageResponse(w http.ResponseWriter, sessions []model.ChatSession, hasMore bool, totalCount *int, hiddenEmptyCount *int, spec service.SessionSortSpec) {
 	resp := map[string]interface{}{
 		"sessions": sessions,
 		"hasMore":  hasMore,
 	}
 	if totalCount != nil {
 		resp["totalCount"] = *totalCount
+	}
+	if hiddenEmptyCount != nil {
+		resp["hiddenEmptyCount"] = *hiddenEmptyCount
 	}
 	if len(sessions) > 0 {
 		last := sessions[len(sessions)-1]
@@ -428,7 +435,13 @@ func ServeGlobalSessions(w http.ResponseWriter, r *http.Request) {
 	decorateSessionRows(sessions, callerProject)
 	attachWorkflowAgents(sessions, callerProject)
 	attachWorkflowRuns(sessions)
-	writeSessionPageResponse(w, sessions, hasMore, nil, spec)
+	var hiddenEmpty *int
+	if spec.HideEmpty {
+		if n, herr := service.GetGlobalHiddenEmptySessionCount(spec.TagName); herr == nil {
+			hiddenEmpty = &n
+		}
+	}
+	writeSessionPageResponse(w, sessions, hasMore, nil, hiddenEmpty, spec)
 }
 
 // ServeSessions handles GET (list) and POST (create) for chat sessions.
@@ -477,7 +490,13 @@ func ServeSessions(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,g
 		attachWorkflowAgents(sessions, projectPath)
 		attachWorkflowRuns(sessions)
 		totalCount, _ := service.GetSessionCount(projectPath)
-		writeSessionPageResponse(w, sessions, hasMore, &totalCount, spec)
+		var hiddenEmpty *int
+		if spec.HideEmpty {
+			if n, herr := service.GetHiddenEmptySessionCount(projectPath, tagName); herr == nil {
+				hiddenEmpty = &n
+			}
+		}
+		writeSessionPageResponse(w, sessions, hasMore, &totalCount, hiddenEmpty, spec)
 
 	case http.MethodPost:
 		// Check session count limit before creating (0 = unlimited)

@@ -557,7 +557,7 @@ const entries: PanelEntry<unknown>[] = [
     ...barPositionCodec(null),
   },
   // Stats panel: the tab and the time window the user last chose, written only
-  // while 设置 → 统计 → 记住上次选择 is ON (the reader/writer in useUsageStats
+  // while 设置 → 统计 → 记住上次选择 is ON (the reader/writer in utils/statsRange
   // and StatsTabHost own that check — the registry cannot see the setting).
   //
   // Pinned to global and outside the layout-memory switch for the same reason as

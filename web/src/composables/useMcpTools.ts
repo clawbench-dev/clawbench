@@ -13,7 +13,6 @@ export type McpToolGroup =
     | 'history'
     | 'session'
     | 'kb'
-    | 'usage'
     | 'task'
     | 'todo'
     | 'workflow'

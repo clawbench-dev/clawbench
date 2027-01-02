@@ -169,6 +169,87 @@ const claimed = ref(false)
 const busy = ref(false)
 /** 上一次认领/执行失败的原因（面板顶部的一条提示）。 */
 const lastError = ref('')
+/**
+ * 浏览器的网络模式：`client` = 请求从这台设备发出；`server` = 经 WS 隧道从
+ * 服务端发出（见 docs/plans/2027-01-02-browser-server-mode-design.md）。
+ *
+ * 存在本机 localStorage，跟着这台设备走；模式本身由桌面主进程设（浏览器
+ * 分区的代理），渲染层只是记住状态并显示出来。安卓端没有这个能力（WebView
+ * 没有单页签代理接口），只能停在 client。
+ */
+const MODE_KEY = 'clawbench_browser_network_mode'
+
+function loadNetworkMode(): 'client' | 'server' {
+  try {
+    return localStorage.getItem(MODE_KEY) === 'server' ? 'server' : 'client'
+  } catch {
+    return 'client'
+  }
+}
+
+const networkMode = ref<'client' | 'server'>(loadNetworkMode())
+
+/**
+ * 把浏览器切到指定网络模式：调桌面主进程设分区代理，成功后记住它、报给
+ * 服务端（browser_clients 的清单里要显示），并刷新当前页（代理切换后已建立
+ * 的连接不会自动改道）。
+ *
+ * 返回 `{ok, error}`：老壳没有 `browserNetworkMode`、或主进程设置失败时
+ * ok=false 并给出原因，调用方把它交回给模型 / 显示给用户。
+ */
+export async function restoreNetworkMode(): Promise<void> {
+  // 主进程每次启动都是客户端模式（代理没设），而 localStorage 里可能记着
+  // 「服务端模式」——不回放一次的话，界面和 browser_clients 都说服务端模式，
+  // 实际请求还是本机直连。
+  //
+  // 读 localStorage 而不是内存里的 ref：挂载时两者本来就一致，但测试里会
+  // 先把 ref 重置掉，再模拟一次「重启」。
+  const persisted = loadNetworkMode()
+  networkMode.value = persisted
+  if (persisted !== 'server') return
+  const native = getNative()
+  if (!native?.browserNetworkMode) return
+  try {
+    const ok = await native.browserNetworkMode('server')
+    if (!ok) appLog.w(TAG, 'restore server network mode failed')
+  } catch (err) {
+    appLog.w(TAG, 'restore server network mode failed', err)
+  }
+}
+
+export async function applyNetworkMode(mode: 'client' | 'server'): Promise<{ ok: boolean; error: string }> {
+  const native = getNative()
+  if (!native?.browserNetworkMode) {
+    return { ok: false, error: '服务端模式只有新版桌面客户端能做（当前客户端没有这个能力）' }
+  }
+  let ok: boolean
+  try {
+    ok = await native.browserNetworkMode(mode)
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
+  if (!ok) return { ok: false, error: '切换网络模式失败（详见桌面端日志）' }
+  networkMode.value = mode
+  try {
+    localStorage.setItem(MODE_KEY, mode)
+  } catch {
+    // 存不下来只影响下次打开时的默认值，不影响这次。
+  }
+  const id = clientId()
+  if (id) {
+    try {
+      await apiPost('/api/browser/mode', { client_id: id, mode })
+    } catch (err) {
+      appLog.w(TAG, 'report network mode failed', err)
+    }
+  }
+  try {
+    currentWebview?.reload?.()
+  } catch {
+    // 页面还没挂上 / 已销毁：刷新这一下做不了，下次导航自然会走新出口。
+  }
+  return { ok: true, error: '' }
+}
 
 let currentWebview: WebviewElement | null = null
 let unregisterCommand: (() => void) | null = null
@@ -263,7 +344,7 @@ export async function claimBrowser(): Promise<void> {
   if (!id) return
   const { label, platform } = deviceIdentity()
   try {
-    await apiPost('/api/browser/claim', { client_id: id, label, platform })
+    await apiPost('/api/browser/claim', { client_id: id, label, platform, mode: networkMode.value })
     claimed.value = true
     lastError.value = ''
   } catch (err) {
@@ -619,6 +700,17 @@ async function runCommand(
   // （那时还没有网页视图可看）。
   if (cmd.name === 'tabs' || cmd.name === 'tab' || cmd.name === 'new_tab' || cmd.name === 'close_tab') {
     return runTabCommand(cmd)
+  }
+  // 切网络模式同样不需要网页视图：它改的是主进程的代理设置。
+  if (cmd.name === 'set_mode') {
+    const mode = String(cmd.args?.mode ?? '')
+    if (mode !== 'client' && mode !== 'server') {
+      return { ok: false, text: '', error: 'mode 只能是 client 或 server' }
+    }
+    const r = await applyNetworkMode(mode)
+    if (!r.ok) return { ok: false, text: '', error: r.error }
+    const label = mode === 'server' ? '服务端模式（请求经服务端发出）' : '客户端模式（请求从这台设备发出）'
+    return { ok: true, text: `已切换到${label}，当前页已刷新。`, error: '' }
   }
   // 安卓：主界面里已经没有浏览器页签，面板不挂载时 currentWebview 是空的。
   // 网页其实活在原生浏览器页面里，用一块只转发到原生桥的「替身视图」顶上，
@@ -1098,10 +1190,16 @@ export function _resetBrowserPanelForTesting(): void {
   claimed.value = false
   busy.value = false
   lastError.value = ''
+  networkMode.value = 'client'
+  try {
+    localStorage.removeItem(MODE_KEY)
+  } catch {
+    // storage 不可用：状态本来就在内存里。
+  }
   currentWebview = null
   tabBridge = null
 }
 
 export function useBrowserPanel() {
-  return { claimed, busy, lastError }
+  return { claimed, busy, lastError, networkMode }
 }

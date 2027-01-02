@@ -19,7 +19,7 @@
     </PanelTabBar>
 
     <div class="stats-tab-body">
-      <UsageStatsPanel :active="active && section === 'usage'" class="stats-pane" />
+      <UsageMonitorPanel :active="active && section === 'usage'" class="stats-pane" />
       <ClocStatsPanel :active="active && section === 'cloc'" class="stats-pane" />
       <GitCodeStatsPanel :active="active && section === 'git'" class="stats-pane" />
     </div>
@@ -34,7 +34,7 @@ import { BarChart3, Coins, Files, GitCommitHorizontal } from 'lucide-vue-next'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import PanelTabBar from '@/components/common/PanelTabBar.vue'
 import { buildAsyncComponentOptions } from '@/composables/useAsyncComponent'
-import { useUsageStats } from '@/composables/useUsageStats'
+import { useUsageMonitors } from '@/composables/useUsageMonitors'
 import { useDataRefresh } from '@/composables/useDataRevision'
 import { useGitCodeStats } from '@/composables/useGitCodeStats'
 import { localConfig } from '@/composables/useSettingsConfig'
@@ -48,7 +48,7 @@ const { t } = useI18n()
 
 // Lazy-load the child panels so the echarts bundle only arrives when the
 // stats tab is first opened (keeps the App.vue initial-chunk behaviour that
-// used to lazy-load UsageStatsPanel on its own).
+// used to lazy-load the usage panel on its own).
 //
 // These MUST go through buildAsyncComponentOptions, not a bare
 // defineAsyncComponent: the panels are the one place where a failed chunk
@@ -56,8 +56,8 @@ const { t } = useI18n()
 // forever once the loader rejects and no `errorComponent` is supplied, so an
 // app left open across a rebuild (its old hashed chunks now 404) could never
 // open the stats tab again — restarting the app was the only way out.
-const UsageStatsPanel = defineAsyncComponent(
-  buildAsyncComponentOptions({ loader: () => import('@/components/stats/UsageStatsPanel.vue') }),
+const UsageMonitorPanel = defineAsyncComponent(
+  buildAsyncComponentOptions({ loader: () => import('@/components/stats/UsageMonitorPanel.vue') }),
 )
 const ClocStatsPanel = defineAsyncComponent(
   buildAsyncComponentOptions({ loader: () => import('@/components/stats/ClocStatsPanel.vue') }),
@@ -119,7 +119,7 @@ const tabItems = computed(() =>
 )
 
 // The shared refresh button drives whichever panel is active.
-const usageStats = useUsageStats()
+const usageMonitors = useUsageMonitors()
 const gitStats = useGitCodeStats()
 
 /**
@@ -135,20 +135,19 @@ watch(
   (nowActive) => {
     if (!nowActive || localConfig.statsRememberLast === true) return
     section.value = configuredSection()
-    usageStats.resetRangeToDefault()
     gitStats.resetRangeToDefault()
   },
   { immediate: true },
 )
 const refreshing = computed(() => {
-  if (section.value === 'usage') return usageStats.loading.value
+  if (section.value === 'usage') return usageMonitors.loading.value
   if (section.value === 'cloc') return gitStats.clocLoading.value
   return gitStats.loading.value
 })
 
 function onRefresh() {
   if (section.value === 'usage') {
-    void usageStats.loadStats()
+    void usageMonitors.load()
   } else if (section.value === 'cloc') {
     void gitStats.loadCloc()
   } else {

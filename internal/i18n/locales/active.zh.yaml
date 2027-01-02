@@ -607,25 +607,9 @@ PortForwardUnavailable: 端口转发不可用
 TunnelTransportDisabled: 服务端当前使用 SSH 隧道，HTTP/2 隧道已关闭
 TunnelTargetUnreachable: 隧道目标不可达
 TunnelReverseRequiresHTTP2: 反向转发需要 HTTP/2；HTTP/1.1 下请使用 SSH 传输
-UsageMeterOverTitle: 用量超出计划
-UsageMeterFullTitle: 用量已用尽
-UsageMeterOverBody: 本周期已用 {{.Actual}}，应花 {{.Expected}}（额度 {{.Quota}}，第 {{.Day}} / {{.Days}} 天）
-UsageMeterFullBody: 本周期额度 {{.Quota}} 已用尽，实际用量 {{.Actual}}
 # 用量规则 PATCH 校验失败文案。按字段各一条，取代原先笼统的 invalid_value
 # （该值根本到不了用户——前端 API 封装只透出 error 字段）。字段路径另在
 # detail.field 中下发。
-UsageMeterQuotaNegative: 额度不能为负数
-UsageMeterQuotaNotNumber: 额度必须是数字
-UsageMeterEnabledNotBool: 启用开关必须是布尔值
-UsageMeterAnchorInvalid: 起始时间必须是 YYYY-MM-DD 或 YYYY-MM-DDTHH:MM[:SS] 格式的有效时间
-UsageMeterAnchorNotString: 起始时间必须是 YYYY-MM-DD 或 YYYY-MM-DDTHH:MM[:SS] 格式的文本
-UsageMeterPeriodRange: 周期长度必须在 0 到 {{.Max}} 天之间（0 表示不设周期，永不滚动）
-UsageMeterPeriodNotNumber: 周期长度必须是数字
-UsageMeterMetricInvalid: 统计口径必须是 tokens、credit 或 cost 之一
-UsageMeterMetricNotString: 统计口径必须是 tokens、credit 或 cost 之一
-UsageMeterCycleModeInvalid: 周期类型必须是 fixed（固定天数）或 monthly（自然月）
-UsageMeterAgentsInvalid: 专家范围必须是非空的专家 ID 列表
-UsageMeterAgentsTooMany: 专家范围最多 {{.Max}} 个
 # 技能设置（PATCH /api/config 的 skills.*）校验失败文案。字段路径在 detail.field 中下发。
 SkillDirEmpty: 技能目录不能为空
 SkillDirNotAbsolute: 技能目录必须填完整路径，如 /home/me/skills
@@ -856,3 +840,79 @@ BridgeTargetMissing: 目标不存在
 BridgeMappingDisabled: 映射已停用
 BridgeStreamOverflow: 并发流过多
 BridgeInternal: 内部错误
+UsageProviderClaudeDesc: "读取本机 Claude Code 登录，查询 5 小时和周窗口"
+UsageProviderCodexDesc: "读取本机 Codex 登录，查询 5 小时和周窗口"
+UsageProviderCodeBuddyDesc: "读取本机 CodeBuddy 登录，查询积分包与额度"
+UsageProviderOpenCodeGoDesc: "读取本机 OpenCode 登录，查询 5 小时 / 周 / 月窗口"
+UsageProviderKimiDesc: "读取本机 Kimi Code 登录，查询 5 小时与周/月额度"
+UsageProviderGLMDesc: "使用 GLM Coding Plan API Key，查询 5 小时和周额度"
+UsageProviderMiniMaxDesc: "使用 M Plan API Key，查询 5 小时和周额度"
+UsageProviderCommandName: "自定义命令"
+UsageProviderCommandDesc: "注册一条命令，服务端定时运行并读取它输出的 JSON"
+UsageProviderRequiresKey: "需要填写 API Key"
+UsageProviderDetected: "已检测到本机 {{.Name}} 登录"
+UsageProviderNotDetected: "未检测到 {{.Name}} 登录"
+UsageMonitorErrRequestFailed: "请求失败: {{.Err}}"
+UsageMonitorErrReadResponse: "读取响应失败: {{.Err}}"
+UsageMonitorErrInvalidJSON: "响应不是合法 JSON: {{.Err}}"
+UsageMonitorErrCodeBuddyNoFile: "未检测到 CodeBuddy 登录文件"
+UsageMonitorErrCodeBuddyNoToken: "CodeBuddy 登录文件里没有令牌"
+UsageMonitorErrCodeBuddyDomain: "CodeBuddy 登录域不在允许范围: {{.Domain}}"
+UsageMonitorErrNoClaudeLogin: "未检测到 Claude Code 登录，请先运行 claude 登录，或在监控源里填写 Token"
+UsageMonitorErrNoCodexLogin: "未检测到 Codex 登录，请先运行 codex 登录"
+UsageMonitorErrCodeBuddyAPI: "CodeBuddy 返回错误: code={{.Code}} {{.Msg}}"
+UsageMonitorErrNoOpenCodeKey: "未检测到 OpenCode Go Key，请在监控源里填写 API Key"
+UsageMonitorErrNoKimiLogin: "未检测到 Kimi Code 登录，请在监控源里填写 API Key"
+UsageMonitorErrNoGLMKey: "请填写 GLM Coding Plan API Key"
+UsageMonitorErrGLMAPI: "GLM 返回错误: code={{.Code}} {{.Msg}}"
+UsageMonitorErrGLMMissingData: "GLM 响应缺少 data"
+UsageMonitorErrNoMiniMaxKey: "请填写 MiniMax M Plan API Key"
+UsageMonitorErrMiniMaxAPI: "MiniMax 返回错误: code={{.Code}} {{.Msg}}"
+UsageMonitorErrMiniMaxNoQuota: "MiniMax 响应里没有可用额度"
+UsageMonitorErrCommandTimeout: "命令超时（{{.Seconds}} 秒）"
+UsageMonitorErrCommandExit: "命令退出码 {{.Code}}: {{.Msg}}"
+UsageMonitorErrCommandFailed: "命令执行失败: {{.Err}}"
+UsageMonitorErrCommandTooLarge: "命令输出超过 {{.Bytes}} 字节上限"
+UsageMonitorErrEmptyOutput: "命令没有输出"
+UsageMonitorErrTrailingJSON: "JSON 后面还有多余内容"
+UsageMonitorErrWindowInvalid: "窗口 {{.Key}}: {{.Err}}"
+UsageMonitorErrExtraInvalid: "附加窗口 {{.Label}}: {{.Err}}"
+UsageMonitorErrBalanceInvalid: "余额 {{.Label}}: {{.Err}}"
+UsageMonitorErrWindowField: "窗口必须带 usedPercent 或 used+limit"
+UsageMonitorErrNotFinite: "窗口 usedPercent 不是有限数字"
+UsageMonitorLabelOpusWeek: "Opus 周窗口"
+UsageMonitorLabelSonnetWeek: "Sonnet 周窗口"
+UsageMonitorLabelModelWeek: "{{.Name}} 周窗口"
+UsageMonitorLabelAdditionalWindow: "附加窗口"
+UsageMonitorLabelCreditsPack: "积分包"
+UsageMonitorLabelRollingWeek: "周窗口（滚动）"
+UsageMonitorLabelMinuteWindow: "窗口 {{.Minutes}} 分钟"
+UsageMonitorLabelMCPMonthly: "MCP 月度"
+UsageMonitorLabelExtraQuota: "附加额度"
+UsageMonitorWindow5h: "5 小时"
+UsageMonitorWindowWeek: "一周"
+UsageMonitorWindowMonth: "一个月"
+UsageMonitorNotifyExhaustedTitle: "「{{.Name}}」{{.Window}} 额度已用尽"
+UsageMonitorNotifyExhaustedBody: "已用 {{.Pct}}%{{.Reset}}"
+UsageMonitorNotifyWarningTitle: "「{{.Name}}」{{.Window}} 额度接近上限"
+UsageMonitorNotifyWarningBody: "已用 {{.Pct}}%{{.Reset}}"
+UsageMonitorNotifyResetSuffix: "，重置时间 {{.Reset}}"
+ConfigCenterBadURL: 配置中心地址不合法
+ConfigCenterUnreachable: "连不上配置中心（{{.URL}}）"
+ConfigCenterHTTPError: "配置中心返回错误（HTTP {{.Status}}）：{{.Body}}"
+ConfigCenterBadResponse: 配置中心返回的内容无法解析
+ConfigCenterEmptyConfig: 配置中心返回的配置为空
+ConfigCenterInvalidConfig: 配置内容不合法
+ConfigCenterNullValue: "配置项 {{.Path}} 的值不能为空（null）"
+ConfigCenterEmptyValue: 配置不能为空
+ConfigCenterNotInteger: "配置项 {{.Path}} 必须是整数，不能是小数"
+ConfigCenterInvalidEnterprise: 企业登录配置不合法
+ConfigCenterCredentialCorrupt: 实例凭证文件损坏
+ConfigCenterRegisterFailed: "注册实例失败（HTTP {{.Status}}）：{{.Body}}"
+ConfigCenterRegisterBadResponse: 注册实例返回内容无法解析
+ConfigCenterNoToken: 配置中心没有返回实例令牌
+ConfigCenterHeartbeatFailed: "发送心跳失败（HTTP {{.Status}}）：{{.Body}}"
+ConfigCenterProfileFailed: "上报用户资料失败（HTTP {{.Status}}）：{{.Body}}"
+ConfigCenterNotConfigured: 还没有配置企业配置中心地址
+ConfigCenterLocalPasswordRequired: 开启企业登录前必须先设置本地密码
+ConfigCenterRegisterConflict: 实例注册冲突，稍后重试

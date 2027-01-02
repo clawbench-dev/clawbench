@@ -67,11 +67,16 @@ func TestServeSessions_SortParams(t *testing.T) {
 	ids, _ = list("&sort=recent")
 	assert.Equal(t, []string{older, placeholder}, ids, "sort=recent orders by last activity")
 
-	// hide_empty=1 drops the placeholder under every mode.
+	// hide_empty=1 drops the placeholder under every mode, and reports how many
+	// sessions it hid (the footer banner's count).
 	for _, q := range []string{"&sort=recent&hide_empty=1", "&sort=created&hide_empty=1", "&sort=manual&hide_empty=1"} {
-		ids, _ = list(q)
+		ids, raw := list(q)
 		assert.Equal(t, []string{older}, ids, "hide_empty=1 must drop the placeholder (%s)", q)
+		assert.Equal(t, float64(1), raw["hiddenEmptyCount"], "hide_empty=1 reports the hidden count (%s)", q)
 	}
+	// Without hide_empty the key is absent (no banner to render).
+	_, raw = list("")
+	assert.NotContains(t, raw, "hiddenEmptyCount", "hiddenEmptyCount only present when hide_empty=1")
 
 	// The global endpoint accepts the same parameters.
 	req := newRequest(t, http.MethodGet, "/api/ai/sessions/global?limit=30&sort=recent&hide_empty=1", nil)
@@ -82,10 +87,13 @@ func TestServeSessions_SortParams(t *testing.T) {
 		Sessions []struct {
 			ID string `json:"id"`
 		} `json:"sessions"`
+		HiddenEmptyCount *int `json:"hiddenEmptyCount"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &gpage))
 	require.Len(t, gpage.Sessions, 1)
 	assert.Equal(t, older, gpage.Sessions[0].ID, "global list honors hide_empty too")
+	require.NotNil(t, gpage.HiddenEmptyCount, "global list reports the hidden count")
+	assert.Equal(t, 1, *gpage.HiddenEmptyCount)
 }
 
 // TestServeGlobalSessions_GroupByProject covers the group_by_project=1 flag:

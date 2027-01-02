@@ -345,6 +345,8 @@ func resumeClock(run *Run) {
 // resetClock 在用户主动点「继续」（整条运行 / 单节点）时把累计的非等待时长清零：
 // 点继续算新一段授权，重新给满总时长上限。不清零的话，一次超时之后再点继续，
 // 只会把剩下的节点放出来跑一个、随即又被超时按回暂停（看起来像「跑完一步又停」）。
+//
+// 只清 ActiveSec（超时上限用的那段）；ElapsedSec 是界面「总耗时」，不清零。
 func resetClock(run *Run) {
 	run.State.ensure()
 	run.State.ActiveSec = 0

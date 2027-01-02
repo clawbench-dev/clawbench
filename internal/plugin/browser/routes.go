@@ -26,6 +26,7 @@ const maxResultBody = 8 << 20
 func MountRoutes(m plugins.Mount) {
 	// 认领 / 放弃 / 状态：浏览器里的人在界面上点的（登录态）。
 	m.Auth("/api/browser/claim", serveClaim)
+	m.Auth("/api/browser/mode", serveMode)
 	m.Auth("/api/browser/release", serveRelease)
 	m.Auth("/api/browser/state", serveState)
 	// 列出可用设备 / 选定本次会话用哪一台：给 AI 的工具用（MCP 令牌）。
@@ -43,6 +44,8 @@ type claimRequest struct {
 	Label string `json:"label,omitempty"`
 	// Platform 是这台设备的平台（electron / android / harmonyos / web），可选。
 	Platform string `json:"platform,omitempty"`
+	// Mode 是浏览器网络模式（client / server），可选：老壳不报。
+	Mode string `json:"mode,omitempty"`
 }
 
 // serveClaim 处理 POST /api/browser/claim：认领浏览器（这台设备打开了页签）。
@@ -58,7 +61,30 @@ func serveClaim(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
 		return
 	}
-	Default().Claim(req.ClientID, req.Label, req.Platform)
+	Default().Claim(req.ClientID, req.Label, req.Platform, req.Mode)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+type modeRequest struct {
+	ClientID string `json:"client_id"`
+	Mode     string `json:"mode"`
+}
+
+// serveMode 处理 POST /api/browser/mode：这台设备的浏览器网络模式变了
+// （用户在页签上切换开关）。只记下来给 browser_clients 与自动切换判断用。
+func serveMode(w http.ResponseWriter, r *http.Request) {
+	if !httpx.RequireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var req modeRequest
+	if !httpx.DecodeJSON(w, r, &req) {
+		return
+	}
+	if req.ClientID == "" || normalizeMode(req.Mode) == "" {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
+		return
+	}
+	Default().SetMode(req.ClientID, req.Mode)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

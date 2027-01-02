@@ -88,8 +88,6 @@ internal/service/task_script_unix.go
 internal/service/task_script_windows.go
 internal/service/thinking.go
 internal/service/tool_calls.go
-internal/service/usage_meter.go
-internal/service/usage_meter_worker.go
 internal/service/user_identity_prompt.go
 internal/service/uuid.go
 internal/service/wechat_subscribers.go

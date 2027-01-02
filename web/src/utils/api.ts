@@ -72,8 +72,9 @@ export async function apiGet<T = unknown>(url: string, opts: ApiOptions = {}): P
         const data = await resp.json().catch(() => ({})) as Record<string, unknown>
         if (!resp.ok) {
             const err = new Error(data.error ? String(data.error) : resp.statusText)
-            const typedErr = err as Error & { status?: number }
+            const typedErr = err as Error & { status?: number; serverMessage?: string }
             typedErr.status = resp.status
+            if (data.message) typedErr.serverMessage = String(data.message)
             if (data.msgKey) (err as Error & { msgKey?: string }).msgKey = String(data.msgKey)
             throw err
         }
@@ -95,7 +96,8 @@ export async function apiPost<T = unknown>(url: string, body: unknown, opts: Api
         const data = await resp.json().catch(() => ({})) as Record<string, unknown>
         if (!resp.ok) {
             const err = new Error(data.error ? String(data.error) : resp.statusText)
-            const typedErr = err as Error & { msgKey?: string; detail?: unknown; details?: unknown }
+            const typedErr = err as Error & { msgKey?: string; detail?: unknown; details?: unknown; serverMessage?: string }
+            if (data.message) typedErr.serverMessage = String(data.message)
             if (data.msgKey) typedErr.msgKey = String(data.msgKey)
             if (data.detail) typedErr.detail = data.detail
             // 工作流这类接口把问题清单放在 details（数组）里，逐条带节点定位；

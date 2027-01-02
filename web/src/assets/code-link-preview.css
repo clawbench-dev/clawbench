@@ -318,7 +318,7 @@ body.code-preview-resizing * {
   flex: 1;
   min-height: 0;
   position: relative;
-  line-height: calc(20 * var(--dp));
+  line-height: calc(20 * var(--dp) * var(--file-font-scale, 1));
   font-family: var(--font-mono);
   font-size: var(--font-size-sm);
   background: var(--code-bg, #1e1e1e);
@@ -343,7 +343,7 @@ body.code-preview-resizing * {
   display: flex;
   align-items: stretch;
   min-height: calc(20 * var(--dp));
-  line-height: calc(20 * var(--dp));
+  line-height: calc(20 * var(--dp) * var(--file-font-scale, 1));
   width: 100%;
 }
 
@@ -372,7 +372,7 @@ body.code-preview-resizing * {
   border-right: 1px solid var(--border-color, rgba(0, 0, 0, 0.08));
   color: var(--text-muted, #8c8c8c);
   font-size: var(--font-size-xs);
-  line-height: calc(20 * var(--dp));
+  line-height: calc(20 * var(--dp) * var(--file-font-scale, 1));
   align-self: stretch;
 }
 
@@ -388,14 +388,14 @@ body.code-preview-resizing * {
   flex: 1;
   min-width: 0;
   padding: 0 var(--space-6);
-  line-height: calc(20 * var(--dp));
+  line-height: calc(20 * var(--dp) * var(--file-font-scale, 1));
 }
 
 .code-preview-line-code code.hljs {
   display: block;
   padding: 0;
   background: transparent !important;
-  line-height: calc(20 * var(--dp));
+  line-height: calc(20 * var(--dp) * var(--file-font-scale, 1));
   font-family: inherit;
   font-size: inherit;
   white-space: pre;

@@ -105,7 +105,8 @@ const BOTTOM_BARS = [
   'detail-actions',
   'meeting-footer',
   'form-footer',
-  'wf-run-footer',
+  // 'wf-run-footer' is deliberately NOT here: the workflow run overview's
+  // bottom bar was asked to use the small .fbtn tier (24dp) to stay compact.
   'chat-readonly-footer-actions',
   'proxy-footer',
   'settings-page__footer',

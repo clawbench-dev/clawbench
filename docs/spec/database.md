@@ -1122,6 +1122,26 @@ UNIQUE：`(type, key_id)`
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | 更新时间 |
 
+### usage_monitors（用量监控源）
+
+用量监控的监控源配置（`internal/providerusage`）：一个监控源要么对应内置提供商适配器（`provider` = claude / codex / codebuddy / opencode-go / kimi / glm / minimax），要么是一条自定义命令（`provider` = command）。快照只缓存在内存，不落库。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | — | |
+| name | TEXT | NOT NULL, UNIQUE（NOCASE） | — | 显示名，唯一 |
+| provider | TEXT | NOT NULL | `command` | 内置适配器 id 或 `command` |
+| command | TEXT | NOT NULL | `''` | 自定义命令；服务端定时执行并读取标准输出 JSON |
+| secret | TEXT | NOT NULL | `''` | 可选密钥，通过 `CLAWBENCH_USAGE_KEY` 环境变量传给命令；接口只返回 `hasSecret` |
+| interval_seconds | INTEGER | NOT NULL | `60` | 刷新间隔（5–86400 秒） |
+| timeout_seconds | INTEGER | NOT NULL | `10` | 单次执行超时（1–120 秒） |
+| enabled | INTEGER | NOT NULL | `1` | 是否参与定时刷新与切换条 |
+| notify_threshold | INTEGER | NOT NULL | `80` | 窗口已用百分比达到该值时提醒一次（0 = 不提醒） |
+| notify_exhausted | INTEGER | NOT NULL | `1` | 窗口用尽时是否再提醒一次 |
+| notify_state | TEXT | NOT NULL | `'{}'` | 已提醒状态（JSON：`窗口|重置时间 → warning/exhausted`），周期重置后自动重新武装 |
+| created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
+| updated_at | DATETIME | | CURRENT_TIMESTAMP | 更新时间 |
+
 ### mail_accounts（邮箱账号）
 
 邮件客户端是**全局**的（没有 `project_id`）：邮箱属于人，不属于某个仓库，同一个收件箱在每个项目下都要能看到。

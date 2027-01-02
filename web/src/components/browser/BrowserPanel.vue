@@ -171,7 +171,7 @@
         >
           <Bot :size="14" class="browser-ai-icon" aria-hidden="true" />
         </span>
-        <!-- 更多：新建标签页 / 历史记录 / 书签 / 最近打开的标签页 / 页内查找 / 清除浏览数据 -->
+        <!-- 更多：新建标签页 / 历史记录 / 书签 / 最近打开的标签页 / 页内查找 / 网络模式 / 清除浏览数据 -->
         <button
           class="icon-btn icon-btn--lg"
           :class="{ 'is-on': menuOpen }"
@@ -277,6 +277,18 @@
         <button class="browser-menu-item" type="button" data-action="menu-find" @click="openFindFromMenu">
           <Search :size="14" /><span>{{ t('browser.findPlaceholder') }}</span>
         </button>
+        <!-- 网络模式：客户端（请求从这台设备发出）/ 服务端（经隧道从服务端发出）。
+             只在有桌面桥（browserNetworkMode）时出现——安卓没有这个能力。 -->
+        <button
+          v-if="canUseServerMode"
+          class="browser-menu-item"
+          type="button"
+          data-action="menu-network-mode"
+          @click="toggleNetworkMode"
+        >
+          <Globe :size="14" />
+          <span>{{ networkMode === 'server' ? t('browser.netModeServer') : t('browser.netModeClient') }}</span>
+        </button>
         <div class="browser-menu-sep"></div>
         <button class="browser-menu-item" type="button" data-action="menu-clear-data" @click="askClearData">
           <Trash2 :size="14" /><span>{{ t('browser.clearData') }}</span>
@@ -287,37 +299,6 @@
     <!-- 提示条：认领失败 / 地址栏输入不合法 -->
     <div v-if="lastError" class="browser-error" role="status">
       {{ lastError }}
-    </div>
-
-    <!-- 本机地址提示横幅：浏览器跑在客户端里，127.0.0.1 默认是这台设备；
-         如果服务其实在服务端那台机器上，可以建一条端口映射再打开。
-         可关闭；关掉 / 点「不用」= 本次打开期间这个端口不再问。 -->
-    <div v-if="loopbackOffer" class="browser-loopback-offer" role="status" data-role="browser-loopback-offer">
-      <Globe :size="15" class="browser-loopback-offer-icon" aria-hidden="true" />
-      <div class="browser-loopback-offer-text">
-        <span class="browser-loopback-offer-title">{{ t('browser.loopbackOfferTitle', { address: loopbackOffer.address }) }}</span>
-        <span class="browser-loopback-offer-desc">{{ t('browser.loopbackOfferDesc') }}</span>
-      </div>
-      <button
-        class="browser-loopback-offer-btn primary"
-        type="button"
-        data-action="loopback-offer-create"
-        @click="confirmLoopbackOffer"
-      >{{ t('browser.loopbackOfferCreate') }}</button>
-      <button
-        class="browser-loopback-offer-btn"
-        type="button"
-        data-action="loopback-offer-dismiss"
-        @click="dismissLoopbackOffer"
-      >{{ t('browser.loopbackOfferDismiss') }}</button>
-      <button
-        class="browser-loopback-offer-close"
-        type="button"
-        :title="t('browser.done')"
-        :aria-label="t('browser.done')"
-        data-action="loopback-offer-close"
-        @click="dismissLoopbackOffer"
-      ><X :size="14" /></button>
     </div>
 
     <!-- 网页本身。
@@ -552,7 +533,6 @@ import {
 } from 'lucide-vue-next'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import { useGlobalEvents } from '@/composables/useGlobalEvents'
-import { useAppMode } from '@/composables/useAppMode'
 import { useDialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
 import { registerBackHandler } from '@/composables/useBackHandler'
@@ -563,19 +543,14 @@ import {
   registerTabBridge,
   registerWebview,
   releaseBrowser,
+  applyNetworkMode,
+  restoreNetworkMode,
   useBrowserPanel,
   type WebviewElement,
 } from '@/composables/useBrowserPanel'
 import { BROWSER_PARTITION } from '@/utils/browserPartition'
 import { browserOpenSignal, takeBrowserRequest } from '@/composables/useBrowserOpen'
 import { browserErrorReason, normalizeAddressInput, SEARCH_BASE_URL } from '@/utils/browserAddress'
-import { pageIsLoopbackOrigin, parseLoopbackTarget, rewriteUrlToLocalPort } from '@/utils/loopbackUrl'
-import {
-  decideLoopbackOpen,
-  declineLoopbackPort,
-  findLoopbackMapping,
-  type LoopbackOffer,
-} from '@/composables/useBrowserLoopback'
 import {
   createAndroidBrowserView,
   hideAndroidBrowser,
@@ -627,8 +602,22 @@ import { appLog } from '@/utils/appLog'
  */
 const props = defineProps<{ active?: boolean }>()
 const { t } = useI18n()
-const { busy, lastError, claimed } = useBrowserPanel()
-const { isAppMode } = useAppMode()
+const { busy, lastError, claimed, networkMode } = useBrowserPanel()
+
+/** 能不能用服务端模式：桌面桥有 browserNetworkMode（安卓没有）。 */
+const canUseServerMode = computed(() => !!getNative()?.browserNetworkMode)
+
+/** 切换网络模式（菜单里那一项）。切换成功后主进程已设代理、当前页已刷新。 */
+async function toggleNetworkMode(): Promise<void> {
+  menuOpen.value = false
+  const next = networkMode.value === 'server' ? 'client' : 'server'
+  const r = await applyNetworkMode(next)
+  if (!r.ok) {
+    toast.show(r.error, { icon: 'error', type: 'error' })
+    return
+  }
+  toast.show(next === 'server' ? t('browser.netModeServerOn') : t('browser.netModeClientOn'), { icon: 'success', type: 'success' })
+}
 const { onEvent } = useGlobalEvents()
 const toast = useToast()
 const dialog = useDialog()
@@ -936,10 +925,6 @@ function closeTab(tabId: string): void {
   // 记住它：「最近打开的标签页」里还能把它重新打开（空白标签没有网址，会被忽略）。
   const closing = tabs.value[idx]
   pushRecentlyClosed(closing.url, closing.title, Date.now(), closing.favicon)
-  if (loopbackOfferTabId === tabId) {
-    loopbackOffer.value = null
-    loopbackOfferTabId = ''
-  }
   detachTabWebview(tabId)
   const av = androidViews.get(tabId)
   if (av) {
@@ -966,7 +951,6 @@ function selectTab(tabId: string): void {
     lastNativeFind = ''
   }
   activeTabId.value = tabId
-  if (loopbackOfferTabId && loopbackOfferTabId !== tabId) loopbackOffer.value = null
   tabSwitcherOpen.value = false
   tabFilter.value = ''
   const tab = tabs.value.find((t) => t.id === tabId)
@@ -1121,101 +1105,18 @@ const tabListeners = new Map<string, (ev: Event) => void>()
 /** 状态灯上的一句话：只在 AI 真的在操作时才有内容。 */
 const aiStateLabel = computed(() => (busy.value ? t('browser.aiWorking') : ''))
 
-/** 本机地址横幅：正在等用户回答的那一条（null = 不显示）。 */
-const loopbackOffer = ref<LoopbackOffer | null>(null)
-/** 这条横幅是在哪个标签上弹出来的（横幅期间可能切了标签或关掉它）。 */
-let loopbackOfferTabId = ''
-/** 导航代次：异步判定（要查映射列表）回来时，若用户已经发起了新导航就放弃。 */
-let navGen = 0
-
 /**
  * 所有「打开一个网址」的入口都走这里。
  *
- * 普通地址同步直开，不绕异步这一圈；本机地址（127.0.0.1 / localhost）先按原
- * 地址打开（默认不映射），再异步判一次要不要映射：已有覆盖这个端口的映射就
- * 改写到本机监听端口；没有就弹横幅问用户要不要建一条。
+ * 地址原样打开，不做任何改写：本机地址（127.0.0.1 / localhost）在客户端
+ * 模式下就是这台设备，在服务端模式下就是服务端（经隧道过去）。要看服务端
+ * 上的服务就切到服务端模式，浏览器不再自己猜要不要建端口映射。
  */
 function goToUrl(url: string): void {
-  const gen = ++navGen
-  loopbackOffer.value = null
-  if (!parseLoopbackTarget(url) || !isAppMode.value || pageIsLoopbackOrigin(window.location)) {
-    navigateTo(url)
-    return
-  }
-  const tabId = activeTabId.value
   navigateTo(url)
-  void refineLoopbackNavigation(url, tabId, gen)
 }
 
-async function refineLoopbackNavigation(url: string, tabId: string, gen: number): Promise<void> {
-  let decision: ReturnType<typeof decideLoopbackOpen> = { kind: 'none' }
-  try {
-    const { usePortForward } = await import('@/composables/usePortForward')
-    const pf = usePortForward()
-    if (pf.isAppMode.value) {
-      await pf.loadPorts(true)
-      decision = decideLoopbackOpen(url, {
-        appMode: true,
-        sameMachine: pageIsLoopbackOrigin(window.location),
-        tunnelSupported: getNative()?.getCapabilities?.().tunnel !== false,
-        existing: findLoopbackMapping(pf.ports.value, loopbackPortOf(url)),
-      })
-    }
-  } catch (err) {
-    appLog.w(TAG, 'refineLoopbackNavigation failed', err)
-  }
-  // 用户在等的时候又发起了新导航（或关掉了那个标签）：放弃这次改写/横幅。
-  if (gen !== navGen || !tabs.value.some(t => t.id === tabId)) return
-  if (decision.kind === 'rewrite') {
-    if (tabId !== activeTabId.value) selectTab(tabId)
-    navigateTo(decision.url)
-    return
-  }
-  if (decision.kind === 'offer') {
-    loopbackOffer.value = decision.offer
-    loopbackOfferTabId = tabId
-  }
-}
-
-/** 从地址里取端口（不是本机地址或没写端口时返回 0）。 */
-function loopbackPortOf(url: string): number {
-  return parseLoopbackTarget(url)?.port ?? 0
-}
-
-/** 横幅里点「建立映射」：建一条 auto 映射，把地址改到本机监听端口再打开。 */
-async function confirmLoopbackOffer(): Promise<void> {
-  const offer = loopbackOffer.value
-  if (!offer) return
-  loopbackOffer.value = null
-  // 横幅弹出后那个标签可能已经被关掉了：退回当前标签。
-  const tabId = tabs.value.some(t => t.id === loopbackOfferTabId) ? loopbackOfferTabId : activeTabId.value
-  try {
-    const { usePortForward } = await import('@/composables/usePortForward')
-    const pf = usePortForward()
-    const localPort = await pf.ensurePortRegistered(offer.port, offer.protocol)
-    await pf.ensureLocalListener(localPort)
-    if (!tabs.value.some(t => t.id === tabId)) return
-    if (tabId && tabId !== activeTabId.value) selectTab(tabId)
-    const rewritten = rewriteUrlToLocalPort(offer.url, localPort)
-    navGen += 1
-    navigateTo(rewritten)
-  } catch (err) {
-    appLog.w(TAG, 'confirmLoopbackOffer failed', err)
-    toast.show(t('browser.loadError.unknown'), { icon: 'error', type: 'error' })
-  }
-}
-
-/** 横幅里点「不用 / 关闭」：这个端口本次打开期间不再问。 */
-function dismissLoopbackOffer(): void {
-  const offer = loopbackOffer.value
-  if (offer) declineLoopbackPort(offer.port)
-  loopbackOffer.value = null
-}
-
-/**
- * 地址栏回车。导航本身走 `goToUrl`：本机地址先按原地址打开，再判一次要不要
- * 映射（已有映射就改写到本机监听端口，没有就弹横幅问用户要不要建一条）。
- */
+/** 地址栏回车。 */
 function clearAddress(): void {
   address.value = ''
   addressFocused.value = true
@@ -1769,6 +1670,9 @@ onMounted(() => {
     },
   })
   void refreshState()
+  // 上次选的「服务端模式」要重新应用到主进程（它每次启动都是客户端模式），
+  // 否则界面显示服务端模式、实际请求却是本机直连。
+  void restoreNetworkMode()
   void claimBrowser()
   // 服务端请这台客户端开页签时（AI 调浏览器工具而页签没开着）重新认领一次：
   // 面板可能早就挂载着（切页签只是 v-show），而认领在 WebSocket 断开时被
@@ -1818,7 +1722,6 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onPanelKeydown)
   window.removeEventListener('clawbench-reconnect', onReconnectClaim)
   window.removeEventListener('pagehide', onPageHide)
-  loopbackOffer.value = null
   saveTabs()
   for (const [key, fn] of tabListeners) {
     const [tabId, type] = key.split(':')
@@ -2287,86 +2190,6 @@ watch(tabs, () => saveTabs(), { deep: true })
   color: var(--color-red);
   background: color-mix(in srgb, var(--color-red) 8%, transparent);
   border-bottom: 1px solid var(--border-color);
-}
-
-/* 本机地址提示横幅：工具条下面、网页区上面的一条可关闭横幅。 */
-.browser-loopback-offer {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-5);
-  background: color-mix(in srgb, var(--color-warning, #f59e0b) 10%, var(--bg-primary));
-  border-bottom: 1px solid var(--border-color);
-}
-
-.browser-loopback-offer-icon {
-  flex-shrink: 0;
-  color: var(--color-warning, #b45309);
-}
-
-.browser-loopback-offer-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.browser-loopback-offer-title {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.browser-loopback-offer-desc {
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
-}
-
-.browser-loopback-offer-btn {
-  flex-shrink: 0;
-  height: calc(28 * var(--dp));
-  padding: 0 var(--space-5);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md, 6px);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  font-size: var(--font-size-xs);
-  cursor: pointer;
-}
-
-.browser-loopback-offer-btn.primary {
-  border-color: transparent;
-  background: var(--accent-color, #3b82f6);
-  color: #fff;
-}
-
-.browser-loopback-offer-close {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(28 * var(--dp));
-  height: calc(28 * var(--dp));
-  border: 0;
-  border-radius: var(--radius-md, 6px);
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-@media (max-width: 560px) {
-  .browser-loopback-offer {
-    flex-wrap: wrap;
-  }
-
-  .browser-loopback-offer-desc {
-    display: none;
-  }
 }
 
 /* ── 网页区 ─────────────────────────────────────────────────────────── */

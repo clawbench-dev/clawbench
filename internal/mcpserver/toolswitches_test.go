@@ -61,7 +61,7 @@ func TestLoadEnabledIgnoresUnknownNames(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, enabled, "list_tasks")
 	require.NotContains(t, enabled, "tool_that_no_longer_exists")
-	require.True(t, enabled["query_usage"], "未知名字不该影响其它工具")
+	require.True(t, enabled["get_task"], "未知名字不该影响其它工具")
 }
 
 func TestLoadEnabledBrokenFileFailsLoud(t *testing.T) {
@@ -91,7 +91,7 @@ func TestEnabledSnapshotReadsDisabledList(t *testing.T) {
 	enabled, err := EnabledSnapshot(dir)
 	require.NoError(t, err)
 	require.False(t, enabled["export_session"])
-	require.True(t, enabled["query_usage"])
+	require.True(t, enabled["get_task"])
 
 	_, err = EnabledSnapshot("")
 	require.Error(t, err, "空数据目录必须报错")
@@ -125,11 +125,11 @@ func TestServeToolsGetPut(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	var got ToolsResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	require.Equal(t, 94, got.TotalCount) // 41 原有 + 23 browser_* + 2 记忆 + 5 知识库写 + 7 端口映射 + 3 桥接器/映射探测 + 1 skill_write + 7 工作流 + 4 待办 + 1 start_chat
+	require.Equal(t, 94, got.TotalCount) // 40 原有 + 24 browser_* + 2 记忆 + 5 知识库写 + 7 端口映射 + 3 桥接器/映射探测 + 1 skill_write + 7 工作流 + 4 待办 + 1 start_chat
 	require.Greater(t, got.EnabledCount, 0)
 
 	// PUT 3 个 → 返回同样的结构，且其中只有这 3 个 enabled。
-	body := `{"enabled":["list_projects","list_tasks","query_usage"]}`
+	body := `{"enabled":["list_projects","list_tasks","get_task"]}`
 	rec = httptest.NewRecorder()
 	ServeTools(rec, httptest.NewRequest(http.MethodPut, "/api/mcp/tools", strings.NewReader(body)))
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -137,7 +137,7 @@ func TestServeToolsGetPut(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &saved))
 	require.Equal(t, 3, saved.EnabledCount)
 	for _, tool := range saved.Tools {
-		require.Equal(t, tool.Name == "list_projects" || tool.Name == "list_tasks" || tool.Name == "query_usage", tool.Enabled, tool.Name)
+		require.Equal(t, tool.Name == "list_projects" || tool.Name == "list_tasks" || tool.Name == "get_task", tool.Enabled, tool.Name)
 	}
 
 	// 落盘后 LoadEnabled 也是这 3 个。

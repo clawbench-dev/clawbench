@@ -53,8 +53,8 @@ withDefaults(
     chatRunning?: boolean
     /** 触摸屏上也保留文字标签（桌面端的样式）：底栏这类空间够的地方用。 */
     showLabel?: boolean
-    /** 尺寸档位：`md` = 聊天输入栏那一排的 22dp 胶囊；`lg` = 与 `.fbtn--lg`
-     *  并排的底栏用（28dp、13dp 字，几何逐项照 `fbtn--lg`）。 */
+    /** 尺寸档位：`md` = 聊天输入栏那一排的 22dp 胶囊（工作流概览底栏也用这一档）；
+     *  `lg` = 与 `.fbtn--lg` 并排的底栏用（只读会话底栏，28dp、13dp 字）。 */
     size?: 'md' | 'lg'
   }>(),
   { chatUnreadCount: 0, chatRunning: false, showLabel: false, size: 'md' },
@@ -148,7 +148,7 @@ const sessionListPinned = computed(() => isWideScreen.value && sessionSidebar.op
   }
 }
 
-/* 大档：与 `.fbtn--lg` 并排的底栏用（工作流运行概览、只读会话底栏），几何逐项
+/* 大档：与 `.fbtn--lg` 并排的底栏用（只读会话底栏），几何逐项
    照它——28dp 高、13dp 字、12dp 左右内边距，图标 12px（模板里按 size 切）——
    只有填充仍是自己的中性款：风格不变、尺寸对齐。写在粗指针块之后、选择器多带
    一个类，才压得过上面 `.chat-primary-pill` 的窄屏内边距。 */

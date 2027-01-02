@@ -31,7 +31,8 @@ import (
 // 没开的共享悄悄打开。
 // 版本 5：删除 self_improve.memory_inject_limit——记忆注入不再有字数上限，
 // 所有生效记忆都进提示词（面板里另显示注入后的占用大小）。
-const ConfigVersion = 5
+// 版本 6：删除 usage_meter 整段——旧用量提醒已由按模型提供商接口的用量监控替代。
+const ConfigVersion = 6
 
 // ConfigVersionKey 是 config.yaml 顶层的版本键。
 const ConfigVersionKey = "config_version"
@@ -712,7 +713,7 @@ func cleanSelfImproveMemoryInjectLimit(raw map[string]any) bool {
 // deadSections 是早已从 Config 里删除、但老 config.yaml 里还留着的整段。
 //
 // 它们没有任何代码读取，解析时被静默忽略——留着只会让人以为还能配。
-var deadSections = []string{"proxy", "ssh", "frp", "notification", "log_dir"}
+var deadSections = []string{"proxy", "ssh", "frp", "notification", "log_dir", "usage_meter"}
 
 // cleanDeadSections 删掉上面那些废弃的整段，以及 skills.enabled（自动注入
 // 已改为每个专家的白名单，没有全局开关）。

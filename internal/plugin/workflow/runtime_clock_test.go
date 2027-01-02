@@ -46,6 +46,29 @@ func TestActiveTime_CountsOnlyNonWaiting(t *testing.T) {
 	require.Equal(t, 900, state.ActiveSec, "10 分钟 + 恢复后 5 分钟")
 }
 
+func TestRunElapsed_NotResetByResume(t *testing.T) {
+	now := fixedClock(t)
+	state := &RunState{}
+	state.ensure()
+	state.ActiveStartedAt = now.Format(time.RFC3339)
+
+	// 跑 10 分钟后停下等待：已结算 600 秒，等待中不再增长。
+	settleActive(state, now.Add(10*time.Minute))
+	enterWait(state, now.Add(10*time.Minute))
+	require.Equal(t, 10*time.Minute, runElapsed(state, true, now.Add(40*time.Minute)))
+
+	// 点「继续」：超时上限那段清零（ActiveSec），总耗时不清零。
+	state.ActiveSec = 0
+	state.WaitStartedAt = ""
+	state.ActiveStartedAt = now.Add(40 * time.Minute).Format(time.RFC3339)
+	require.Equal(t, 10*time.Minute, runElapsed(state, true, now.Add(40*time.Minute)))
+	require.Equal(t, 12*time.Minute, runElapsed(state, true, now.Add(42*time.Minute)))
+
+	// 已结束（不再增长）：只算已结算的累计值。
+	settleActive(state, now.Add(42*time.Minute))
+	require.Equal(t, 12*time.Minute, runElapsed(state, false, now.Add(2*time.Hour)))
+}
+
 func TestRunTimedOut(t *testing.T) {
 	now := fixedClock(t)
 	restore := SetSettingsForTest(Settings{Concurrency: 1, RunTimeout: 2 * time.Hour})
@@ -140,4 +163,8 @@ func TestSettings_DefaultsAndConfig(t *testing.T) {
 	require.Equal(t, DefaultConcurrency, s.Concurrency)
 	require.Equal(t, DefaultRunTimeout, s.RunTimeout)
 	require.Equal(t, DefaultCronWaitTimeout, s.CronWaitTimeout)
+}
+
+func TestRunElapsed_NilStateIsZero(t *testing.T) {
+	require.Equal(t, time.Duration(0), runElapsed(nil, true, time.Now()))
 }

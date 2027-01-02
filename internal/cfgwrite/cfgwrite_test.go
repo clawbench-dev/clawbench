@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 
 	"clawbench/internal/model"
@@ -313,4 +314,37 @@ func TestWriteRaw_FailsWhenConfigPathIsADirectory(t *testing.T) {
 	assert.Contains(t, err.Error(), "rename config file")
 	_, statErr := os.Stat(filepath.Join(dir, "config", "config.yaml.tmp"))
 	assert.True(t, os.IsNotExist(statErr), "the temp file must be removed when the rename fails")
+}
+
+// Concurrent read-modify-write patches must serialize on the shared config
+// lock: both keys survive and the lock file is created 0600.
+func TestPatch_ConcurrentWritesKeepBothKeys(t *testing.T) {
+	dir := withDataDir(t)
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for _, kv := range []struct {
+		key string
+		val int
+	}{{"log_max_days", 3}, {"app_idle_stop_minutes", 9}} {
+		wg.Add(1)
+		go func(key string, val int) {
+			defer wg.Done()
+			errs <- Patch(map[string]any{key: val})
+		}(kv.key, kv.val)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "config", "config.yaml"))
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "log_max_days: 3")
+	assert.Contains(t, string(data), "app_idle_stop_minutes: 9")
+	info, err := os.Stat(filepath.Join(dir, "config", ".config.lock"))
+	require.NoError(t, err)
+	// Windows 不保留 Unix 权限位（Go 报 0666），这条断言只在别的平台有意义。
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
 }

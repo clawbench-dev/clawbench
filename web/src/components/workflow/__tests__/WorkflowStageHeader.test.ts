@@ -204,6 +204,22 @@ describe('WorkflowStageHeader', () => {
     w.unmount()
   })
 
+  // 「总耗时」在概览头部那一行：数值取服务端给的 elapsedMs（实际在跑的时间），
+  // 没有值时不显示这一格。
+  it('shows the total duration from elapsedMs in the overview header', () => {
+    const w = mount(WorkflowStageHeader, {
+      props: { run: makeRun({ status: 'succeeded', elapsedMs: 738000 }), viewed: null },
+    })
+    const el = w.find('[data-role="workflow-elapsed"]')
+    expect(el.exists()).toBe(true)
+    expect(el.text()).toContain('workflow.run.totalDuration')
+    expect(el.text()).toContain('12.3m')
+    w.unmount()
+    const empty = mount(WorkflowStageHeader, { props: { run: makeRun({ elapsedMs: 0 }), viewed: null } })
+    expect(empty.find('[data-role="workflow-elapsed"]').exists()).toBe(false)
+    empty.unmount()
+  })
+
   it('carries the flow-snapshot pill in the overview header and no run-level commands', () => {
     const w = mount(WorkflowStageHeader, { props: { run: makeRun(), viewed: null } })
     const chip = w.find('[data-action="workflow-view-snapshot"]')
@@ -258,12 +274,17 @@ describe('WorkflowStageHeader', () => {
     w.unmount()
   })
 
-  // 分段进度条：一段 = 一类状态，宽度按节点数占比；「已完成 X / Y 节点」。
-  it('renders one progress segment per non-empty status bucket', () => {
+  // 分段进度条：一个节点一格（快照节点数），段间留断点，下面一行节点名；
+  // 悬停提示带名字 + 状态 + 耗时。
+  it('renders one progress segment per graph node with a break tick between them', () => {
     const w = mount(WorkflowStageHeader, { props: { run: makeRun(), viewed: null } })
     const segs = w.findAll('.wf-ov-seg')
     const classes = segs.map((s) => s.classes().find((c) => c.startsWith('is-')))
-    expect(classes).toEqual(['is-ok', 'is-running', 'is-paused', 'is-pending'])
+    expect(classes).toEqual(['is-succeeded', 'is-running', 'is-paused', 'is-pending'])
+    expect(segs.map((s) => s.attributes('data-node-id'))).toEqual(['n1', 'n2', 'n3', 'n4'])
+    // 段间 3 道断点；节点名与段一一对应。
+    expect(w.findAll('.wf-ov-progress .wf-ov-tick')).toHaveLength(3)
+    expect(w.findAll('.wf-ov-name').map((n) => n.text())).toEqual(['起草', '评审·论据', '评审·文风', '收尾'])
     expect(w.find('.wf-ov-count').text()).toBe('workflow.run.progressCount:{"done":1,"total":4}')
     w.unmount()
   })

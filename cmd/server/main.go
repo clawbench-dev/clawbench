@@ -32,6 +32,7 @@ import (
 	_ "clawbench/internal/ai/backends/all"
 	"clawbench/internal/apphost"
 	"clawbench/internal/bootmigrate"
+	"clawbench/internal/browserproxy"
 	"clawbench/internal/cardreq"
 	"clawbench/internal/cfgmigrate"
 	"clawbench/internal/cfgwrite"
@@ -55,7 +56,6 @@ import (
 	plugbrowser "clawbench/internal/plugin/browser"
 	pluginconfig "clawbench/internal/plugin/config"
 	pluglive "clawbench/internal/plugin/live"
-	plugstats "clawbench/internal/plugin/stats"
 	plugtodo "clawbench/internal/plugin/todo"
 	plugworkflow "clawbench/internal/plugin/workflow"
 	"clawbench/internal/plugins"
@@ -848,6 +848,8 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		fmt.Println("  --port PORT       Server port (overrides config file, default: 20000)")
 		fmt.Println("  --host ADDR       Bind address (overrides config file, default: 0.0.0.0)")
 		fmt.Println("  --data-dir DIR    Runtime data directory (default: ~/.clawbench)")
+		fmt.Println("  --config-center URL")
+		fmt.Println("                    Pull enterprise config from this config center at startup")
 		fmt.Println("  --exit-on-stdin-close")
 		fmt.Println("                    Shut down when stdin closes (opt-in for an embedder")
 		fmt.Println("                    that holds the pipe; the desktop shell does not use it)")
@@ -904,6 +906,9 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// from an explicit empty value: "" means "keep whatever config.yaml says"
 	// (0.0.0.0 by default), not "bind nowhere".
 	cliHost := ""
+	// cliConfigCenter 是企业配置中心地址（--config-center）。空值表示沿用本地
+	// config.yaml 里上次记录的地址。
+	cliConfigCenter := ""
 	for i, arg := range os.Args[1:] {
 		if arg == "--port" && i+1 < len(os.Args[1:]) {
 			if p, err := strconv.Atoi(os.Args[i+2]); err == nil && p > 0 && p <= 65535 {
@@ -921,6 +926,9 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		}
 		if arg == "--session-id" && i+1 < len(os.Args[1:]) {
 			cliSessionID = os.Args[i+2]
+		}
+		if arg == "--config-center" && i+1 < len(os.Args[1:]) {
+			cliConfigCenter = os.Args[i+2]
 		}
 	}
 	// Managed mode: the desktop shell owns this process (it starts it, holds
@@ -1098,6 +1106,26 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		os.Exit(1)
 	}
 	// If file doesn't exist: cfg stays zero-value, presence is nil → all defaults apply
+
+	// Enterprise config center: pull before any business initialization. An
+	// instance that has never synced refuses to start on failure; one that has
+	// synced before falls back to its last local config.
+	if mergedRaw, cerr := pullConfigCenterAtStartup(rawConfigMap, cliConfigCenter, configPath); cerr != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", cerr)
+		os.Exit(1)
+	} else if mergedRaw != nil {
+		rawConfigMap = mergedRaw
+		presence = model.ParsePresenceMap(rawConfigMap)
+		encoded, merr := yaml.Marshal(rawConfigMap)
+		if merr != nil {
+			fmt.Fprintf(os.Stderr, "Error: failed to encode config: %v\n", merr)
+			os.Exit(1)
+		}
+		if uerr := yaml.Unmarshal(encoded, &cfg); uerr != nil {
+			fmt.Fprintf(os.Stderr, "Error: failed to parse merged config: %v\n", uerr)
+			os.Exit(1)
+		}
+	}
 
 	// Apply all defaults (returns auto-generated password if created)
 	autoPassword := model.ApplyDefaults(&cfg, presence)
@@ -1424,7 +1452,6 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	defer kb.Shutdown()
 	defer service.StopSessionCleanupWorker()
 	defer uploadcleanup.StopUploadCleanupWorker()
-	defer service.StopUsageMeterWorker()
 	defer service.StopQueueReaper()
 	defer wallpaper.StopBingWallpaperWorker()
 	defer metricspusher.StopMetricsPusher()
@@ -1604,11 +1631,6 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// only runs when the user opted in. Even then it never touches a file a
 	// message still references.
 	uploadcleanup.StartUploadCleanupWorker(cfg)
-
-	// Start the usage-meter worker. Its tick is a no-op while no quota is
-	// configured; it exists so a rule that is already past its baseline at
-	// startup (or one crossed by a non-interactive turn) still notifies.
-	service.StartUsageMeterWorker()
 
 	// Register every server-side feature BEFORE anything reads the registry.
 	//
@@ -2082,10 +2104,6 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	handler.SetTriggerBingSyncFunc(wallpaper.TriggerBingSync)
 	wallpaper.StartBingWallpaperWorker()
 
-	// Usage meter notification state lives in config.yaml, which the handler
-	// owns (configMutex + atomic YAML write); the service only computes.
-	service.SetUsageMeterStateSaver(plugstats.PersistUsageMeterState)
-
 	// Wire up the user-message command renderer for GROUP host prompts. The
 	// templates live in the handler package (OpenAPI-rendered), and the group
 	// orchestrator is in service, which cannot import handler — so the renderer
@@ -2331,6 +2349,10 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		// not at the HTTP drain timeout: a shutdown must not leave a request
 		// hanging on a device channel that is about to die with the process.
 		deviceaccess.DefaultBroker().Close()
+		// Same for the browser tunnel hub: close every live tunnel so a
+		// shutdown does not leave target sockets (and their pump goroutines)
+		// hanging while the process is going away.
+		browserproxy.Default().Close()
 		// Release the embedded meeting TCP relay listener as well: it is
 		// normally bound only while a meeting is in progress, but a restart
 		// while one is running must not leave the port held by the outgoing
@@ -2447,6 +2469,10 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// fills in hard-kill leftovers. Resumed through ResumeRun (short "continue"
 	// prompt, succeeded nodes keep their output), gated on the same switch.
 	plugworkflow.StartRestartResume()
+
+	// Register this instance with the enterprise config center and keep its
+	// heartbeat going. No-op when no config center is configured.
+	handler.StartConfigCenterHeartbeat()
 
 	// Start HTTP server using the pre-bound listener (blocking)
 	if scheme == schemeHTTPS {
@@ -2631,12 +2657,6 @@ func hotReloadReconfigure(port int) {
 
 	// --- Upload cleanup: apply a changed retention policy without a restart ---
 	uploadcleanup.ReconfigureUploadCleanup(cfg)
-
-	// --- Usage meter: recreate the worker so a changed rule is evaluated now ---
-	// The worker itself is unconditional (its tick no-ops when no quota is set);
-	// recreating it resets the startup delay so the new rule is checked in
-	// seconds rather than after a full interval.
-	service.ReconfigureUsageMeterWorker()
 
 	// --- DingTalk: reconfigure or toggle enabled ---
 	hotReloadDingTalk(cfg)

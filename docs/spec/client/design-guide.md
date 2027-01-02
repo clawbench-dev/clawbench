@@ -414,7 +414,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 ### 按钮
 
 **`.fbtn`**（`web/src/assets/modal-footer-btn.css`）是唯一的圆角矩形按钮语言，圆角 6dp（`--radius-sm`，与输入框 / 菜单行同一套圆角）。**只有两档，跟图标按钮 `.icon-btn` / `.icon-btn--lg` 同名同尺寸**。判据是**按下去会发生什么**，不是按钮在哪：
-- **大档 `.fbtn--lg`（28dp，13dp 字）**——按下去**结束当前界面**的动作：弹窗 / 抽屉页脚（含 Teleport 进页脚的卡片选项）、页面底部动作栏（任务详情、会议、工作流底栏、只读会话底栏、任务表单页脚、邮件撰写动作行、设置页重启栏、创建专家向导底栏、市场页脚、自我提升运行条）、空状态的主按钮（`EmptyState` 的 `#action`）。
+- **大档 `.fbtn--lg`（28dp，13dp 字）**——按下去**结束当前界面**的动作：弹窗 / 抽屉页脚（含 Teleport 进页脚的卡片选项）、页面底部动作栏（任务详情、会议、只读会话底栏、任务表单页脚、邮件撰写动作行、设置页重启栏、创建专家向导底栏、市场页脚、自我提升运行条）、空状态的主按钮（`EmptyState` 的 `#action`）。
 - **小档 `.fbtn`（24dp，12dp 字）**——就地小动作：设置行内联确认、列表行、卡片行内、聊天内嵌卡片（提问卡 / 确认卡 / 交接卡）、横幅提示条。
 
 **同一个容器里只用一档**——一条底栏 / 一行按钮 / 一个页脚全是同一档，主次只靠颜色（`fbtn-primary`）区分，不要靠大小混排。这是**按容器**说的，不是按屏幕：同一屏里底部动作栏可以是大档，面板内部的行内小按钮仍然是小档（两个不同的容器，各归各的档）。守卫：`components/common/__tests__/fbtnSizeTiers.test.ts`。
@@ -423,6 +423,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 
 - **组件若独立使用 `.fbtn`（不经过 `ModalDialog`），必须自己 `import '@/assets/modal-footer-btn.css'`**，不能依赖祖先恰好导入过。
 - **底栏里的会话列表胶囊也要跟同排按钮同档**：`SessionListPill` 传 `size="lg"`（28dp / 13dp 字，几何逐项照 `.fbtn--lg`），填充仍是它自己的中性款——风格不动、尺寸对齐。聊天输入栏那枚保持默认 `md`（跟同排的 22dp 动作行齐）。
+- **例外：工作流运行概览底栏（`.wf-run-footer`）用小档 `.fbtn`（24dp）**——它是一条常驻的运行命令条（继续 / 暂停 / 中止 + 更多 + 无人值守），按用户要求整体降一档；同排的会话列表胶囊也不传 `size="lg"`（回到默认 `md` 22dp，文字标签仍靠 `show-label` 保留）。该条不登记在 `fbtnSizeTiers.test.ts` 的 `BOTTOM_BARS` 里。
 - **不要新建 `.xxx-btn` 局部类**（`.meeting-btn` 那类历史遗留已删）：页脚里只有 `.fbtn`，正文里的行内小动作才允许更小的局部类。
 - **设置面板的底部动作走设置页的常驻页脚**：`SettingsPage` 的 `<footer class="settings-page__footer">` 是唯一那条（面板经 `useSettingsPanelFooter()` + `Teleport` 落进去，「需要重启」那颗与它们并排）；面板自己不再把保存/操作行放在滚动正文末尾。抽屉里（无页脚槽）传 `inline-footer` 留在卡片内。
 - **页脚动作条**：`display:flex` + `gap: var(--space-3)` + `padding: var(--space-3) var(--space-4)` + `border-top: 1px solid var(--border-color)` + `background: var(--bg-primary)` + `flex-shrink: 0`；放不下时 `flex-wrap: nowrap` + `overflow-x: auto`（右对齐用 `justify-content: safe flex-end`，否则溢出的一侧滚不到）。**单行可拖拽、可滚轮、隐藏区带渐变**：这三样由 `utils/footerBarScroll.ts` 统一接线（`installFooterBarScroll()`，按类名扫描全部页脚条并跟随后续挂载），拖拽滚动用 `utils/dragScroll`、滚轮横向用 `utils/horizontalWheelScroll`、渐变是 `assets/modal-footer-btn.css` 里的 mask（`data-footer-fade`）；**渐变与抓手光标只在真的放不下时出现**（`scrollWidth > clientWidth`），放得下的条什么也不挂。新加一条页脚条：类名登记进 `FOOTER_BAR_CLASSES` 与 `modal-footer-btn.css` 那两份选择器清单。**正文里的动作行反过来：允许换行（`flex-wrap: wrap`），不许 `flex: 1`**（换行按基础宽度判定，`flex:1` 等于 `flex-basis:0%`，永远挤一行顶出右边）。

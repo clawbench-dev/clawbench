@@ -170,6 +170,10 @@ type runSummary struct {
 	// WaitReason 是 paused 的来源（manual / restart / node）：界面据此说「你点的
 	// 暂停」还是「服务重启被打断」。
 	WaitReason string `json:"waitReason"`
+	// ElapsedMs 是这次运行「实际在跑」的累计毫秒数（不含停在提问 / 确认上的等待），
+	// 界面概览头部显示「总耗时」。由服务端唯一解析（含「锚点 → 现在」那段），
+	// 前端只搬运。
+	ElapsedMs int64 `json:"elapsedMs"`
 }
 
 // runDetail 是运行详情；nodes 用 RunNode 自己的 camelCase JSON 标签。
@@ -1118,6 +1122,7 @@ func toRunSummary(run *Run) runSummary {
 		Unattended: run.Unattended,
 		Phase:      run.Status.Phase(pausedCount),
 		WaitReason: run.WaitReason,
+		ElapsedMs:  runElapsed(&run.State, run.Status == RunRunning, clockNow()).Milliseconds(),
 	}
 }
 

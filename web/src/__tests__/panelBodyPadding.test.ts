@@ -38,7 +38,7 @@ const PANELS: Array<[file: string, selector: string]> = [
   ['src/components/notifications/NotificationsPanelContent.vue', '.notif-body'],
   ['src/components/stats/ClocStatsPanel.vue', '.cloc-body'],
   ['src/components/stats/GitCodeStatsPanel.vue', '.git-body'],
-  ['src/components/stats/UsageStatsPanel.vue', '.stats-body'],
+  ['src/components/stats/UsageMonitorPanel.vue', '.usage-monitor-panel'],
 ]
 
 describe('panel body padding is one token', () => {

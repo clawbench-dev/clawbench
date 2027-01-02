@@ -36,9 +36,31 @@ func settleActive(state *runState, now time.Time) {
 		return
 	}
 	if now.After(last) {
-		state.ActiveSec += int(now.Sub(last) / time.Second)
+		sec := int(now.Sub(last) / time.Second)
+		state.ActiveSec += sec
+		state.ElapsedSec += sec
 	}
 	state.ActiveStartedAt = now.UTC().Format(time.RFC3339)
+}
+
+// runElapsed 返回这次运行「实际在跑」的累计时长（不含等待），给界面「总耗时」用。
+//
+// 与 activeElapsed 的区别：累计值取 ElapsedSec（点「继续」不清零），所以超时
+// 被清零重新计时之后，总耗时仍是从运行开始累下来的那个数。只有还在跑（不是
+// 暂停 / 已收尾）且不在等待时才把「锚点 → 现在」折进去，其余情况就是已结算的值。
+func runElapsed(state *runState, running bool, now time.Time) time.Duration {
+	if state == nil {
+		return 0
+	}
+	total := time.Duration(state.ElapsedSec) * time.Second
+	if !running || state.WaitStartedAt != "" || state.ActiveStartedAt == "" {
+		return total
+	}
+	last, err := time.Parse(time.RFC3339, state.ActiveStartedAt)
+	if err != nil || !now.After(last) {
+		return total
+	}
+	return total + now.Sub(last)
 }
 
 // enterWait 在运行停下等待时结算 active 时间并记下等待锚点。

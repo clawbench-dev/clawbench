@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"clawbench/internal/browserproxy"
 	"clawbench/internal/ws"
 )
 
@@ -118,14 +119,24 @@ type Result struct {
 //
 // ID 是短编号（client_id 前 8 位）：模型靠它指代一台设备，也显示在
 // browser_clients 的清单里。ClientID 是完整 id（前端用它判断「是不是我」）。
+//
+// Mode 是这台设备浏览器的网络模式："client"（请求从设备发出）或 "server"
+// （经 WS 隧道从服务端发出）。空串表示老壳没报过，按客户端模式算。
 type ClientInfo struct {
 	ClientID string `json:"client_id"`
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Platform string `json:"platform,omitempty"`
 	// TabOpen 表示这台设备此刻开着浏览器页签（认领过）。
-	TabOpen bool `json:"tab_open"`
+	TabOpen bool   `json:"tab_open"`
+	Mode    string `json:"mode,omitempty"`
 }
+
+// 浏览器网络模式的取值（ClientInfo.Mode / set_mode 命令的 mode 参数）。
+const (
+	ModeClient = "client"
+	ModeServer = "server"
+)
 
 // clientMeta 是一台设备自报的名字与平台。
 //
@@ -135,6 +146,7 @@ type ClientInfo struct {
 type clientMeta struct {
 	label    string
 	platform string
+	mode     string
 }
 
 type pending struct {
@@ -334,15 +346,51 @@ func shortID(clientID string) string {
 //
 // label / platform 是这台设备自报的显示名与平台（主机名 / 手机型号 + 桌面端 /
 // 安卓）。两个都可以为空：老壳不报时用短 id 兜底，列表里仍分得清。
-func (b *Broker) Claim(clientID, label, platform string) {
+func (b *Broker) Claim(clientID, label, platform string, mode ...string) {
 	if clientID == "" {
 		return
 	}
+	m := ""
+	if len(mode) > 0 {
+		m = normalizeMode(mode[0])
+	}
 	b.mu.Lock()
 	b.claims[clientID] = true
-	b.meta[clientID] = clientMeta{label: strings.TrimSpace(label), platform: strings.TrimSpace(platform)}
+	prev := b.meta[clientID]
+	next := clientMeta{label: strings.TrimSpace(label), platform: strings.TrimSpace(platform), mode: m}
+	// 认领时没报模式（老壳）就保留上一次记下的，别把它冲成空串。
+	if m == "" {
+		next.mode = prev.mode
+	}
+	b.meta[clientID] = next
 	b.mu.Unlock()
-	slog.Info("browser: 认领", "client_id", clientID, "label", label, "platform", platform)
+	slog.Info("browser: 认领", "client_id", clientID, "label", label, "platform", platform, "mode", m)
+}
+
+// normalizeMode 只认 client / server 两个值，其余返回空串。
+func normalizeMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case ModeClient:
+		return ModeClient
+	case ModeServer:
+		return ModeServer
+	}
+	return ""
+}
+
+// SetMode 记下这台设备浏览器的网络模式（界面上切换开关 / AI 的 set_mode 命令
+// 执行成功后调）。只影响清单里显示的那一列与自动切换的判断，不推送任何东西。
+func (b *Broker) SetMode(clientID, mode string) {
+	m := normalizeMode(mode)
+	if clientID == "" || m == "" {
+		return
+	}
+	b.mu.Lock()
+	meta := b.meta[clientID]
+	meta.mode = m
+	b.meta[clientID] = meta
+	b.mu.Unlock()
+	slog.Info("browser: 模式", "client_id", clientID, "mode", m)
 }
 
 // Release 放弃认领（页签关掉 / 页面卸载 / 那台设备断线）。
@@ -437,6 +485,7 @@ func (b *Broker) Clients() []ClientInfo {
 			Name:     name,
 			Platform: m.platform,
 			TabOpen:  tabOpen[id],
+			Mode:     m.mode,
 		})
 	}
 	dedupeNames(out)
@@ -482,7 +531,11 @@ func formatClients(clients []ClientInfo, selectedID string) string {
 		if selectedID != "" && c.ClientID == selectedID {
 			mark = "  ← 本次会话选中的"
 		}
-		lines = append(lines, fmt.Sprintf("  %s  %s  %s  %s%s", c.ID, c.Name, plat, tab, mark))
+		mode := "客户端模式"
+		if c.Mode == ModeServer {
+			mode = "服务端模式"
+		}
+		lines = append(lines, fmt.Sprintf("  %s  %s  %s  %s  %s%s", c.ID, c.Name, plat, tab, mode, mark))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -640,9 +693,14 @@ func (b *Broker) Exec(ctx context.Context, sessionID, clientID, name string, arg
 		return Result{}, err
 	}
 	if !target.TabOpen {
-		if err := b.askOpenTab(ctx, target); err != nil {
-			return Result{}, err
+		if oerr := b.askOpenTab(ctx, target); oerr != nil {
+			return Result{}, oerr
 		}
+	}
+
+	note, err := b.maybeSwitchToServerMode(ctx, sessionID, target, name, args)
+	if err != nil {
+		return Result{}, err
 	}
 
 	timeout := b.commandTimeout(name)
@@ -665,9 +723,9 @@ func (b *Broker) Exec(ctx context.Context, sessionID, clientID, name string, arg
 
 	// 等这台设备前面的命令做完（按设备串行）。放在登记之后：即使这里被
 	// 取消，下面的 finish 也会把它摘掉，不留一个没人等的条目。
-	if err := b.waitTurn(ctx, target.ClientID, id); err != nil {
+	if werr := b.waitTurn(ctx, target.ClientID, id); werr != nil {
 		b.finish(target.ClientID, id)
-		return Result{}, err
+		return Result{}, werr
 	}
 	defer b.finish(target.ClientID, id)
 
@@ -683,7 +741,48 @@ func (b *Broker) Exec(ctx context.Context, sessionID, clientID, name string, arg
 	}
 	slog.Info("browser: 等待客户端执行", "id", id, "name", name, "client_id", target.ClientID)
 
-	return b.awaitResult(ctx, id, p, timeout)
+	res, err := b.awaitResult(ctx, id, p, timeout)
+	if err != nil {
+		if note != "" {
+			// 同理不包装 err：note 是给模型的上下文提示，包装后会被哨兵文案吞掉。
+			return Result{}, fmt.Errorf("%s%v", note, err) //nolint:errorlint // 同上，刻意不包装以免哨兵文案覆盖 note
+		}
+		return Result{}, err
+	}
+	if name == "set_mode" {
+		if m, _ := args["mode"].(string); normalizeMode(m) != "" {
+			b.SetMode(target.ClientID, m)
+		}
+	}
+	if note != "" {
+		res.Text = note + res.Text
+	}
+	return res, nil
+}
+
+// maybeSwitchToServerMode 自动切服务端模式：导航到回环 / 内网地址、而目标那台
+// 此刻是客户端模式时，先把它切到服务端模式再导航（否则 127.0.0.1 指的是用户
+// 自己的机器，多半打不开）。别的命令、公网地址都不动用户的模式。
+//
+// 这一步必须在拿这台设备的串行通道之前做：Exec 自己会占住那条通道，在里面
+// 再调一次 Exec 会等自己。返回的 note 是成功后附在结果前面的提示。
+func (b *Broker) maybeSwitchToServerMode(ctx context.Context, sessionID string, target ClientInfo, name string, args map[string]any) (string, error) {
+	if name != "navigate" {
+		return "", nil
+	}
+	url, _ := args["url"].(string)
+	if !browserproxy.IsServerSideAddress(url) || target.Mode == ModeServer {
+		return "", nil
+	}
+	// 传 target.ClientID（已经解析好的那台），不再走一遍 resolveTarget：
+	// 两次解析之间新连进来一台设备会让「只有一台在线」的兜底换目标。
+	if _, serr := b.Exec(ctx, sessionID, target.ClientID, "set_mode", map[string]any{"mode": ModeServer}); serr != nil {
+		// 用 %v 而不是 %w：writeExecError 的 errors.Is 会先命中
+		// ErrTimeout / ErrNoOwner 等哨兵，把「切模式失败」这句上下文
+		// 换成一句笼统的本地化文案，模型就看不出是哪一步出的错。
+		return "", fmt.Errorf("已尝试切换到服务端模式（%s 是服务端那台机器的地址），但切换失败：%v", url, serr) //nolint:errorlint // 刻意不包装：%w 会让 writeExecError 命中哨兵，丢掉这句上下文
+	}
+	return "（已自动切换到服务端模式：该地址从服务端发出，页面已刷新）\n", nil
 }
 
 // askOpenTab 请目标那台设备打开浏览器页签，并等它认领（最多 claimWait）。

@@ -2408,211 +2408,141 @@ paths:
         "200":
           description: 根路径列表
 
-  /api/usage/stats:
+  /api/usage/monitors:
     get:
       tags: [System]
-      summary: 用量统计
-      description: |
-        按维度聚合 `chat_metadata` 的 token / 成本统计。
+      summary: 用量监控源列表
+      description: 返回所有用量监控源（内置提供商适配器或自定义命令）及其最新缓存快照，同时返回可用的内置提供商清单。
+      operationId: usageMonitorsList
+      responses:
+        "200":
+          description: 监控源列表与提供商清单
+        "403":
+          description: 未鉴权
+    post:
+      tags: [System]
+      summary: 新增用量监控源
+      description: 新增一个内置提供商或自定义命令监控源。自定义命令需要填写 command；定时刷新并读取命令输出到标准输出的 JSON。
+      operationId: usageMonitorCreate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                provider: { type: string }
+                command: { type: string }
+                secret: { type: string }
+                intervalSeconds: { type: integer }
+                timeoutSeconds: { type: integer }
+                enabled: { type: boolean }
+                notifyThreshold: { type: integer }
+                notifyExhausted: { type: boolean }
+      responses:
+        "201":
+          description: 已创建的监控源
+        "400":
+          description: 参数错误
+        "403":
+          description: 未鉴权
 
-        **项目范围**由 `scope` 决定：
-        - `scope=project`（默认）：限制在项目 Cookie 指定的单个项目内，Cookie 必填。
-        - `scope=all`：聚合实例内**全部项目**。任何已鉴权调用方均可用（浏览器面板
-          的「所有项目」开关、`/cb-usage` 的本机 AI 令牌）；未鉴权者被拒绝。该项目
-          Cookie 被忽略，跨项目统计通常配合 `dims=project`。
+  /api/usage/monitors/providers:
+    get:
+      tags: [System]
+      summary: 可用的用量监控提供商
+      description: 返回内置提供商适配器清单及本机是否检测到对应登录。
+      operationId: usageMonitorProviders
+      responses:
+        "200":
+          description: 提供商清单
+        "403":
+          description: 未鉴权
 
-        `dims` 合法值含 `project`，但只在 `scope=all` 下有区分度——单项目范围内所有
-        行项目相同。
+  /api/usage/monitors/test:
+    post:
+      tags: [System]
+      summary: 试运行用量监控源
+      description: 不保存监控源，按请求里的提供商/命令与密钥跑一次取数，返回解析后的快照或错误。
+      operationId: usageMonitorTest
+      responses:
+        "200":
+          description: 试运行结果
+        "403":
+          description: 未鉴权
 
-        **响应结构**：
-        - `totals`：所有行的合计，字段 `input` / `output` / `total` / `cacheHit` /
-          `cacheMiss` / `credit` / `costUsd` / `messageCnt`，外加 `durationMs`
-          （区间内 AI 墙钟时长合计，毫秒，不与 token 列相加）。
-        - `rows[]`：每个 dim 组合一行。`key` 是对象，键即请求的 dims
-          （如 `{"model":"...","backend":"..."}`），行上带有与 `totals` 相同的字段。
-          行的顺序由 `sort` / `order` 决定，`limit` 截断。
-        - `trend[]`：仅 `trend=1` 时返回，在 `rows[]` 的基础上多一个 `day`
-          （`YYYY-MM-DD`），用于按天走势图。
-
-        注意 `chat_metadata.created_at` 记录的是元数据**最终写入**时刻
-        （约等于助手回复完成），不是用户提问时刻。
-      operationId: usageStats
+  /api/usage/monitors/{id}:
+    get:
+      tags: [System]
+      summary: 单个用量监控源
+      description: 返回监控源配置与最新快照（不含密钥）。
+      operationId: usageMonitorGet
       parameters:
-        - name: scope
-          in: query
-          description: |
-            统计范围。默认 `project`（限制在项目 Cookie 指定的项目内）。
-            `all` 聚合实例内全部项目，任何已鉴权调用方均可用；该模式下项目
-            Cookie 被忽略。
-          schema:
-            type: string
-            enum: [project, all]
-        - name: agent
-          in: query
-          description: 只看指定专家；重复该参数可选多个，不传=全部。
-          schema:
-            type: array
-            items:
-              type: string
-        - name: start
-          in: query
+        - name: id
+          in: path
           required: true
-          description: 起始时间（RFC3339）。
-          schema:
-            type: string
-            format: date-time
-        - name: end
-          in: query
-          required: true
-          description: 结束时间（RFC3339）。
-          schema:
-            type: string
-            format: date-time
-        - name: dims
-          in: query
-          required: true
-          description: |
-            聚合维度。**重复该参数**以多维分组（1..4 个，不可重复）——
-            例如 `dims=model&dims=backend`。逗号分隔会被拒绝。
-            合法值为 `model` / `backend` / `agent` / `project`；`project`
-            只在 `scope=all` 下有区分度。
-          schema:
-            type: array
-            items:
-              type: string
-              enum: [model, backend, agent, project]
-        - name: metrics
-          in: query
-          required: true
-          description: |
-            指标。**重复该参数**（至少 1 个）——例如 `metrics=input&metrics=total`。
-            逗号分隔会被拒绝。
-          schema:
-            type: array
-            items:
-              type: string
-              enum: [input, output, total, cacheHit, credit, cost, duration]
-        - name: sort
-          in: query
-          description: 排序用的指标 id，默认 `total`。
-          schema:
-            type: string
-        - name: order
-          in: query
-          description: 排序方向，默认 `desc`。
-          schema:
-            type: string
-            enum: [asc, desc]
-        - name: trend
-          in: query
-          description: 传 `1` 时额外返回按天分组的 `trend[]`。
-          schema:
-            type: string
-        - name: top
-          in: query
-          description: trend 模式下保留的 dim 组合数，默认 10。
-          schema:
-            type: integer
-        - name: limit
-          in: query
-          description: 最大行数，默认 50，上限 200。
-          schema:
-            type: integer
+          schema: { type: integer }
       responses:
         "200":
-          description: 聚合结果
-
-  /api/usage/meter:
-    get:
+          description: 监控源
+        "404":
+          description: 不存在
+        "403":
+          description: 未鉴权
+    put:
       tags: [System]
-      summary: 用量提醒状态
-      description: |
-        返回用量提醒规则的当前状态：周期边界、按时间比例算出的「应花」、
-        实际用量、剩余天数，以及逐日累计曲线。
-
-        **口径固定为全局**（所有项目合计），没有 `scope` 参数——额度回答的是
-        「我这个周期总共花了多少」，与当前停在哪个项目无关。
-
-        **监控范围**是规则的一部分（`usage_meter.agent_ids`）：留空表示全部专家，
-        填了就只统计这些专家。额度仍是**一份共享预算**——胶囊、弹层和超额提醒
-        都按同一个范围计算，不会给每个专家各算一份额度。
-
-        **开关与可选项**：`usage_meter.enabled` 是唯一的开关。其余字段全部可选，
-        服务端按已配置的内容做最大程度展示：
-
-        - 都没有（或开关关闭）→ `enabled: false`（无内容可报）
-        - 只有 `anchor_date` → 从该时刻到现在的累计，无周期（周期视作无限）、无基准
-        - 只有 `quota` → 全部历史累计；额度存在但没有周期，故不按天摊出应花
-        - `anchor_date` + `period_days` → 周期、第几天/共几天，无基准
-        - 三者齐全 → 完整读数（含应花、剩余、用尽预测）
-
-        客户端把**未设置的项按「无限」展示**：没额度时额度/剩余显示 `∞`，没周期时
-        天数显示 `∞`。服务端只负责用 0 表达「未设置」，由客户端决定呈现方式。
-
-        **没有周期 ≠ 默认 30 天**：`period_days` 为 0 表示窗口不滚动，累计值永不
-        归零。**没有额度 ≠ 关闭**：仍然返回实际用量，只是没有应花 / 剩余 / 预测。
-
-        **周期定位**：由 `usage_meter.cycle_mode` 决定，时区为**服务端本地时区**。
-
-        - `fixed`（缺省值，也是本字段出现前所有安装的行为）：从 `anchor_date`
-          起每 `period_days` 天为一轮。边界按固定 24 小时跨度计算（不是日历
-          日期差），因此周期长度在夏令时切换日也保持恒定。
-        - `monthly`：按日历月滚动，边界落在 `anchor_date` 的**日号**与时刻上
-          （所以 `2026-10-01T00:00` 就是自然月，`2026-10-05T09:00` 表示每月 5 日
-          09:00 换周期）。周期长度为当月实际天数（28–31），按日历日期计天数。
-          日号 31 在小月钳到月末（2 月 28/29 日），但下一个边界仍按 31 推算，
-          不会在一次 2 月之后永久漂到 28 日。
-
-        `anchor_date` 接受两种形态：`YYYY-MM-DD`（等价于当天 00:00）与
-        `YYYY-MM-DDTHH:MM[:SS]`（精确到时分秒）。**不接受时区后缀**——它是
-        服务端本地时区的墙钟读数，允许偏移会让周期边界随服务端 TZ 漂移。
-
-        **应花（`expected`）= 额度 × 第几天 / 本周期天数**，按整天向下取整：
-        周期第 1 天就有 1 天额度（不会开局误报），最后一天等于总额度。
-        「本周期天数」在 `monthly` 下是当月实际天数，不是 `period_days`。
-        **额度或周期任一缺失时 `expected` 恒为 0**（没有可摊的基准）。
-
-        **指标口径**：
-        - `tokens`：`total_tokens`，为 0 时回退到 `input_tokens + output_tokens`
-          （与 `/api/usage/stats` 的 `total` 一致）
-        - `credit`：`SUM(credit)`
-        - `cost`：`SUM(cost_usd)`，单位 USD。非 USD 的上报值按原值累加，不做汇率换算。
-
-        **未启用或完全没有配置**（`enabled: false`，或 `enabled` 为真但三项全空）
-        返回 200 与 `enabled: false`，不是 404：「没有预算」是正常状态而非错误，
-        且此时没有任何可报的数字，所以除 `enabled` 外的数值字段全为 0，
-        `metric` / `periodDays` / `cycleStart` / `cycleEnd` / `series`
-        一律不返回。客户端据此渲染**占位入口**（提示用户去设置用量提醒），
-        而不是一个数值全为零的空胶囊。
-
-        注意 `chat_metadata.created_at` 记录的是元数据**最终写入**时刻
-        （约等于助手回复完成），因此跨周期边界的回合归入后一个周期。
-      operationId: usageMeter
+      summary: 更新用量监控源
+      description: 局部更新监控源配置；secret 只在提供且非空时更新，clearSecret 为真时清除已保存密钥。
+      operationId: usageMonitorUpdate
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
       responses:
         "200":
-          description: |
-            用量提醒状态。字段：
-            - `enabled`：是否在统计（`usage_meter.enabled`）。它决定**响应里有没有
-              用量数字**，不只是「要不要画比例」
-            - `metric` / `anchorDate` / `periodDays` / `quota`：规则回显
-              （`enabled=false` 时这几项**不返回**）。`periodDays` 是**当前周期**
-              的天数：`monthly` 下随月份在 28–31 之间变化；**0 表示没有周期**
-            - `cycleStart` / `cycleEnd`：当前周期边界（RFC3339）。`cycleEnd`
-              **缺失表示没有周期**（`period_days` 为 0）：窗口从 `cycleStart`
-              一直延伸到当前，永不滚动
-            - `dayInCycle`：当前是第几天（1 起；0 表示起始日在未来或没有周期）
-            - `actual` / `expected`：实际用量 / 按时间比例的应花。
-              没有额度或没有周期时 `expected` 为 0（没有可摊的基准）
-            - `remainingDays`：今天之后还剩几天（没有周期时为 0）
-            - `projectedExhaustDay`：按当前速度预计第几天用尽
-              （0 = 本周期不会用尽、没有额度，或没有周期）
-            - `series[]`：逐日累计，每项含 `day` / `actual` / `expected`
-              （`enabled=false` 时**不返回**；没有锚点时从最早一条记录起算，
-              并裁剪到与 `/api/usage/stats` 相同的 370 天上限）
+          description: 更新后的监控源
+        "400":
+          description: 参数错误
+        "404":
+          description: 不存在
+        "403":
+          description: 未鉴权
+    delete:
+      tags: [System]
+      summary: 删除用量监控源
+      description: 删除监控源并丢弃内存中的快照。
+      operationId: usageMonitorDelete
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: 已删除
+        "404":
+          description: 不存在
+        "403":
+          description: 未鉴权
 
-            `enabled=false` 的响应体恰为六个键：
-            `enabled` / `dayInCycle` / `actual` / `expected` / `remainingDays` /
-            `projectedExhaustDay`，后五个全为 0。没有可报的用量，也没有窗口。
+  /api/usage/monitors/{id}/refresh:
+    post:
+      tags: [System]
+      summary: 立即刷新用量监控源
+      description: 立刻执行一次取数并返回更新后的监控源与快照；取数失败时快照里带 error 并保留上次结果。
+      operationId: usageMonitorRefresh
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: 刷新后的监控源
+        "404":
+          description: 不存在
         "403":
           description: 未鉴权
 
@@ -4127,6 +4057,9 @@ paths:
             `{id, nodeId, nodeName, status, agentId, sessionId?}`，供会话列表行渲染运行态与
             节点子行。本项目列表与全局列表（`GET /api/ai/sessions/global`）都带该字段，
             两个列表读同一份数据；非工作流会话省略该键。
+
+            请求带 `hide_empty=1` 时响应另带 `hiddenEmptyCount`（被该开关过滤掉的空会话
+            数量，作用域与 `tag` 过滤一致），供列表底部横幅显示「已隐藏 N 个空会话」。
     post:
       tags: [Sessions]
       summary: 新建会话
@@ -4328,6 +4261,7 @@ paths:
           description: |
             `{sessions: [...], hasMore, nextCursor?, nextCursorId?, nextCursorPinned?, nextCursorSortOrder?}`，
             `group_by_project=1` 时另带 `nextCursorProjectId` / `nextCursorProjectOrder`；
+            请求带 `hide_empty=1` 时另带 `hiddenEmptyCount`（被过滤掉的空会话数量）；
             会话行与 `GET /api/ai/sessions` 同形并带 `projectPath`。
 
   /api/ai/session/settings:
@@ -11210,11 +11144,44 @@ paths:
                 platform:
                   type: string
                   description: 平台（electron / android / harmonyos / web），可选
+                mode:
+                  type: string
+                  enum: [client, server]
+                  description: 浏览器网络模式（client 请求从设备发出 / server 经隧道从服务端发出），可选
       responses:
         "200":
           description: 已认领
         "400":
           description: 缺少 client_id
+
+  /api/browser/mode:
+    post:
+      tags: [Browser]
+      summary: 报告浏览器网络模式
+      description: |
+        浏览器页签的网络模式变了（用户在「更多」菜单里切换开关）。只记下来
+        给 `browser_clients` 清单与自动切模式的判断用，不推送任何东西。
+      operationId: browserMode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_id, mode]
+              properties:
+                client_id:
+                  type: string
+                  description: 设备 client_id
+                mode:
+                  type: string
+                  enum: [client, server]
+                  description: 网络模式
+      responses:
+        "200":
+          description: 已记录
+        "400":
+          description: 缺少 client_id 或 mode 不合法
 
   /api/browser/release:
     post:
@@ -11274,6 +11241,9 @@ paths:
                           type: string
                         tab_open:
                           type: boolean
+                        mode:
+                          type: string
+                          description: 网络模式（client / server；老壳没报过时为空）
 
   /api/browser/clients:
     get:
@@ -16595,8 +16565,9 @@ paths:
       summary: 运行详情（含节点记录与进度分解）
       description: >-
         运行摘要带 `phase`（展示口径：status=running 且有节点停住等你处理时是 `waiting`
-        → 界面写「部分暂停 · 等你处理」，其余等于 status）与 `waitReason`
-        （paused 的来源：manual / restart / node）。
+        → 界面写「部分暂停 · 等你处理」，其余等于 status）、`waitReason`
+        （paused 的来源：manual / restart / node）与 `elapsedMs`（这次运行实际在跑的
+        累计毫秒数，不含停在提问 / 确认上的等待；概览头部「总耗时」用它）。
       operationId: workflowRunsGet
       responses:
         "200":
@@ -16774,6 +16745,94 @@ paths:
       responses:
         "200":
           description: 已发送
+
+  /api/config-center:
+    get:
+      tags: [Config]
+      summary: 读取企业配置中心同步状态
+      description: 返回配置中心地址、上次同步时间、版本号与上次错误。
+      operationId: configCenterStatus
+      responses:
+        "200":
+          description: 同步状态
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url:
+                    type: string
+                    description: 配置中心地址
+                  last_sync_at:
+                    type: string
+                    description: 上次同步成功时间（RFC3339）
+                  last_version:
+                    type: integer
+                    description: 上次同步到的配置版本号
+                  last_error:
+                    type: string
+                    description: 上次同步失败的原因，成功后清空
+    post:
+      tags: [Config]
+      summary: 手动从企业配置中心同步配置
+      description: 拉取配置中心最新已发布版本，按规则覆盖企业配置（本机字段不覆盖）并热更新。
+      operationId: configCenterSync
+      responses:
+        "200":
+          description: 同步结果
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  changed:
+                    type: boolean
+                    description: 是否应用了新版本；版本未变时为 false
+                  version:
+                    type: integer
+                    description: 配置中心当前版本号
+                  last_sync_at:
+                    type: string
+                    description: 本次同步时间（changed=true 时返回）
+                  restart_required:
+                    type: boolean
+                    description: 部分配置项需重启进程后才完全生效（changed=true 时为 true）
+        "400":
+          description: 未配置配置中心或配置内容不合法
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    enum: [not_configured, invalid_config]
+                  message:
+                    type: string
+        "502":
+          description: 连不上配置中心
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    enum: [fetch_failed]
+                  message:
+                    type: string
+        "500":
+          description: 读取或写入本地 config.yaml 失败
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    enum: [read_failed, write_failed]
+                  message:
+                    type: string
 
 components:
   securitySchemes:

@@ -23,6 +23,7 @@ import net from 'node:net'
 import os from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { fingerprintMatches } from './httpGet'
+import { handleTunnelFrame, setTunnelSender, type TunnelFrame } from './browserProxy'
 
 const TAG = 'DeviceChannel'
 
@@ -564,6 +565,9 @@ async function start(): Promise<void> {
   )
   socket = ws
   activeSocket = ws
+  setTunnelSender((f) => {
+    if (ws.readyState === WS_OPEN) ws.send(JSON.stringify(f))
+  })
   ws.addEventListener('open', () => record('I', TAG, `connected as ${localId}`))
   ws.addEventListener('message', (ev: unknown) => {
     const raw = (ev as { data?: unknown }).data
@@ -571,6 +575,11 @@ async function start(): Promise<void> {
     try {
       parsed = JSON.parse(String(raw)) as Record<string, unknown>
     } catch {
+      return
+    }
+    // 浏览器服务端模式的隧道帧：`browser_tunnel_*`，归 browserProxy 处理。
+    if (typeof parsed?.type === 'string' && parsed.type.startsWith('browser_tunnel_')) {
+      handleTunnelFrame(parsed as unknown as TunnelFrame)
       return
     }
     // A stream frame carries a `stream_` type; a command carries `id`. Stream
@@ -586,9 +595,13 @@ async function start(): Promise<void> {
     })
   })
   ws.addEventListener('close', () => {
-    closeAllStreams()
-    stopAllListeners()
+    // 只清自己这一条 socket 的：start() 替换旧连接时会先 close 旧的再建新的，
+    // 旧 socket 的 close 事件是异步的，落在新 sender 装好之后就会把它清掉
+    // （之后所有 browser_tunnel_* 帧静默丢弃）。
     if (socket === ws) {
+      closeAllStreams()
+      stopAllListeners()
+      setTunnelSender(null)
       socket = null
       activeSocket = null
     }

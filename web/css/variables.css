@@ -57,6 +57,13 @@
        pre-paint bootstrap in index.html). 1 = the 15px design base. */
     --ui-scale: 1;
 
+    /* Independent reading-size factors for chat message bodies and file
+       preview content. Written by applyContentFontScales(); the scoped token
+       overrides live in css/content.css. They multiply the --font-size-*
+       tokens ONLY inside those surfaces, so UI chrome keeps the global scale. */
+    --chat-font-scale: 1;
+    --file-font-scale: 1;
+
     /* One design pixel, in rem. `1rem` is set by `html { font-size }` below,
        so this follows the scale automatically — nothing else may define it. */
     --dp: calc(1rem / 15);
@@ -322,6 +329,11 @@
        every theme instead of falling back to a hard-coded hex. ── */
     --color-danger: var(--color-red);
     --color-warning: var(--color-yellow);
+    /* 用量/状态短名：用量监控与工作流状态徽章按 ok / warn / bad 读写，
+       由上面三条主题色派生，改主题色它们跟着变。 */
+    --color-ok: var(--color-success);
+    --color-warn: var(--color-warning);
+    --color-bad: var(--color-danger);
     --border-strong: var(--text-muted);
 
     /* ── Diff row tints. Every diff surface in the app (git history, the

@@ -874,7 +874,6 @@ import { useTabDrawer, onTabSwitch, resetTabDrawerState } from '@/composables/us
 import { resetAgents, useAgents } from '@/composables/useAgents'
 import { useGroupMembers } from '@/composables/useGroupMembers'
 import { setGroupCruise, setGroupParallelDefault } from '@/composables/useGroupChat'
-import { resetUsageStats } from '@/composables/useUsageStats'
 import { resetGitStats } from '@/composables/useGitCodeStats'
 import { useSessionIdentity, registerSessionDrawerRef, registerOpenSessionTabOverride, registerGroupRosterRefresh, resetIdentity, applyCruiseAutoApproveDefault, registerChatPanelRevealer } from './composables/useSessionIdentity.ts'
 import { useSessionSidebar } from './composables/useSessionSidebar.ts'
@@ -939,7 +938,7 @@ import { handleBackNavigation, canNavigateBack, requestExitConfirm, canNavigateB
 import { getLastOverlayScopeTarget, installOverlayScopeTracker } from './composables/overlayScope'
 import { useNavigationContext } from './composables/useNavigationContext'
 import { setPendingSettingsCategory } from './composables/useSettingsNavigation'
-import { requestOpen as requestOpenUsageMeter } from './composables/useUsageMeter'
+import { requestOpen as requestOpenUsageMeter } from './composables/useUsageMonitors'
 import { useNavigationCoordinator } from './composables/useNavigationCoordinator'
 import { useAndroidBackPress } from './composables/useAndroidBackPress'
 import { useF5Reload } from './composables/useF5Reload'
@@ -1265,7 +1264,6 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
   resetIdentity()
   resetAgents()
   resetChatSessionState()
-  resetUsageStats()
   resetGitStats()
   clearPlanState()
   clearTeamState()

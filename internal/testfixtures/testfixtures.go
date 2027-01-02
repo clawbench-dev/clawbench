@@ -58,6 +58,10 @@ func InMemoryDB() (*sql.DB, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if _, err := db.ExecContext(context.Background(), dbschema.UsageMonitorsDDL); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 
 	// Relay configuration: the live-share handler reads it on every create, so
 	// the fixture has to have it or every meeting test fails on a missing table.

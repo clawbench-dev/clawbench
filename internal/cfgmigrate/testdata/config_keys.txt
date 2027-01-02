@@ -1,4 +1,4 @@
-config_version: 5
+config_version: 6
 app_idle_stop_minutes
 appearance.bing.copyright
 appearance.bing.file
@@ -61,6 +61,10 @@ chat.recommend_enabled
 chat.restart_resume_window_minutes
 chat.session_sort_recent
 chat.system_prompt_interval
+config_center.last_error
+config_center.last_sync_at
+config_center.last_version
+config_center.url
 config_version
 default_agent
 dingtalk.agent_id
@@ -303,15 +307,6 @@ upload.max_files
 upload.max_size_mb
 upload.retention_days
 upload.retention_enabled
-usage_meter.agent_ids
-usage_meter.anchor_date
-usage_meter.cycle_mode
-usage_meter.enabled
-usage_meter.metric
-usage_meter.notified_cycle_start
-usage_meter.notified_stage
-usage_meter.period_days
-usage_meter.quota
 user.nickname
 user.profile
 webdav.enabled

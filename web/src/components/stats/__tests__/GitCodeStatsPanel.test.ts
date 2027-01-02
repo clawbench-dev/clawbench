@@ -49,14 +49,6 @@ const zhMessages = {
     colNet: '净增行数',
     colCommits: '提交数',
     allAuthors: '全部作者',
-    efficiencyTitle: '生产效率',
-    efficiencyHint: '每净增 1K 行代码的消耗（当前净增 {net} 行）',
-    effTokens: 'Token / 1K 行',
-    effCredit: 'Credit / 1K 行',
-    effCost: '费用 / 1K 行',
-    effNoNet: '当前区间净增行数为 0 或为负，无法计算每千行消耗',
-    effNoUsage: '当前区间没有用量记录，无法计算每千行消耗',
-    effLoadFailed: '用量数据加载失败',
     notGitRepo: '当前项目不是 Git 仓库，无法统计代码量',
     notGitRepoDesc: '初始化仓库并提交后即可看到统计。',
     noData: '所选时间段内暂无代码提交',
@@ -93,18 +85,8 @@ function mockResponse(partial: Record<string, unknown>) {
   }
 }
 
-/** Usage totals returned for the efficiency group's /api/usage/stats call. */
-const EMPTY_USAGE = { totals: { total: 0, credit: 0, costUsd: 0 }, rows: [] }
-
-/**
- * Route the two requests the panel issues: the git stats payload and the
- * usage totals used for the per-1K ratios. Both are keyed off the URL so a
- * test that only cares about git data does not accidentally feed the git
- * payload to the usage endpoint (which would silently disable the ratios).
- */
-function routeMock(gitResp: unknown, usageResp: unknown = EMPTY_USAGE) {
-  mockApiGet.mockImplementation((url: string) =>
-    Promise.resolve(String(url).startsWith('/api/usage/stats') ? usageResp : gitResp))
+function routeMock(gitResp: unknown) {
+  mockApiGet.mockImplementation(() => Promise.resolve(gitResp))
 }
 
 const chartOptions: unknown[] = []
@@ -407,132 +389,5 @@ describe('GitCodeStatsPanel', () => {
     await flushPromises()
     await nextTick()
     expect(wrapper.find('.skeleton-stub').exists()).toBe(false)
-  })
-
-  it('shows loading (not a ratio) while the two halves of the window disagree', async () => {
-    // Git answers instantly with the new range while the usage query is still
-    // in flight. Rendering a ratio now would divide the NEW net lines by the
-    // PREVIOUS window's spend — a plausible number describing no window.
-    routeMock(
-      mockResponse({ totals: { added: 2000, deleted: 0, net: 2000, commitCnt: 1 }, rows: [] }),
-      { totals: { total: 200_000, credit: 20, costUsd: 2 }, rows: [] },
-    )
-    const wrapper = await mountPanel()
-    expect(wrapper.text()).toContain('Token / 1K 行')
-
-    const pending: ((v: unknown) => void)[] = []
-    mockApiGet.mockImplementation((url: string) => {
-      if (String(url).startsWith('/api/usage/stats')) {
-        return new Promise(r => { pending.push(r as (v: unknown) => void) })
-      }
-      return Promise.resolve(mockResponse({ totals: { added: 4000, deleted: 0, net: 4000, commitCnt: 2 }, rows: [] }))
-    })
-    const stats = useGitCodeStats()
-    await stats.loadGitStats()
-    await nextTick()
-
-    // New net lines are in, spend is not — no ratio, and the card says loading.
-    expect(wrapper.text()).toContain('+4.0K')
-    expect(wrapper.text()).not.toContain('Token / 1K 行')
-    expect(wrapper.text()).toContain('加载中')
-
-    for (const release of pending) release({ totals: { total: 400_000, credit: 40, costUsd: 4 }, rows: [] })
-    await flushPromises()
-    await nextTick()
-    // 4000 net lines = 4 units → 100K tokens per unit.
-    expect(wrapper.text()).toContain('100.0K')
-  })
-
-  it('shows loading (not a ratio) when the usage half lands first', async () => {
-    // Mirror of the case above: spend is in, net lines are not. Dividing the
-    // NEW spend by the PREVIOUS range's net lines is just as wrong.
-    routeMock(
-      mockResponse({ totals: { added: 2000, deleted: 0, net: 2000, commitCnt: 1 }, rows: [] }),
-      { totals: { total: 200_000, credit: 20, costUsd: 2 }, rows: [] },
-    )
-    const wrapper = await mountPanel()
-    expect(wrapper.text()).toContain('100.0K')
-
-    const pending: ((v: unknown) => void)[] = []
-    mockApiGet.mockImplementation((url: string) => {
-      if (String(url).startsWith('/api/usage/stats')) {
-        return Promise.resolve({ totals: { total: 800_000, credit: 80, costUsd: 8 }, rows: [] })
-      }
-      return new Promise(r => { pending.push(r as (v: unknown) => void) })
-    })
-    const stats = useGitCodeStats()
-    const load = stats.loadGitStats()
-    await flushPromises()
-    await nextTick()
-
-    // Fresh spend, stale net lines → no ratio at all.
-    expect(wrapper.text()).not.toContain('Token / 1K 行')
-    expect(wrapper.text()).toContain('加载中')
-
-    for (const release of pending) release(mockResponse({ totals: { added: 4000, deleted: 0, net: 4000, commitCnt: 2 }, rows: [] }))
-    await load
-    await flushPromises()
-    await nextTick()
-    // 4000 net lines = 4 units → 200K tokens per unit.
-    expect(wrapper.text()).toContain('200.0K')
-  })
-
-  // --- Efficiency group (spend per 1K net added lines) ---
-
-  it('renders per-1K tokens / credit / cost from the same-window usage totals', async () => {
-    routeMock(
-      mockResponse({ totals: { added: 2500, deleted: 500, net: 2000, commitCnt: 4 }, rows: [] }),
-      { totals: { total: 1_000_000, credit: 200, costUsd: 4 }, rows: [] },
-    )
-    const wrapper = await mountPanel()
-    const text = wrapper.text()
-
-    expect(text).toContain('生产效率')
-    // 2000 net lines = 2 units → 500K tokens, 100 credit, $2.00 per unit.
-    expect(text).toContain('500.0K')
-    expect(text).toContain('100')
-    expect(text).toContain('$2.00')
-    // The hint names the denominator so the ratio is never read as absolute spend.
-    expect(text).toContain('当前净增 +2.0K 行')
-  })
-
-  it('asks the usage endpoint for the same window as the git stats', async () => {
-    routeMock(
-      mockResponse({ totals: { added: 1000, deleted: 0, net: 1000, commitCnt: 1 }, rows: [] }),
-      { totals: { total: 1000, credit: 1, costUsd: 1 }, rows: [] },
-    )
-    await mountPanel()
-
-    const urls = mockApiGet.mock.calls.map(c => String(c[0]))
-    const gitURL = urls.find(u => u.startsWith('/api/git/stats'))!
-    const usageURL = urls.find(u => u.startsWith('/api/usage/stats'))!
-    expect(gitURL).toBeTruthy()
-    expect(usageURL).toBeTruthy()
-
-    const gitParams = new URLSearchParams(gitURL.split('?')[1])
-    const usageParams = new URLSearchParams(usageURL.split('?')[1])
-    expect(usageParams.get('start')).toBe(gitParams.get('start'))
-    expect(usageParams.get('end')).toBe(gitParams.get('end'))
-    expect(usageParams.get('scope')).toBe('project')
-  })
-
-  it('explains a non-positive net instead of rendering a bogus ratio', async () => {
-    routeMock(
-      mockResponse({ totals: { added: 100, deleted: 400, net: -300, commitCnt: 2 }, rows: [] }),
-      { totals: { total: 500_000, credit: 50, costUsd: 1 }, rows: [] },
-    )
-    const wrapper = await mountPanel()
-    const text = wrapper.text()
-    expect(text).toContain('净增行数为 0 或为负')
-    // No ratio cards at all — a negative denominator must not produce numbers.
-    expect(text).not.toContain('Token / 1K 行')
-  })
-
-  it('explains an empty usage window instead of claiming zero spend', async () => {
-    routeMock(mockResponse({ totals: { added: 2000, deleted: 0, net: 2000, commitCnt: 1 }, rows: [] }))
-    const wrapper = await mountPanel()
-    const text = wrapper.text()
-    expect(text).toContain('没有用量记录')
-    expect(text).not.toContain('Token / 1K 行')
   })
 })

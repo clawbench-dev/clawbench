@@ -278,7 +278,7 @@ func TestEmbeddedShippedSkillsAreScannable(t *testing.T) {
 		assert.NotEmpty(t, s.Description, "%s: description is required", s.Name)
 		byName[s.Name] = s
 	}
-	for _, want := range []string{"workflow-authoring", "hosted-app-authoring"} {
+	for _, want := range []string{"workflow-authoring", "hosted-app-authoring", "usage-monitor-authoring"} {
 		_, ok := byName[want]
 		assert.True(t, ok, "embedded shipped skills must include %s; got %v", want, byName)
 	}

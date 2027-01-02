@@ -79,6 +79,11 @@ func Patch(patch map[string]any) error {
 	if err := os.MkdirAll(configDir, 0o755); err != nil {
 		return fmt.Errorf("failed to create config directory: %w", err)
 	}
+	unlock, lockErr := lockConfigDir(configDir)
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlock()
 
 	// Read existing YAML content into a generic map
 	var raw map[string]any
@@ -135,7 +140,7 @@ func Patch(patch map[string]any) error {
 
 	// config.yaml holds secrets (API keys, forge tokens, password hash), so it
 	// must not be world-readable.
-	if err := os.WriteFile(tmpPath, data, 0o600); err != nil {
+	if err := writeFile0600(tmpPath, data); err != nil {
 		return fmt.Errorf("failed to write temp config: %w", err)
 	}
 
@@ -173,6 +178,11 @@ func WriteRaw(raw map[string]any) error {
 	if err := os.MkdirAll(configDir, 0o755); err != nil {
 		return fmt.Errorf("failed to create config directory: %w", err)
 	}
+	unlock, lockErr := lockConfigDir(configDir)
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlock()
 
 	backup(configPath, bakPath, raw, false)
 
@@ -180,7 +190,7 @@ func WriteRaw(raw map[string]any) error {
 	if err != nil {
 		return fmt.Errorf("failed to marshal config: %w", err)
 	}
-	if err := os.WriteFile(tmpPath, data, 0o600); err != nil {
+	if err := writeFile0600(tmpPath, data); err != nil {
 		return fmt.Errorf("failed to write temp config: %w", err)
 	}
 	if err := os.Rename(tmpPath, configPath); err != nil {
@@ -188,6 +198,128 @@ func WriteRaw(raw map[string]any) error {
 		return fmt.Errorf("failed to rename config file: %w", err)
 	}
 	return nil
+}
+
+// Update runs fn against the current config.yaml content under the config
+// lock and writes the map back atomically when fn asks for it. It is the
+// lock-scoped read-modify-write counterpart to Patch/WriteRaw for callers that
+// need their own merge semantics (the config center startup pull), so a
+// concurrent fleet write of local fields cannot be overwritten by a stale
+// read taken before the lock was held.
+//
+// The returned map is the final content whether or not it was written.
+func Update(fn func(raw map[string]any) (bool, error)) (map[string]any, error) {
+	return UpdateAt(filepath.Join(model.DataDir, "config", "config.yaml"), fn)
+}
+
+// UpdateAt is Update against an explicit config path (the startup loader may
+// resolve a CWD-relative config/config.yaml fallback).
+func UpdateAt(configPath string, fn func(raw map[string]any) (bool, error)) (map[string]any, error) {
+	configDir := filepath.Dir(configPath)
+	tmpPath := configPath + ".tmp"
+	bakPath := configPath + ".bak"
+
+	if err := os.MkdirAll(configDir, 0o755); err != nil {
+		return nil, fmt.Errorf("failed to create config directory: %w", err)
+	}
+	unlock, lockErr := lockConfigDir(configDir)
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	defer unlock()
+
+	raw, err := readRawConfigForUpdate(configPath)
+	if err != nil {
+		return nil, err
+	}
+
+	write, err := fn(raw)
+	if err != nil {
+		return nil, err
+	}
+	if !write {
+		return raw, nil
+	}
+
+	// Keep the same hygiene as Patch: drop write-only control keys and never
+	// write/backup a leaked plaintext auto password.
+	dropTransientHelperModelKeys(raw)
+	backup(configPath, bakPath, raw, stripLeakedAutoPassword(raw))
+	if err := writeRawAtomic(tmpPath, configPath, raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
+// readRawConfigForUpdate loads the config file into a generic map; a missing
+// or empty file yields an empty map.
+func readRawConfigForUpdate(configPath string) (map[string]any, error) {
+	raw := map[string]any{}
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return raw, nil
+		}
+		return nil, fmt.Errorf("failed to read config.yaml: %w", err)
+	}
+	if len(data) == 0 {
+		return raw, nil
+	}
+	if uerr := yaml.Unmarshal(data, &raw); uerr != nil {
+		return nil, fmt.Errorf("failed to parse existing config.yaml: %w", uerr)
+	}
+	if raw == nil {
+		raw = map[string]any{}
+	}
+	return raw, nil
+}
+
+// stripLeakedAutoPassword deletes the plaintext password when it is the
+// auto-generated one already stored in the auto-password file, reporting
+// whether it was removed.
+func stripLeakedAutoPassword(raw map[string]any) bool {
+	pw, _ := raw["password"].(string)
+	if pw == "" {
+		return false
+	}
+	saved, readErr := os.ReadFile(filepath.Join(model.DataDir, "auto-password"))
+	if readErr != nil || strings.TrimSpace(string(saved)) != pw {
+		return false
+	}
+	delete(raw, "password")
+	return true
+}
+
+// writeRawAtomic marshals raw and replaces configPath through a temp file.
+func writeRawAtomic(tmpPath, configPath string, raw map[string]any) error {
+	data, err := yaml.Marshal(raw)
+	if err != nil {
+		return fmt.Errorf("failed to marshal config: %w", err)
+	}
+	if err := writeFile0600(tmpPath, data); err != nil {
+		return fmt.Errorf("failed to write temp config: %w", err)
+	}
+	if err := os.Rename(tmpPath, configPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("failed to rename config file: %w", err)
+	}
+	return nil
+}
+
+func writeFile0600(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // backup copies the current config.yaml to bakPath before it is overwritten.

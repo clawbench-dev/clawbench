@@ -7,6 +7,7 @@
           <span class="wf-run-dot" :class="{ pulse: isWaiting }"></span>
           <span class="wf-run-status-text">{{ statusLabel }}</span>
           <span v-if="run.round > 0" class="wf-run-meta">· {{ t('workflow.run.round', { n: run.round + 1 }) }}</span>
+          <span v-if="elapsedLabel" class="wf-run-meta" data-role="workflow-elapsed">· {{ t('workflow.run.totalDuration', { duration: elapsedLabel }) }}</span>
           <button
             v-if="showSnapshot"
             type="button"
@@ -19,14 +20,24 @@
           </button>
         </div>
         <div class="wf-ov-progress-row">
-          <div class="wf-ov-progress" aria-hidden="true">
-            <span
-              v-for="seg in progressSegments"
-              :key="seg.key"
-              class="wf-ov-seg"
-              :class="`is-${seg.key}`"
-              :style="{ width: seg.width }"
-            ></span>
+          <div class="wf-ov-bar">
+            <div class="wf-ov-progress" aria-hidden="true">
+              <template v-for="(seg, i) in progressSegments" :key="seg.key">
+                <span v-if="i > 0" class="wf-ov-tick"></span>
+                <span
+                  class="wf-ov-seg"
+                  :class="`is-${seg.status}`"
+                  :data-node-id="seg.nodeId || undefined"
+                  v-tip="{ text: seg.tip, tap: true }"
+                ></span>
+              </template>
+            </div>
+            <div v-if="showNames" class="wf-ov-names" aria-hidden="true">
+              <template v-for="(seg, i) in progressSegments" :key="seg.key">
+                <span v-if="i > 0" class="wf-ov-tick"></span>
+                <span class="wf-ov-name" :class="`is-${seg.status}`">{{ seg.name }}</span>
+              </template>
+            </div>
           </div>
           <span class="wf-ov-count" data-role="workflow-progress-count">
             {{ t('workflow.run.progressCount', { done: progressDone, total: progressTotal }) }}
@@ -236,6 +247,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { pauseReasonText } from '@/utils/workflowPauseReason'
+import { formatDuration } from '@/utils/format'
 import { ArrowLeft, ChevronDown, Eye, Info } from 'lucide-vue-next'
 import { buildNodeChain, displayNodeStatus, latestExecOf, waitingNodes, type ChainEntry, type ChainLoop } from './runStages'
 import {
@@ -246,6 +258,7 @@ import {
   runStatusTone,
   startHandoff,
   type NodeStatus,
+  type RunNode,
   type WorkflowRun,
 } from './api'
 import { useToast } from '@/composables/useToast'
@@ -434,15 +447,98 @@ const progressTotal = computed(() => {
 /** 已完成 = 成功 + 已跳过（走不到的分支也算走完了）。 */
 const progressDone = computed(() => progressCounts.value.ok + progressCounts.value.skipped)
 
-const progressSegments = computed(() => {
-  const c = progressCounts.value
-  const total = progressTotal.value || 1
-  return (['ok', 'skipped', 'running', 'paused', 'pending'] as const)
-    .filter((k) => c[k] > 0)
-    .map((k) => ({ key: k, width: `${(c[k] / total) * 100}%` }))
+/**
+ * 进度条：**一个节点一格**（快照里的节点数，不随回环变多），段间留一道断点，
+ * 下面一行是节点名（窄了自动省略号）；悬停看名字 + 状态 + 这一步的耗时。
+ * 状态取账本 `nodeStatuses`（没有账本退回该节点最新一次执行）。
+ * 老数据没有快照图（`graph` 空）时退回按状态桶画一条（没有节点名）。
+ */
+const latestExecByNode = computed(() => {
+  const m = new Map<string, RunNode>()
+  for (const n of props.run.nodes ?? []) {
+    const prev = m.get(n.nodeId)
+    if (!prev || n.iteration > prev.iteration || (n.iteration === prev.iteration && n.execSeq >= prev.execSeq)) {
+      m.set(n.nodeId, n)
+    }
+  }
+  return m
 })
 
+const progressSegments = computed(() => {
+  const graphNodes = props.run.graph?.nodes ?? []
+  if (graphNodes.length === 0) {
+    const c = progressCounts.value
+    const bucketStatus = { ok: 'succeeded', skipped: 'skipped', running: 'running', paused: 'paused', pending: 'pending' } as const
+    return (['ok', 'skipped', 'running', 'paused', 'pending'] as const)
+      .filter((k) => c[k] > 0)
+      .map((k) => ({
+        key: k,
+        nodeId: '',
+        name: '',
+        status: bucketStatus[k],
+        tip: '',
+      }))
+  }
+  const ledger = props.run.nodeStatuses
+  const execs = latestExecByNode.value
+  return graphNodes.map((n) => {
+    const name = n.name || n.id
+    const exec = execs.get(n.id)
+    const raw: NodeStatus = ledger && Object.prototype.hasOwnProperty.call(ledger, n.id)
+      ? ledger[n.id]
+      : (exec?.status ?? 'pending')
+    const status = displayNodeStatus(props.run, raw)
+    const statusText = t(`workflow.status.${runStatusKey(status)}`)
+    const ms = exec?.startedAt && exec.finishedAt
+      ? new Date(exec.finishedAt).getTime() - new Date(exec.startedAt).getTime()
+      : 0
+    const tip = ms > 0 ? `${name} · ${statusText} · ${formatDuration(ms)}` : `${name} · ${statusText}`
+    return { key: n.id, nodeId: n.id, name, status, tip }
+  })
+})
+/** 有一行节点名可显示（有快照图、且不是按状态桶的兜底）。 */
+const showNames = computed(() => (props.run.graph?.nodes ?? []).length > 0)
+
 const isWaiting = computed(() => props.run.status === 'paused' || (props.run.pausedCount ?? 0) > 0)
+
+/**
+ * 「总耗时」：服务端给的累计非等待毫秒数（不含停在提问 / 确认上的等待）。
+ * 运行中每秒把「上次拉取到现在」的增量折进去（不额外发请求）；收到新详情后
+ * 以服务端值为准重新起算。暂停 / 已结束不涨。
+ */
+const elapsedTick = ref(Date.now())
+const elapsedBaseAt = ref(Date.now())
+let elapsedTimer: ReturnType<typeof setInterval> | null = null
+watch(
+  () => props.run,
+  () => {
+    elapsedBaseAt.value = Date.now()
+  },
+)
+watch(
+  () => props.run.status === 'running' && !isWaiting.value,
+  (live) => {
+    if (elapsedTimer) {
+      clearInterval(elapsedTimer)
+      elapsedTimer = null
+    }
+    if (!live) return
+    elapsedTick.value = Date.now()
+    elapsedTimer = setInterval(() => {
+      elapsedTick.value = Date.now()
+    }, 1000)
+  },
+  { immediate: true },
+)
+const elapsedLabel = computed(() => {
+  const base = props.run.elapsedMs ?? 0
+  // 暂停 / 部分暂停（有节点停住等你处理）时服务端不计时，这里也不加增量。
+  const live = props.run.status === 'running' && !isWaiting.value
+    ? Math.max(0, elapsedTick.value - elapsedBaseAt.value)
+    : 0
+  const ms = base + live
+  return ms > 0 ? formatDuration(ms) : ''
+})
 
 /** 「已暂停 · 等你处理：X：原因」那一串。 */
 function pausedNodeList(r: WorkflowRun): string {
@@ -618,6 +714,10 @@ onMounted(() => {
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   resizeObserver = null
+  if (elapsedTimer) {
+    clearInterval(elapsedTimer)
+    elapsedTimer = null
+  }
 })
 </script>
 
@@ -667,23 +767,27 @@ onBeforeUnmount(() => {
   gap: var(--space-3);
   min-width: 0;
 }
-.wf-ov-progress {
+.wf-ov-bar {
   flex: 1;
   min-width: 0;
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: var(--space-1);
+}
+.wf-ov-progress {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+/* 每个节点一段、等宽；段间一道断点（白缝）。 */
+.wf-ov-seg {
+  flex: 1 1 0;
+  min-width: 0;
   height: calc(4 * var(--dp));
   border-radius: var(--radius-full);
   background: var(--bg-tertiary);
-  overflow: hidden;
 }
-.wf-ov-seg {
-  flex: none;
-  height: 100%;
-  border-radius: var(--radius-full);
-}
-.wf-ov-seg.is-ok {
+.wf-ov-seg.is-succeeded {
   background: var(--color-success, #2f9e44);
 }
 .wf-ov-seg.is-skipped {
@@ -696,13 +800,51 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--color-warning, #e08a00) 70%, transparent);
   animation: wf-ov-pulse 1.4s ease-in-out infinite;
 }
+.wf-ov-seg.is-cancelled {
+  background: var(--text-muted, #999);
+}
 .wf-ov-seg.is-pending {
-  background: transparent;
+  background: var(--bg-tertiary);
+}
+.wf-ov-tick {
+  flex: none;
+  width: calc(2 * var(--dp));
+  height: calc(10 * var(--dp));
+  border-radius: calc(1 * var(--dp));
+  background: var(--bg-primary);
+  margin: 0 calc(1 * var(--dp));
 }
 @keyframes wf-ov-pulse {
   50% {
     opacity: 0.35;
   }
+}
+.wf-ov-names {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+}
+.wf-ov-name {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: center;
+  font-size: var(--font-size-2xs, 10px);
+  line-height: 1.2;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wf-ov-name.is-succeeded {
+  color: var(--text-primary);
+}
+.wf-ov-name.is-running,
+.wf-ov-name.is-paused {
+  color: var(--color-warning, #e08a00);
+  font-weight: var(--font-weight-medium);
+}
+.wf-ov-name.is-skipped {
+  text-decoration: line-through;
 }
 .wf-ov-count {
   flex: none;

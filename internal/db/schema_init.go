@@ -1477,6 +1477,10 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if _, err := store.WriteExec(dbschema.ProvidersDDL); err != nil {
 		return fmt.Errorf("failed to create providers table: %w", err)
 	}
+	// Usage monitor sources (built-in provider adapters + custom commands).
+	if _, err := store.WriteExec(dbschema.UsageMonitorsDDL); err != nil {
+		return fmt.Errorf("failed to create usage_monitors table: %w", err)
+	}
 	// Mail client (accounts, folders, cached headers, attachments, drafts).
 	// Defined in mail_store.go so tests share one source of truth.
 	if _, err := store.WriteExec(dbschema.MailDDL); err != nil {
@@ -2936,6 +2940,10 @@ var retiredColumns = []retiredColumn{
 	{"workflow_run_nodes", "failure_kind"},
 	{"workflow_run_nodes", "attempt"},
 	{"workflow_run_nodes", "origin"},
+	// usage_monitors.is_default: the "show by default" flag is gone — the
+	// capsule and phone panel now rotate through every enabled monitor. Nothing
+	// reads or writes the column any more.
+	{"usage_monitors", "is_default"},
 	// todos: the "which conversation recorded this" columns were never used
 	// (the feature shipped without a reader) and are gone from the DDL. Dropped
 	// unconditionally — no data migration, the values were only ever a link to

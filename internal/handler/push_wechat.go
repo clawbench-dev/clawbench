@@ -141,13 +141,13 @@ func ServeWeChatStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"push_mode":  cfg.PushMode,
-		"has_token":  cfg.WeChat.BotToken != "",
-		"bot_id":     cfg.WeChat.BotID,
-		"user_id":    cfg.WeChat.UserID,
-		"base_url":   cfg.WeChat.BaseURL,
-		jsonKeyState: conn.State,
-		"last_error": conn.LastError,
+		"push_mode":   cfg.PushMode,
+		"has_token":   cfg.WeChat.BotToken != "",
+		"bot_id":      cfg.WeChat.BotID,
+		"user_id":     cfg.WeChat.UserID,
+		"base_url":    cfg.WeChat.BaseURL,
+		jsonKeyState:  conn.State,
+		jsonLastError: conn.LastError,
 	})
 }
 

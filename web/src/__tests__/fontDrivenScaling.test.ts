@@ -443,7 +443,6 @@ describe('design px vs measured CSS px', () => {
     // threshold, so each must go through the conversion.
     const consumers = [
       // designToCss(...)
-      { file: 'src/components/stats/UsageStatsPanel.vue', pattern: /clientWidth < designToCss\(/ },
       // The floating-card sizing lives in the shared composable now (the code
       // link preview and the commit detail card both use it).
       { file: 'src/composables/useAnchoredCard.ts', pattern: /const minCardWidth = \(\) => designToCss\(/ },

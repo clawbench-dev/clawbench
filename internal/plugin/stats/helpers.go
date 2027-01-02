@@ -7,6 +7,9 @@ import (
 	"clawbench/internal/platform"
 )
 
+// detailKey is the JSON detail key identifying the rejected query parameter.
+const detailKey = "reason"
+
 // isGitRepo checks if the given path is inside a git repository.
 //
 // 与 handler/git.go 的同名函数一致：仓库浏览接口和统计接口必须对「这是不是

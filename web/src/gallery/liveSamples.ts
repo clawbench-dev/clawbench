@@ -80,5 +80,6 @@ export const LIVE_COMMON_COMPONENTS: string[] = [
   'UploadConflictDialog',
   'UploadProgressBar',
   'UsageMeterPopover',
+  'UsageProviderIcon',
   'WarningBanner',
 ]

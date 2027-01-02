@@ -28,6 +28,15 @@ const TAG = 'WideScreenLayout'
  * media-query evaluation (measured); it is divided out separately below.
  */
 export const WIDE_SCREEN_MIN_WIDTH = 760
+
+/**
+ * 顶部栏单独展示用量胶囊所需的最小宽度（设计像素）。
+ *
+ * 和双栏布局的 WIDE_SCREEN_MIN_WIDTH 分开判断：平板宽度可能不够并排两栏，
+ * 但顶部栏已经有空间放一个独立的用量胶囊。低于这个宽度才缩进移动端资源面板。
+ * 600 与顶部栏显示「项目 / 分支 / 文件」文字标签的断点一致。
+ */
+export const HEADER_USAGE_MIN_WIDTH = 600
 // The active left tab used to be persisted here under a single global key
 // ('clawbench-widescreen-left-tab'). That gave the tab no project dimension, so
 // switching to project B overwrote project A's tab and switching back restored
@@ -64,7 +73,14 @@ export function computeIsWideScreen(cssWidth: number, uiScale: number): boolean 
   return cssWidth / scale >= WIDE_SCREEN_MIN_WIDTH
 }
 
+/** Whether the header has room for the standalone usage capsule. */
+export function computeHasHeaderUsageSpace(cssWidth: number, uiScale: number): boolean {
+  const scale = Number.isFinite(uiScale) && uiScale > 0 ? uiScale : 1
+  return cssWidth / scale >= HEADER_USAGE_MIN_WIDTH
+}
+
 const isWideScreen = ref(false)
+const hasHeaderUsageSpace = ref(false)
 const leftTab = ref<DockTabId>('browse')
 const splitRatio = ref(DEFAULT_RATIO)
 export const PANE_LEFT = 'left' as const
@@ -124,7 +140,9 @@ function initWideScreen() {
   stopEpochWatch = watch(layoutEpoch, readLayoutState)
   if (typeof window !== 'undefined') {
     const recompute = () => {
-      isWideScreen.value = computeIsWideScreen(window.innerWidth, readAppliedUIScale())
+      const scale = readAppliedUIScale()
+      isWideScreen.value = computeIsWideScreen(window.innerWidth, scale)
+      hasHeaderUsageSpace.value = computeHasHeaderUsageSpace(window.innerWidth, scale)
     }
     recompute()
     // Remove any previously registered listeners (a prior init in this
@@ -163,7 +181,7 @@ function readLayoutState() {
 /** Returns the shared wide-screen state refs (initializes once). */
 export function useWideScreenLayout() {
   initWideScreen()
-  return { isWideScreen, leftTab, splitRatio, activePane, leftCollapsed, chatCollapsed }
+  return { isWideScreen, hasHeaderUsageSpace, leftTab, splitRatio, activePane, leftCollapsed, chatCollapsed }
 }
 
 /**
@@ -381,6 +399,7 @@ export function resetWideScreenState() {
   leftTab.value = 'browse'
   splitRatio.value = DEFAULT_RATIO
   isWideScreen.value = false
+  hasHeaderUsageSpace.value = false
   activePane.value = 'right'
   leftCollapsed.value = DEFAULT_LEFT_COLLAPSED
   chatCollapsed.value = false

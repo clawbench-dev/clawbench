@@ -111,6 +111,18 @@
     </div>
     </div><!-- /session-list-body -->
 
+    <!-- 「隐藏空会话」开着时：底部一条小横幅报出被隐藏的空会话数量，点一下取消隐藏。 -->
+    <button
+      v-if="sort.hideEmpty.value && hiddenEmptyCount > 0"
+      type="button"
+      class="session-hidden-empty-bar"
+      data-role="hidden-empty-bar"
+      @click="unhideEmptySessions"
+    >
+      <span>{{ t('session.hiddenEmptyBanner', { n: hiddenEmptyCount }) }}</span>
+      <span class="session-hidden-empty-action">{{ t('session.hiddenEmptyShow') }}</span>
+    </button>
+
     <SessionRowMenu :actions="rowActions" />
   </div>
 </template>
@@ -129,7 +141,7 @@ import { useListKeys } from '@/composables/useListKeys'
 import { useToast } from '@/composables/useToast'
 import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
 import { usePagedSessionList } from '@/composables/usePagedSessionList'
-import { useSessionSort } from '@/composables/useSessionSort'
+import { useSessionSort, setHideEmpty } from '@/composables/useSessionSort'
 import { useSessionIdentity, reconcileRunningSessions } from '@/composables/useSessionIdentity.ts'
 import { useGlobalEvents } from '@/composables/useGlobalEvents'
 import { hasQuoteDragData, readQuoteDragData } from '@/utils/quoteDrag'
@@ -194,6 +206,7 @@ const {
   loading: globalLoading,
   loadingMore: globalLoadingMore,
   hasMore: globalHasMore,
+  hiddenEmptyCount: globalHiddenEmptyCount,
   loadMore: loadMoreGlobalSessions,
 } = useCrossProjectSessions()
 // The global view's tag filter is part of the cross-project fetch key; the
@@ -467,6 +480,15 @@ function applyFetchedSessions(fetched) {
 }
 
 const sort = useSessionSort()
+// 「隐藏空会话」开着时服务端随列表返回被隐藏的数量；这里把两个范围的计数
+// 合到一个 computed，模板只认一个名字。
+const projectHiddenEmptyCount = ref(0)
+const hiddenEmptyCount = computed(() =>
+  props.globalScope ? globalHiddenEmptyCount.value : projectHiddenEmptyCount.value,
+)
+function unhideEmptySessions() {
+  setHideEmpty(false)
+}
 // Drag reordering only applies to the manual sort: in recent / created the
 // order comes from the server and a drop would snap back on the next reload.
 const manualOrderActive = computed(() => sort.mode.value === 'manual')
@@ -483,6 +505,8 @@ const pager = usePagedSessionList({
       : {}
     const data = await coalescedJson(`/api/ai/sessions${buildListQuery(extra)}`)
     if (typeof data.totalCount === 'number') store.state.sessionCount = data.totalCount
+    if (typeof data.hiddenEmptyCount === 'number') projectHiddenEmptyCount.value = data.hiddenEmptyCount
+    else if (!sort.hideEmpty.value) projectHiddenEmptyCount.value = 0
     return {
       rows: data.sessions || [],
       hasMore: !!data.hasMore,
@@ -981,6 +1005,30 @@ onUnmounted(() => {
   justify-content: center;
   padding: calc(10 * var(--dp));
   min-height: calc(20 * var(--dp));
+}
+/* 「隐藏空会话」开着时底部的小横幅：报出被隐藏的数量，点一下取消隐藏。 */
+.session-hidden-empty-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2, 4px);
+  padding: calc(6 * var(--dp)) calc(10 * var(--dp));
+  border: 0;
+  border-top: 1px solid var(--border-color, #dee2e6);
+  border-radius: 0;
+  background: var(--bg-secondary, #f5f5f5);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted, #8a93a3);
+  cursor: pointer;
+  text-align: center;
+}
+.session-hidden-empty-bar:hover {
+  color: var(--accent-color, #0066cc);
+}
+.session-hidden-empty-action {
+  color: var(--accent-color, #0066cc);
 }
 .session-load-more-text {
   font-size: var(--font-size-xs);

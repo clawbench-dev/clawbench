@@ -364,6 +364,8 @@
       :chat-running="identity.runningSessions.value.size > 0"
       @open-session-list="identity.openSessionTab()"
       @refresh="onWorkflowFooterRefresh"
+      @archive-session="() => manager.archiveCurrentSession((draftId) => inputBarRef.value?.deleteDraft(draftId))"
+      @destroy-session="() => manager.destroyCurrentSession((draftId) => inputBarRef.value?.deleteDraft(draftId))"
     />
 
     <!-- 只读壳的底部命令栏：整块面板最底部，照 WorkflowRunFooter 同一套布局。

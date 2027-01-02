@@ -21,6 +21,7 @@ import {
   installBrowserListeners,
   registerWebview,
   releaseBrowser,
+  restoreNetworkMode,
   useBrowserPanel,
   type WebviewElement,
 } from '@/composables/useBrowserPanel'
@@ -65,7 +66,7 @@ describe('claim / release', () => {
   it('claims with this device client id and marks the panel claimed', async () => {
     await claimBrowser()
     expect(apiPost).toHaveBeenCalledWith('/api/browser/claim', {
-      client_id: 'dev-1', label: '', platform: 'web',
+      client_id: 'dev-1', label: '', platform: 'web', mode: 'client',
     })
     expect(useBrowserPanel().claimed.value).toBe(true)
   })
@@ -84,7 +85,7 @@ describe('claim / release', () => {
     try {
       await claimBrowser()
       expect(apiPost).toHaveBeenCalledWith('/api/browser/claim', {
-        client_id: 'dev-1', label: 'xulongzhe-laptop', platform: 'electron',
+        client_id: 'dev-1', label: 'xulongzhe-laptop', platform: 'electron', mode: 'client',
       })
     } finally {
       if (prev === undefined) delete win.ClawBenchNative
@@ -770,6 +771,94 @@ describe('tab commands', () => {
     expect(sent.ok).toBe(true)
     expect(sent.text).toContain('新开了标签')
     expect(sent.text).toContain('tab-2')
+    delete (globalThis as unknown as { window: { ClawBenchNative?: unknown } }).window.ClawBenchNative
+  })
+})
+
+describe('network mode (server mode)', () => {
+  it('switches through the desktop bridge, remembers it, reports it and reloads', async () => {
+    const reload = vi.fn()
+    registerWebview(fakeWebview({ reload }))
+    const browserNetworkMode = vi.fn(async () => true)
+    ;(globalThis as unknown as { window: { ClawBenchNative?: unknown } }).window.ClawBenchNative = {
+      isNativeApp: () => true,
+      isDesktopApp: () => true,
+      browserNetworkMode,
+    }
+    await handleCommand({ id: 'm1', name: 'set_mode', args: { mode: 'server' } })
+    expect(browserNetworkMode).toHaveBeenCalledWith('server')
+    expect(useBrowserPanel().networkMode.value).toBe('server')
+    expect(localStorage.getItem('clawbench_browser_network_mode')).toBe('server')
+    expect(apiPost).toHaveBeenCalledWith('/api/browser/mode', { client_id: 'dev-1', mode: 'server' })
+    expect(reload).toHaveBeenCalled()
+    const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')![1] as { ok: boolean; text: string }
+    expect(sent.ok).toBe(true)
+    expect(sent.text).toContain('服务端模式')
+    delete (globalThis as unknown as { window: { ClawBenchNative?: unknown } }).window.ClawBenchNative
+  })
+
+  it('reports a clear failure when the client has no server mode (android / old shell)', async () => {
+    await handleCommand({ id: 'm2', name: 'set_mode', args: { mode: 'server' } })
+    const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')![1] as { ok: boolean; error: string }
+    expect(sent.ok).toBe(false)
+    expect(sent.error).toContain('桌面客户端')
+    expect(useBrowserPanel().networkMode.value).toBe('client')
+  })
+
+  it('rejects an unknown mode without touching the bridge', async () => {
+    const browserNetworkMode = vi.fn(async () => true)
+    ;(globalThis as unknown as { window: { ClawBenchNative?: unknown } }).window.ClawBenchNative = {
+      isNativeApp: () => true,
+      isDesktopApp: () => true,
+      browserNetworkMode,
+    }
+    await handleCommand({ id: 'm3', name: 'set_mode', args: { mode: 'sideways' } })
+    expect(browserNetworkMode).not.toHaveBeenCalled()
+    const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')![1] as { ok: boolean; error: string }
+    expect(sent.ok).toBe(false)
+    delete (globalThis as unknown as { window: { ClawBenchNative?: unknown } }).window.ClawBenchNative
+  })
+
+  it('keeps the mode when the bridge refuses the switch', async () => {
+    const browserNetworkMode = vi.fn(async () => false)
+    ;(globalThis as unknown as { window: { ClawBenchNative?: unknown } }).window.ClawBenchNative = {
+      isNativeApp: () => true,
+      isDesktopApp: () => true,
+      browserNetworkMode,
+    }
+    await handleCommand({ id: 'm4', name: 'set_mode', args: { mode: 'server' } })
+    expect(useBrowserPanel().networkMode.value).toBe('client')
+    const sent = apiPost.mock.calls.find((c) => c[0] === '/api/browser/result')![1] as { ok: boolean }
+    expect(sent.ok).toBe(false)
+    delete (globalThis as unknown as { window: { ClawBenchNative?: unknown } }).window.ClawBenchNative
+  })
+})
+
+describe('restoring the persisted network mode', () => {
+  it('re-applies server mode to the main process on mount', async () => {
+    const browserNetworkMode = vi.fn(async () => true)
+    ;(globalThis as unknown as { window: { ClawBenchNative?: unknown } }).window.ClawBenchNative = {
+      isNativeApp: () => true,
+      isDesktopApp: () => true,
+      browserNetworkMode,
+    }
+    localStorage.setItem('clawbench_browser_network_mode', 'server')
+    // 模拟一次「客户端重启」：主进程是客户端模式，但 localStorage 记着服务端模式。
+    await restoreNetworkMode()
+    expect(browserNetworkMode).toHaveBeenCalledWith('server')
+    delete (globalThis as unknown as { window: { ClawBenchNative?: unknown } }).window.ClawBenchNative
+  })
+
+  it('does nothing when the persisted mode is client', async () => {
+    const browserNetworkMode = vi.fn(async () => true)
+    ;(globalThis as unknown as { window: { ClawBenchNative?: unknown } }).window.ClawBenchNative = {
+      isNativeApp: () => true,
+      isDesktopApp: () => true,
+      browserNetworkMode,
+    }
+    localStorage.setItem('clawbench_browser_network_mode', 'client')
+    await restoreNetworkMode()
+    expect(browserNetworkMode).not.toHaveBeenCalled()
     delete (globalThis as unknown as { window: { ClawBenchNative?: unknown } }).window.ClawBenchNative
   })
 })

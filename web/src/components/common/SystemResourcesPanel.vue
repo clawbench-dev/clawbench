@@ -90,52 +90,47 @@
           <span class="resource-value">{{ formatRate(resources.network.download_rate) }}</span>
         </div>
       </div>
-      <!-- Usage meter, last. The header capsule is a desktop surface; on a
-           phone this panel is the only place the same numbers appear, so it
-           sits at the tail rather than competing with machine health.
-           The whole row is the entry point to the rule's settings: there is
-           nothing to interact with here beyond "why is it this number".
-
-           With no rule the row still renders, as a placeholder that says so.
-           Hiding it would leave a phone user with no discoverable path to the
-           feature at all. -->
+      <!-- Usage monitor entry, last. The header capsule is a desktop surface;
+           on a phone this panel is the only place the same numbers appear.
+           Like the capsule, it rotates through the enabled monitors. -->
       <button
-        v-if="showUsageMeter"
+        v-if="showUsageMonitor"
         type="button"
         class="resource-row usage-row"
-        :class="{ 'usage-row--placeholder': !meterStatus.enabled }"
-        :aria-label="meterStatus.enabled ? t('usageMeter.adjust') : t('usageMeter.setupHint')"
-        :title="meterStatus.enabled ? t('usageMeter.adjust') : t('usageMeter.setupHint')"
+        :class="{ 'usage-row--placeholder': !shownMonitor }"
+        :aria-label="shownMonitor ? t('usageMonitor.manage') : t('usageMonitor.setupHint')"
+        :title="shownMonitor ? t('usageMonitor.manage') : t('usageMonitor.setupHint')"
         data-action="usage-settings"
         @click="$emit('open-usage-settings')"
       >
         <span class="resource-header">
-          <Gauge :size="13" class="resource-icon" :class="`usage-icon is-${meterState}`" />
-          <!-- Placeholder: name the feature and what to do, not a label plus a
-               blank value. An empty value slot reads as "no data", which is a
-               different (and wrong) message from "not configured". -->
-          <template v-if="meterStatus.enabled">
-            <span class="resource-label">{{ t(metricLabelKey) }}</span>
-            <span class="resource-value" :class="`usage-value is-${meterState}`">
-              {{ meterUsed }}<span class="usage-quota"> / {{ hasQuota ? meterQuota : INFINITE }}</span>
+          <Gauge :size="13" class="resource-icon usage-icon" :class="`is-${monitorState}`" />
+          <Transition name="usage-flip" mode="out-in">
+            <span :key="shownMonitor?.id ?? 'none'" class="usage-face">
+              <template v-if="shownMonitor">
+                <span class="resource-label">{{ shownMonitor.name }}</span>
+                <span v-if="shownMonitor.snapshot" class="usage-badge" :class="`is-${monitorState}`">{{ monitorStatusText }}</span>
+              </template>
+              <span v-else class="resource-label">{{ t('usageMonitor.setupHint') }}</span>
             </span>
-          </template>
-          <span v-else class="resource-label">{{ t('usageMeter.setupHint') }}</span>
+          </Transition>
           <ChevronRight :size="12" class="usage-chevron" />
         </span>
-        <template v-if="meterStatus.enabled">
-          <!-- The bar only means something against a budget: without one it
-               would be an empty track claiming a measurement that does not
-               exist. Same rule as the desktop capsule. -->
-          <span v-if="hasQuota" class="progress-bar usage-bar">
-            <span class="usage-fill" :class="`is-${meterState}`" :style="{ width: fillPercent + '%' }"></span>
-            <span v-if="hasCycle" class="usage-mark" :style="{ left: expectedPercent + '%' }"></span>
+        <Transition name="usage-flip" mode="out-in">
+          <span v-if="shownMonitor && shownMonitor.snapshot" :key="shownMonitor.id" class="usage-windows">
+            <span
+              v-for="w in monitorWindows"
+              :key="w.kind"
+              class="usage-window-row"
+            >
+              <span class="usage-window-label">{{ w.label }}</span>
+              <span class="progress-bar usage-bar">
+                <span class="usage-fill" :class="`is-${w.state}`" :style="{ width: w.percent + '%' }"></span>
+              </span>
+              <span class="usage-window-val" :class="`is-${w.state}`">{{ w.text }}</span>
+            </span>
           </span>
-          <span class="usage-meta">
-            <span>{{ periodLabel }}</span>
-            <span class="usage-badge" :class="`is-${meterState}`">{{ meterBadge }}</span>
-          </span>
-        </template>
+        </Transition>
       </button>
     </template>
 
@@ -154,77 +149,65 @@
 <script setup>
 import { Cpu, Activity, MemoryStick, Database, HardDriveDownload, HardDriveUpload, CloudDownload, CloudUpload, Server, ArrowLeftRight, WifiOff, Gauge, ChevronRight } from 'lucide-vue-next'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useSystemResources } from '@/composables/useSystemResources'
-import { useUsageMeter } from '@/composables/useUsageMeter'
+import { useMonitorRotation, useUsageMonitors } from '@/composables/useUsageMonitors'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
-import { formatUsageMeterValue, usageMeterMetricLabelKey } from '@/utils/usageFormat'
+import { formatPercent, presentWindows, windowStatus, worstStatus } from '@/utils/usageMonitor'
 
 const { t } = useI18n()
 const { resources, startPolling, stopPolling } = useSystemResources()
-const { status: meterStatus, meterState, fillPercent, expectedPercent, hasData, hasQuota, hasCycle } = useUsageMeter()
-const { isWideScreen } = useWideScreenLayout()
+const {
+    enabledMonitors, selected: monitorSelected, loaded: monitorsLoaded, load: loadMonitors,
+} = useUsageMonitors()
+const { hasHeaderUsageSpace } = useWideScreenLayout()
+
+// Rotate through every enabled monitor, same 5 s cadence as the header capsule.
+// There is no hover to pause on a touch panel; the rotation just runs.
+const { current: rotatingMonitor } = useMonitorRotation(enabledMonitors)
+const shownMonitor = computed(() => rotatingMonitor.value ?? monitorSelected.value)
+
+onMounted(() => {
+    void loadMonitors()
+})
 
 const props = defineProps({
     showServerSwitch: { type: Boolean, default: false },
     wsStatus: { type: String, default: 'connected' },
 })
 
-// Wide screens have the header capsule, so repeating the meter here would show
-// the same numbers twice on one screen. Phones have no capsule (deliberately:
-// the header is a desktop surface), which is exactly why this row exists.
-//
-// Gated on `hasData` (the first fetch landed), not on `enabled`: with no rule
-// the row renders as a placeholder pointing at the settings page, and hiding it
-// would leave a phone user with no way to discover the feature.
-const showUsageMeter = computed(
-    () => !isWideScreen.value && hasData.value,
+// When the header has room for the standalone usage capsule, repeating the
+// monitor here would show the same numbers twice. Only the narrow layout (where
+// the header cannot fit it) keeps the monitor in this panel.
+const showUsageMonitor = computed(
+    () => !hasHeaderUsageSpace.value && monitorsLoaded.value,
 )
 
-const meterUsed = computed(() =>
-    formatUsageMeterValue(meterStatus.value.metric ?? 'cost', meterStatus.value.actual ?? 0, { compact: true }),
-)
-/** The row's word names what is counted, same rule as the header capsule. */
-const metricLabelKey = computed(() => usageMeterMetricLabelKey(meterStatus.value.metric))
-const meterQuota = computed(() =>
-    formatUsageMeterValue(meterStatus.value.metric ?? 'cost', meterStatus.value.quota ?? 0, { compact: true }),
-)
-
-/** An unset quota / period means infinite, not absent (same rule as the capsule). */
-const INFINITE = '\u221e'
-
-
-const meterBadge = computed(() => {
-    if (meterState.value === 'full') return t('usageMeter.badgeFull')
-    if (meterState.value === 'over') {
-        const expected = meterStatus.value.expected ?? 0
-        const actual = meterStatus.value.actual ?? 0
-        const pct = expected > 0 ? Math.round(((actual - expected) / expected) * 100) : 0
-        return t('usageMeter.badgeOver', { pct })
-    }
-    // Without a quota there is nothing to be within; without a cycle there is no
-    // "by now" to compare against. Either way the badge reports what it can see
-    // rather than asserting a budget the user never set.
-    if (!hasQuota.value) return t('usageMeter.badgeNoQuota')
-    if (!hasCycle.value) return t('usageMeter.badgeNoCycle')
-    return t('usageMeter.badgeOk')
+const monitorState = computed(() => {
+    const st = worstStatus(shownMonitor.value?.snapshot)
+    return st === 'exhausted' ? 'full' : st === 'warning' ? 'over' : st === 'ok' ? 'ok' : 'off'
 })
-
-/**
- * The window line. Same three shapes as the desktop popover: no cycle counts
- * against ∞ (it never rolls over), and no anchor at all means the whole ledger.
- */
-const periodLabel = computed(() => {
-    const start = meterStatus.value.cycleStart
-    if (!hasCycle.value) {
-        if (!start) return t('usageMeter.allTime')
-        return t('usageMeter.dayOfCycle', { day: meterStatus.value.dayInCycle, days: INFINITE })
-    }
-    return t('usageMeter.dayOfCycle', {
-        day: meterStatus.value.dayInCycle,
-        days: meterStatus.value.periodDays ?? 0,
+const monitorWindows = computed(() => {
+    return presentWindows(shownMonitor.value?.snapshot).map(({ kind, win }) => {
+        const st = windowStatus(win)
+        const state = st === 'exhausted' ? 'full' : st === 'warning' ? 'over' : (st === 'ok' || st === 'unlimited') ? 'ok' : 'off'
+        const label = kind === '5h' ? t('usageMonitor.window5h') : kind === 'week' ? t('usageMonitor.windowWeek') : t('usageMonitor.windowMonth')
+        const text = win.status === 'unlimited' ? '∞' : formatPercent(win.usedPercent)
+        return {
+            kind,
+            label,
+            percent: Math.min(100, Math.max(0, win.usedPercent ?? 0)),
+            state,
+            text,
+        }
     })
+})
+const monitorStatusText = computed(() => {
+    if (monitorState.value === 'full') return t('usageMonitor.statusExhausted')
+    if (monitorState.value === 'over') return t('usageMonitor.statusWarning')
+    if (monitorState.value === 'off') return t('usageMonitor.statusUnknown')
+    return t('usageMonitor.statusOk')
 })
 
 const wsDisconnected = computed(() => props.wsStatus === 'disconnected' || props.wsStatus === 'reconnecting')
@@ -485,6 +468,51 @@ defineExpose({ startPolling, stopPolling })
 .usage-fill.is-ok { background: var(--color-green); }
 .usage-fill.is-over { background: var(--color-orange); }
 .usage-fill.is-full { background: var(--color-red); }
+.usage-fill.is-off { background: var(--text-muted); opacity: .25; }
+
+.usage-window-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: calc(4 * var(--dp));
+  font-size: var(--font-size-2xs);
+  color: var(--text-secondary);
+}
+.usage-window-label {
+  flex: 0 0 auto;
+  min-width: calc(46 * var(--dp));
+  color: var(--text-muted);
+}
+.usage-window-row .usage-bar {
+  flex: 1;
+  margin-top: 0;
+}
+.usage-window-val {
+  flex: 0 0 auto;
+  min-width: calc(44 * var(--dp));
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+.usage-window-val.is-over { color: var(--color-orange); }
+.usage-window-val.is-full { color: var(--color-red); }
+.usage-window-val.is-off { color: var(--text-muted); }
+
+.usage-face { display: inline-flex; align-items: center; gap: var(--space-3); }
+.usage-windows { display: block; }
+
+/* Same flip-board swap as the header capsule. */
+.usage-flip-enter-active,
+.usage-flip-leave-active {
+  transition: transform var(--duration-slow) ease, opacity var(--duration-slow) ease;
+  backface-visibility: hidden;
+}
+.usage-flip-enter-from { transform: rotateX(-90deg); opacity: 0; }
+.usage-flip-leave-to { transform: rotateX(90deg); opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .usage-flip-enter-active,
+  .usage-flip-leave-active { transition: none; }
+}
 
 /* Baseline tick: outlined in the popover surface (--bg-secondary, see
    PopupMenu) so it stays visible where it crosses the filled portion. */
@@ -498,18 +526,10 @@ defineExpose({ startPolling, stopPolling })
   box-shadow: 0 0 0 1px var(--bg-secondary);
 }
 
-.usage-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-top: calc(2 * var(--dp));
-  font-size: var(--font-size-2xs);
-  color: var(--text-muted);
-}
 
 .usage-badge {
   flex-shrink: 0;
+  margin-left: auto;
   padding: 0 var(--space-2);
   border-radius: var(--radius-full);
   font-weight: var(--font-weight-medium);
