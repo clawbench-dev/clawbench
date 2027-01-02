@@ -584,13 +584,13 @@ describe('AcpSessionDrawer', () => {
       expect(JSON.parse(localStorage.getItem('clawbench_hidden_acp_sessions:agent-1') || '[]')).toEqual(['s2'])
 
       // Toggle showHidden to reveal it, then restore all
-      const actionBtns = wrapper.findAll('.acp-session-link-btn')
+      const actionBtns = wrapper.findAll('.acp-session-hidden-actions .link-btn')
       expect(actionBtns.length).toBeGreaterThanOrEqual(2)
       await actionBtns[0].trigger('click')
       await nextTick()
       expect(wrapper.findAll('.acp-session-item')).toHaveLength(2)
 
-      await wrapper.findAll('.acp-session-link-btn')[1].trigger('click')
+      await wrapper.findAll('.acp-session-hidden-actions .link-btn')[1].trigger('click')
       await nextTick()
       expect(localStorage.getItem('clawbench_hidden_acp_sessions:agent-1')).toBeNull()
       expect(wrapper.findAll('.acp-session-item')).toHaveLength(2)

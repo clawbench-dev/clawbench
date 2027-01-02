@@ -1349,7 +1349,7 @@ async function handleSendByMail() {
   const name = isDirView.value ? fileBaseName.value + '.zip' : fileBaseName.value
   const res = await sendPathsByMail([path], name)
   if (res.outcome === 'no-mailbox') {
-    toast.show(t('file.toast.mailNotConfigured'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('file.toast.mailNotConfigured'), { type: 'warning', duration: 3000 })
   } else if (res.outcome === 'failed') {
     toast.show(res.error || t('file.toast.mailSendFailed'), { icon: 'error', type: 'error', duration: 3000 })
   }
@@ -1426,7 +1426,7 @@ async function handleSetAsBackground() {
     await setWallpaperFromPath(filePath, setLocalConfig)
     toast.show(t('settings.items.wallpaperSetOk'), { icon: 'image', type: 'success', duration: 2500 })
   } catch {
-    toast.show(t('settings.items.wallpaperUploadFailed'), { icon: 'warning', type: 'error', duration: 4000 })
+    toast.show(t('settings.items.wallpaperUploadFailed'), { type: 'warning', duration: 4000 })
   }
 }
 

@@ -4,13 +4,12 @@
   <div class="wf-node" :class="[`is-${status || 'idle'}`, { 'is-selected': selected, 'has-error': hasError, 'wf-running-surface': status === 'running', 'wf-waiting-surface': isWaiting }]">
     <i v-if="status === 'running'" class="wf-running-sheen" aria-hidden="true"></i>
     <div class="wf-node-head">
-      <Bot class="wf-node-icon" :size="13" />
       <span class="wf-node-name">{{ data.name || t('workflow.node.untitled') }}</span>
       <span v-if="hasError" class="wf-node-error" :title="errorMessage">!</span>
     </div>
     <div class="wf-node-meta">
       <span class="wf-node-agent">
-        <AgentIcon v-if="data.agentId" :backend="backendOf(data.agentId)" :name="agentNameOf(data.agentId)" :avatar="avatarOf(data.agentId)" size="sm" />
+        <AgentIcon v-if="data.agentId" class="wf-node-agent-icon" :backend="backendOf(data.agentId)" :name="agentNameOf(data.agentId)" :avatar="avatarOf(data.agentId)" size="sm" />
         <span class="wf-node-agent-name">{{ data.agentId ? agentNameOf(data.agentId) : t('workflow.node.noAgent') }}</span>
       </span>
       <span v-if="status && status !== 'pending'" class="wf-node-status" :data-tone="runStatusTone(status)">
@@ -45,7 +44,7 @@ import { useI18n } from 'vue-i18n'
 import { Handle, Position } from '@vue-flow/core'
 import '@/assets/workflow-running.css'
 import '@/assets/workflow-status.css'
-import { Bot, CheckCircle2, CircleMinus } from 'lucide-vue-next'
+import { CheckCircle2, CircleMinus } from 'lucide-vue-next'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import { useAgents } from '@/composables/useAgents'
 import { runStatusKey, runStatusTone } from './api'
@@ -125,17 +124,13 @@ function avatarOf(id: string) {
   min-width: 0;
 }
 
-.wf-node-icon {
-  flex: none;
-  color: var(--text-muted);
-}
-
 .wf-node-name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
 }
 
@@ -166,12 +161,21 @@ function avatarOf(id: string) {
   align-items: center;
   gap: 4px;
   min-width: 0;
+  font-size: var(--font-size-2xs);
+}
+
+.wf-node-agent .wf-node-agent-icon {
+  /* 专家图标与专家名同字号（1em），整行比节点名小一档。
+     选择器写成两级，压过 AgentIcon 自己的 .agent-icon--sm 尺寸档。 */
+  --ai-size: 1em;
+  flex: none;
 }
 
 .wf-node-agent-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--text-hint);
 }
 
 .wf-node-status {
@@ -198,9 +202,22 @@ function avatarOf(id: string) {
 }
 
 .wf-handle {
-  width: calc(9 * var(--dp));
-  height: calc(9 * var(--dp));
+  /* 视觉上缩小淡化，但用透明伪元素把可点范围撑回原来 9dp，触发灵敏度不变 */
+  width: calc(6 * var(--dp));
+  height: calc(6 * var(--dp));
   background: var(--bg-secondary);
-  border: 2px solid var(--accent-color);
+  border: 1px solid var(--text-muted);
+  opacity: 0.6;
+  transition: opacity 0.15s;
+}
+
+.wf-handle::before {
+  content: '';
+  position: absolute;
+  inset: calc(-1.5 * var(--dp));
+}
+
+.wf-handle:hover {
+  opacity: 1;
 }
 </style>

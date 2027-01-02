@@ -47,7 +47,6 @@ export interface WorkflowEdge {
   from: string
   to: string
   condition: WorkflowCondition
-  default?: boolean
   label?: string
   /** 回边的循环上限（次）。缺省 = 跟随流程默认（WorkflowGraph.defaultMaxLoops → 3）。 */
   maxLoops?: number
@@ -81,7 +80,6 @@ export interface WorkflowGraphSettings {
 // ───────────────────────────── 运行 ─────────────────────────────
 
 export type RunStatus =
-  | 'pending'
   | 'running'
   | 'paused'
   | 'succeeded'
@@ -202,11 +200,15 @@ export interface WorkflowSummary {
   agents: string[]
   preview?: { nodes: WorkflowPreviewNode[]; edges: WorkflowPreviewEdge[] }
   lastRun?: WorkflowLastRun
+  /** 流程里有没有节点用到 {{input}}：点「运行」时据此决定要不要弹初始输入框。 */
+  usesInput?: boolean
   /** 非空表示来自托管应用（只读，卸载应用时收回）。 */
   sourceApp?: string
   sourceKey?: string
   /** 作用域：project（项目，只属于当前项目，默认）或 global（所有项目可见）。 */
   scope: WorkflowScope
+  /** 「还不能运行」的完整清单（结构 + 配置 + 变量引用）；空 = 能跑。 */
+  issues?: CheckIssue[]
   updatedAt: string
 }
 
@@ -220,8 +222,8 @@ export interface CheckIssue {
   nodeId?: string
   edgeId?: string
   message: string
-  /** `structure`（保存时拦）/ `config`（运行前拦）/ `hint`（只是提醒，不拦）。 */
-  kind?: 'structure' | 'config' | 'hint'
+  /** `structure`（保存时拦）/ `config`（运行前拦）。 */
+  kind?: 'structure' | 'config'
 }
 
 /** 快照下面挂的一条运行（快照列表里展开后看到的行）。 */
@@ -279,9 +281,11 @@ function summarize(detail: Record<string, unknown>): WorkflowSummary {
       : [...new Set(graphNodes.filter((n) => n.type === 'agent' && n.agentId).map((n) => n.agentId as string))],
     preview: (detail.preview as WorkflowSummary['preview']) ?? previewFromGraph(graph),
     lastRun: (detail.lastRun as WorkflowLastRun) ?? undefined,
+    usesInput: detail.usesInput === true,
     sourceApp: typeof detail.sourceApp === 'string' && detail.sourceApp ? detail.sourceApp : undefined,
     sourceKey: typeof detail.sourceKey === 'string' && detail.sourceKey ? detail.sourceKey : undefined,
     scope: detail.scope === 'global' ? 'global' : 'project',
+    issues: Array.isArray(detail.issues) ? (detail.issues as CheckIssue[]) : [],
     updatedAt: String(detail.updatedAt ?? ''),
   }
 }
@@ -320,8 +324,10 @@ export async function createWorkflow(input: CreateWorkflowInput): Promise<Workfl
   return getWorkflow(String(detail.id))
 }
 
-export async function saveWorkflow(id: string, input: { name?: string; description?: string; graph: WorkflowGraph; scope?: WorkflowScope }): Promise<void> {
-  await apiPut(`/api/workflows/${encodeURIComponent(id)}`, input)
+export async function saveWorkflow(id: string, input: { name?: string; description?: string; graph: WorkflowGraph; scope?: WorkflowScope }): Promise<WorkflowDetail> {
+  const detail = await apiPut<Record<string, unknown>>(`/api/workflows/${encodeURIComponent(id)}`, input)
+  const graph = (detail?.graph ?? input.graph) as WorkflowGraph
+  return { ...summarize(detail ?? {}), id, graph }
 }
 
 /** 只改作用域（项目 / 全局）：后端 PATCH 只动传了的字段，不用带图。 */
@@ -366,9 +372,14 @@ export async function layoutWorkflow(id: string, graph: WorkflowGraph): Promise<
   return data?.positions ?? {}
 }
 
-/** 「检查」：结构 + 配置缺失。服务端 shape 为 `{ issues: [...], runnable }`。 */
-export async function checkWorkflow(id: string): Promise<CheckIssue[]> {
-  const data = await apiGet(`/api/workflows/${encodeURIComponent(id)}/check`)
+/**
+ * 「检查」：结构 + 配置缺失 + 变量引用，规则只有服务端一份（checkWorkflow）。
+ * 不带 graph 查库里保存的图（GET）；带 graph 查这张还没保存的图（POST，
+ * 画布上有未保存修改时用）。服务端 shape 为 `{ issues: [...], runnable }`。
+ */
+export async function checkWorkflow(id: string, graph?: WorkflowGraph): Promise<CheckIssue[]> {
+  const path = `/api/workflows/${encodeURIComponent(id)}/check`
+  const data = graph ? await apiPost(path, { graph }) : await apiGet(path)
   const obj = data as Record<string, unknown>
   if (Array.isArray(obj.issues)) return obj.issues as CheckIssue[]
   return []
@@ -461,11 +472,6 @@ export async function chatWithNode(
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(nodeId)}/chat`, body)
 }
 
-/** 给一条还停在「待开始」的手动运行填初始输入并开始跑（空串 = 不填，直接开始）。 */
-export async function startPendingRun(runId: string, input = ''): Promise<void> {
-  await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/start`, { input })
-}
-
 export async function resumeRun(runId: string): Promise<void> {
   await apiPost(`/api/workflow-runs/${encodeURIComponent(runId)}/resume`, {})
 }
@@ -554,7 +560,7 @@ export function runStatusTone(status: RunStatus | NodeStatus | string): 'running
 }
 
 export function isActiveRun(status: RunStatus | string): boolean {
-  return status === 'pending' || status === 'running' || status === 'paused'
+  return status === 'running' || status === 'paused'
 }
 
 

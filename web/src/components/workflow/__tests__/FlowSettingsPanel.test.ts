@@ -72,6 +72,17 @@ describe('FlowSettingsPanel', () => {
     wrapper.unmount()
   })
 
+  it('hides the scope row in snapshot mode (the snapshot carries no scope)', () => {
+    const settings = reactive<WorkflowGraphSettings>({})
+    const withScope = mount(FlowSettingsPanel, { props: { settings, readonly: true, scope: 'project' } })
+    expect(withScope.find('[data-role="workflow-scope-toggle"]').exists()).toBe(true)
+    const hidden = mount(FlowSettingsPanel, { props: { settings, readonly: true, scope: 'project', hideScope: true } })
+    expect(hidden.find('[data-role="workflow-scope-toggle"]').exists()).toBe(false)
+    // 其余配置项照旧显示（只读）
+    expect(hidden.findAll('input[type="number"]').length).toBe(4)
+    expect((hidden.find('input[type="number"]').element as HTMLInputElement).disabled).toBe(true)
+  })
+
   it('shows the saved values and toggles auto-approve', async () => {
     const { wrapper, settings } = mountPanel({ autoApprove: true, concurrency: 5 })
     expect((wrapper.findAll('input[type="number"]')[1].element as HTMLInputElement).value).toBe('5')

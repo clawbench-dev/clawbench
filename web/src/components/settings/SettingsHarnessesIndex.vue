@@ -270,7 +270,7 @@ async function saveEnvField(key: string, value: unknown) {
   try {
     await setServerValue(key, value)
   } catch {
-    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
   }
 }
 const {
@@ -329,7 +329,7 @@ async function handleAdd() {
       return
     }
     addOpen.value = false
-    toast.show(t('settings.items.harnessAddFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.items.harnessAddFailed'), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -395,7 +395,7 @@ async function handleRescan() {
       toast.show(t('settings.items.agentRescanSuccess'), { icon: 'success', type: 'success', duration: 3000 })
     }
   } catch {
-    toast.show(t('settings.items.agentRescanFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.items.agentRescanFailed'), { type: 'warning', duration: 3000 })
   } finally {
     rescanning.value = false
   }

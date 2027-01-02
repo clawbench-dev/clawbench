@@ -16,16 +16,30 @@ import { FilePenLine } from 'lucide-vue-next'
 import { localizedToolName } from '@/utils/toolNames.ts'
 
 /**
+ * The replacements of one call, in order. A call carries either one flat
+ * old_string/new_string pair or a list under `edits`; backends that send a list
+ * may ALSO copy its first entry to the top level, so the list wins.
+ */
+function editHunks(input: ToolInput): Array<{ oldStr: string; newStr: string }> {
+  const edits = Array.isArray(input.edits)
+    ? (input.edits as unknown[]).filter((e): e is Record<string, unknown> => !!e && typeof e === 'object')
+    : []
+  const hunks = edits
+    .map((e) => ({ oldStr: str(e.old_string), newStr: str(e.new_string) }))
+    .filter((h) => h.oldStr || h.newStr)
+  return hunks.length > 0 ? hunks : [{ oldStr: str(input.old_string), newStr: str(input.new_string) }]
+}
+
+/**
  * Render Edit tool input as a diff view.
- * Shows old_string lines in red, new_string lines in green.
+ * Shows old_string lines in red, new_string lines in green; several
+ * replacements are separated by a rule.
  * No line numbers, no +/- prefix — color-only distinction.
  * File path is clickable to open the file.
  * Includes content header with copy + wrap toggle.
  */
 function renderEditDiff(input: ToolInput): string {
   const filePath = inputPath(input)
-  const oldStr = str(input.old_string)
-  const newStr = str(input.new_string)
   const replaceAll = input.replace_all
 
   // Resolve file path for click-to-open
@@ -52,21 +66,23 @@ function renderEditDiff(input: ToolInput): string {
   // content, not references — annotating them would chip the code itself.
   let body = `<div class="edit-diff-scroll" ${ANNOTATION_SKIP_ATTR}><div class="edit-diff-body">`
 
-  // Old lines (red)
-  if (oldStr) {
-    const oldLines = oldStr.split('\n')
-    for (const line of oldLines) {
-      body += `<div class="edit-diff-del">${highlightLine(line, lang)}</div>`
-    }
-  }
+  editHunks(input).forEach(({ oldStr, newStr }, i) => {
+    if (i > 0) body += '<hr class="edit-diff-sep">'
 
-  // New lines (green)
-  if (newStr) {
-    const newLines = newStr.split('\n')
-    for (const line of newLines) {
-      body += `<div class="edit-diff-add">${highlightLine(line, lang)}</div>`
+    // Old lines (red)
+    if (oldStr) {
+      for (const line of oldStr.split('\n')) {
+        body += `<div class="edit-diff-del">${highlightLine(line, lang)}</div>`
+      }
     }
-  }
+
+    // New lines (green)
+    if (newStr) {
+      for (const line of newStr.split('\n')) {
+        body += `<div class="edit-diff-add">${highlightLine(line, lang)}</div>`
+      }
+    }
+  })
 
   body += '</div></div>'
 

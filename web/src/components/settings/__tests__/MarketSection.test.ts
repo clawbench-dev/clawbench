@@ -32,6 +32,9 @@ vi.mock('@/utils/appLog', () => ({
   appLog: { d: vi.fn(), i: vi.fn(), w: vi.fn(), e: vi.fn() },
 }))
 
+const mockToastShow = vi.fn()
+vi.mock('@/composables/useToast', () => ({ useToast: () => ({ show: (...a: unknown[]) => mockToastShow(...a) }) }))
+
 import MarketSection from '@/components/settings/MarketSection.vue'
 import { resetMarketsCache } from '@/composables/useMarkets'
 
@@ -42,10 +45,6 @@ const i18n = createI18n({
     zh: {
       settings: {
         items: {
-          marketSourceLabel: '市场源',
-          marketSourceNone: '还没有接市场',
-          marketAddSource: '添加市场',
-          marketAddAppSource: '添加应用市场',
           marketCheckUpdates: '检查更新',
           marketCheckUpdatesHint: '检查更新',
           marketChecking: '检查中…',
@@ -53,7 +52,6 @@ const i18n = createI18n({
           marketUpdatesAvailable: '{count} 个可更新',
           marketUpToDate: '都是最新版本',
           marketOpen: '从市场添加',
-          marketSourceOff: '已停用',
         },
       },
     },
@@ -97,13 +95,39 @@ describe('MarketSection', () => {
 
     await wrapper.find('[data-market-open]').trigger('click')
     expect(wrapper.find('.sheet-stub').attributes('data-open')).toBe('true')
-    expect(wrapper.find('.sheet-stub').attributes('data-view')).toBe('browse')
   })
 
-  it('opens straight on the source manager when the bar asks to manage', async () => {
+  it('puts the door and the update check in one footer row, with no source strip above', async () => {
     const wrapper = mountSection()
-    await wrapper.find('[data-market-add]').trigger('click')
-    expect(wrapper.find('.sheet-stub').attributes('data-view')).toBe('sources')
+    expect(wrapper.find('[data-market-check-updates]').exists()).toBe(true)
+    expect(wrapper.findAll('.market-section__actions [data-market-open]')).toHaveLength(1)
+    expect(wrapper.find('[data-market-add]').exists()).toBe(false)
+    // 市场源条已整体删除：源的管理在「从市场添加」弹层里。
+    expect(wrapper.find('.market-source-bar').exists()).toBe(false)
+    expect(wrapper.find('[data-market-check-updates]').element.closest('.market-section__actions')).toBeTruthy()
+  })
+
+  it('reports the update result as a toast, never inline beside the button', async () => {
+    const wrapper = mountSection()
+
+    mockCheckUpdates.mockResolvedValue([
+      { kind: 'mcp', local_key: 'github', name: 'github', source_id: 's', item_id: 'a', current_version: '1', latest_version: '2' },
+    ])
+    await wrapper.find('[data-market-check-updates]').trigger('click')
+    await flushPromises()
+    expect(mockToastShow).toHaveBeenLastCalledWith('1 个可更新', expect.objectContaining({ type: 'info' }))
+    expect(wrapper.find('[data-market-update-count]').exists()).toBe(false)
+
+    mockCheckUpdates.mockResolvedValue([])
+    await wrapper.find('[data-market-check-updates]').trigger('click')
+    await flushPromises()
+    expect(mockToastShow).toHaveBeenLastCalledWith('都是最新版本', expect.objectContaining({ type: 'success' }))
+
+    mockCheckUpdates.mockRejectedValueOnce(new Error('source timeout'))
+    await wrapper.find('[data-market-check-updates]').trigger('click')
+    await flushPromises()
+    expect(mockToastShow).toHaveBeenLastCalledWith('检查更新失败', expect.objectContaining({ type: 'error' }))
+    expect(wrapper.find('.market-section__error').exists()).toBe(false)
   })
 
   it('reports only the flagged entries of its own kind', async () => {

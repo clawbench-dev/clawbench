@@ -140,9 +140,6 @@ type RunState struct {
 	ActiveSec int `json:"activeSec,omitempty"`
 	// ActiveStartedAt 是当前这段 active 计时的起点（结算后刷新）。
 	ActiveStartedAt string `json:"activeStartedAt,omitempty"`
-	// InputEmitted 表示运行输入那条用户消息已经写过（放行 / 打回后重进调度
-	// 不能再写一遍）。
-	InputEmitted bool `json:"inputEmitted,omitempty"`
 	// Manual 是待拼进下一轮提示词的人工补充（用户的回答 / 接着聊的内容），按节点 id 存。
 	// 从 Run 的内存字段挪进来：不落库的话服务一重启就丢。
 	Manual map[string]string `json:"manual,omitempty"`
@@ -244,6 +241,15 @@ func getWorkflow(id string) (*Workflow, error) {
 	return scanWorkflow(row)
 }
 
+// GetWorkflowName 供确认弹窗描述用（cmd/server 注入给 confirm.SetWorkflowNameLookup）。
+func GetWorkflowName(id string) (string, bool) {
+	wf, err := getWorkflow(id)
+	if err != nil || wf == nil || wf.Name == "" {
+		return "", false
+	}
+	return wf.Name, true
+}
+
 // listWorkflows 按项目列流程，最近更新的在前。
 //
 // 全局流程（project_id = 0，含应用自带的工作流）每个项目都列出来。
@@ -327,7 +333,7 @@ func insertRun(r *Run) error {
 		return err
 	}
 	// 新运行一建出来就广播：列表里那条运行行立刻能拿到状态/轮次/节点，
-	// 不用等别的刷新（pending 运行也有一条记录，别让列表空着）。
+	// 不用等别的刷新。
 	broadcastRunUpdate(r.ID)
 	return nil
 }
@@ -567,7 +573,7 @@ func setRunStatusIf(runID string, from []RunStatus, to RunStatus, extra runUpdat
 func activeRunsForTask(triggerRef string) (int, error) {
 	var n int
 	err := readDB().QueryRow(
-		`SELECT COUNT(*) FROM workflow_runs WHERE trigger_ref = ? AND status IN ('pending','running','paused')`,
+		`SELECT COUNT(*) FROM workflow_runs WHERE trigger_ref = ? AND status IN ('running','paused')`,
 		triggerRef,
 	).Scan(&n)
 	return n, err
@@ -575,41 +581,52 @@ func activeRunsForTask(triggerRef string) (int, error) {
 
 // markRunningRunsPaused 在启动时把 running 的运行标 paused（wait_reason = restart）。
 //
-// 规格 9.6：进程重启时还在 running 的运行与节点都标 paused，不自动续跑；
-// 已经 paused 的节点原样留着（原因不能丢——原来那条 UPDATE 没有状态条件，
-// 会把所有运行的节点行都改掉，包括正等用户处理的 paused 节点）。
+// 规格 9.6：进程重启时还在 running 的运行与节点都标 paused；已经 paused 的
+// 节点原样留着（原因不能丢）。运行与节点写的暂停类型是「服务重启中断」
+// （wait_reason = restart / 节点原因 restart）——这就是「被这次重启打断」的
+// 信号：只有重启那一刻还在 running 的才会是它，手动暂停（manual）、等用户
+// 处理（node）、已取消（cancelled）的运行都不碰。启动后由 StartRestartResume
+// 挑出 wait_reason = restart 的运行自动续跑（受 chat.auto_continue_enabled
+// 开关管）。
+//
+// 有一条分支例外：**有节点原本就停在等用户处理**的运行（部分暂停，status 仍是
+// running）不写 restart——那是等人，不是被打断，wait_reason 记成 node，重启
+// 后等用户自己点「继续」。
 //
 // 账本的 NodeStatuses 也要同步改成 paused：不然重启后点「继续」，账本里节点
 // 还写着 running，就绪判定（只认 pending）找不到任何就绪节点，整条运行会被
 // 判成「调度卡住：没有任何节点可以推进」。
 func markRunningRunsPaused() (int64, error) { //nolint:gocyclo // 查询 + 逐行扫描 + 批量更新
-	rows, err := readDB().Query(`SELECT id FROM workflow_runs WHERE status = 'running'`)
+	ids, err := runningRunIDs()
 	if err != nil {
 		return 0, err
-	}
-	var ids []string
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var id string
-		if serr := rows.Scan(&id); serr != nil {
-			return 0, serr
-		}
-		ids = append(ids, id)
-	}
-	if rerr := rows.Err(); rerr != nil {
-		return 0, rerr
 	}
 	if len(ids) == 0 {
 		return 0, nil
 	}
 
+	// 有节点在等用户处理的运行单独记成 node（等人，不是被打断）。
+	waiting := map[string]bool{}
+	for _, id := range ids {
+		if runHasWaitingNode(id) {
+			waiting[id] = true
+		}
+	}
+	restartIDs := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if !waiting[id] {
+			restartIDs = append(restartIDs, id)
+		}
+	}
+	ts := now()
 	args := make([]any, 0, len(ids)+2)
-	args = append(args, WaitReasonRestart, now())
+	args = append(args, ts)
 	for _, id := range ids {
 		args = append(args, id)
 	}
+	// 先统一落 paused，再按有没有等用户处理的节点分别写 wait_reason。
 	res, err := writeExec(
-		`UPDATE workflow_runs SET status = 'paused', wait_reason = ?, error = '', updated_at = ? WHERE status = 'running' AND id IN (`+placeholders(len(ids))+`)`,
+		`UPDATE workflow_runs SET status = 'paused', error = '', updated_at = ? WHERE status = 'running' AND id IN (`+placeholders(len(ids))+`)`,
 		args...,
 	)
 	if err != nil {
@@ -622,20 +639,45 @@ func markRunningRunsPaused() (int64, error) { //nolint:gocyclo // 查询 + 逐�
 	if n == 0 {
 		return 0, nil
 	}
-	// 被中断的运行里还在跑的节点记录标 paused（按 run_id 收口）；已经 paused
-	// 的节点不动（原因保留）。
+	if len(restartIDs) > 0 {
+		if werr := setRunWaitReason(WaitReasonRestart, restartIDs); werr != nil {
+			return n, werr
+		}
+	}
+	if len(waiting) > 0 {
+		waitingIDs := make([]string, 0, len(waiting))
+		for id := range waiting {
+			waitingIDs = append(waitingIDs, id)
+		}
+		if werr := setRunWaitReason(WaitReasonNode, waitingIDs); werr != nil {
+			return n, werr
+		}
+	}
+	if err := pauseRunningRunNodes(ids, ts); err != nil {
+		return n, err
+	}
+	syncPausedLedger(ids)
+	return n, nil
+}
+
+// pauseRunningRunNodes 把被中断的运行里还在跑的节点记录标 paused（按 run_id
+// 收口）；已经 paused 的节点不动（原因保留）。
+func pauseRunningRunNodes(ids []string, ts string) error {
 	nodeArgs := make([]any, 0, len(ids)+1)
-	nodeArgs = append(nodeArgs, now())
+	nodeArgs = append(nodeArgs, ts)
 	for _, id := range ids {
 		nodeArgs = append(nodeArgs, id)
 	}
-	if _, err := writeExec(
+	_, err := writeExec(
 		`UPDATE workflow_run_nodes SET status = 'paused', error = ?, finished_at = ? WHERE status = 'running' AND run_id IN (`+placeholders(len(ids))+`)`,
 		append([]any{reasonRestart}, nodeArgs...)...,
-	); err != nil {
-		return n, err
-	}
-	// 账本同步：把 running 改成 paused（「继续」时按 paused 口径回 pending 重跑）。
+	)
+	return err
+}
+
+// syncPausedLedger 把账本里 running 的节点改成 paused（「继续」时按 paused 口径
+// 回 pending 重跑）。
+func syncPausedLedger(ids []string) {
 	for _, id := range ids {
 		run, rerr := getRun(id)
 		if rerr != nil || run == nil {
@@ -655,7 +697,54 @@ func markRunningRunsPaused() (int64, error) { //nolint:gocyclo // 查询 + 逐�
 			slog.Warn("workflow: persist paused state failed", "run", id, "err", uerr)
 		}
 	}
-	return n, nil
+}
+
+// runningRunIDs 列出所有 status = running 的运行 id。
+func runningRunIDs() ([]string, error) {
+	rows, err := readDB().Query(`SELECT id FROM workflow_runs WHERE status = 'running'`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if serr := rows.Scan(&id); serr != nil {
+			return nil, serr
+		}
+		ids = append(ids, id)
+	}
+	if rerr := rows.Err(); rerr != nil {
+		return nil, rerr
+	}
+	return ids, nil
+}
+
+// runHasWaitingNode 报告这条运行里有没有节点本来就停在等用户处理（部分暂停）。
+func runHasWaitingNode(id string) bool {
+	run, err := getRun(id)
+	if err != nil || run == nil {
+		return false
+	}
+	for _, st := range run.State.NodeStatuses {
+		if st == NodePaused {
+			return true
+		}
+	}
+	return false
+}
+
+// setRunWaitReason 给一批运行写同一个 wait_reason。
+func setRunWaitReason(reason string, ids []string) error {
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, reason)
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	_, err := writeExec(
+		`UPDATE workflow_runs SET wait_reason = ? WHERE id IN (`+placeholders(len(ids))+`)`, args...,
+	)
+	return err
 }
 
 func scanRun(s sqlScanner) (*Run, error) {
@@ -1001,7 +1090,7 @@ func resetRunningNodesPending(runID string) {
 // activeRunIDsForWorkflow 返回某流程所有未结束的运行 id（删除流程前取消）。
 func activeRunIDsForWorkflow(workflowID string) ([]string, error) {
 	rows, err := readDB().Query(
-		`SELECT id FROM workflow_runs WHERE workflow_id = ? AND status IN ('pending','running','paused')`,
+		`SELECT id FROM workflow_runs WHERE workflow_id = ? AND status IN ('running','paused')`,
 		workflowID,
 	)
 	if err != nil {
@@ -1022,7 +1111,7 @@ func activeRunIDsForWorkflow(workflowID string) ([]string, error) {
 // activeRunIDsForSession 返回某条运行会话对应的未结束运行 id（会话归档/删除时取消）。
 func activeRunIDsForSession(sessionID string) ([]string, error) {
 	rows, err := readDB().Query(
-		`SELECT id FROM workflow_runs WHERE session_id = ? AND status IN ('pending','running','paused')`,
+		`SELECT id FROM workflow_runs WHERE session_id = ? AND status IN ('running','paused')`,
 		sessionID,
 	)
 	if err != nil {

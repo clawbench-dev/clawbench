@@ -124,6 +124,24 @@ func TestMainWiring_ClientDisconnectReleasesBrowserClaim(t *testing.T) {
 		"a client's WebSocket going away must release its browser claim, or the claim outlives the page that made it")
 }
 
+// TestMainWiring_ShutdownFlagBeforeSessionCancel pins the ordering that makes
+// workflow restart-resume work on a graceful restart: MarkShuttingDown has to
+// land BEFORE CancelAllRunning / CancelAllSessions, because the workflow engine
+// reads IsShuttingDown to tell a restart interrupt (paused · wait_reason=restart,
+// resumable on boot) from a user cancel (cancelled, never resumed). And the
+// startup worker must be wired next to the other two restart-resume calls.
+func TestMainWiring_ShutdownFlagBeforeSessionCancel(t *testing.T) {
+	code := mainGoSource(t)
+
+	flagAt := callOffset(t, code, "service.MarkShuttingDown()")
+	cancelAt := callOffset(t, code, "service.CancelAllSessions()")
+	assert.Less(t, flagAt, cancelAt,
+		"service.MarkShuttingDown() must run BEFORE CancelAllSessions — the workflow engine reads it to tell a restart pause from a user cancel")
+	startAt := callOffset(t, code, "plugworkflow.StartRestartResume()")
+	assert.Greater(t, startAt, cancelAt,
+		"workflow restart-resume must run on the startup path (after the listener is up), not in the shutdown branch")
+}
+
 // mainFuncBody returns the text of func main() only, so guards can assert about
 // the startup path without matching the same constructs in helper functions.
 func mainFuncBody(t *testing.T, code string) string {

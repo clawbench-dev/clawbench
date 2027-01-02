@@ -790,7 +790,7 @@ func skillVisibleToAgent(s Skill, agent *model.Agent) bool {
 //  1. 显式勾上（SkillAllow 里有它）→ 勾；
 //  2. 显式取消（SkillUnpicked 里有它）→ 不勾；
 //  3. 两边都没写 → 按来源：
-//     · ClawBench 自带（自我提升托管、出厂自带）、应用自带、你主动加的
+//     · 自我提升维护的技能、系统内置（出厂自带）、应用自带、你主动加的
 //     （用户目录 / Git 仓库 / 市场安装）→ 勾；
 //     · 扫描发现的（别的专家目录、项目工作树）→ 不勾。
 //
@@ -827,10 +827,10 @@ func skillPicked(s Skill, allow map[string]bool, agent *model.Agent) bool {
 func skillDefaultPicked(s Skill) bool {
 	switch {
 	case s.Source.Managed:
-		// 自我提升托管的技能：用户走审批流程留下的长期规则，默认勾上。
+		// 自我提升维护的技能：用户走审批流程留下的长期规则，默认勾上。
 		return true
 	case s.Source.Kind == SourceShipped:
-		// 出厂自带（ClawBench 自己带的内容）。
+		// 系统内置（随 ClawBench 二进制发布的内容）。
 		return true
 	case s.Source.Kind == SourceApp:
 		// 应用自带：装应用就是「主动加」。

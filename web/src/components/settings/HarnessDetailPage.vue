@@ -338,7 +338,7 @@ async function saveBudget(key: BudgetKey, value: unknown) {
       toolBudgets: { ...(h.toolBudgets ?? {}), [key]: clamped },
     })
   } catch {
-    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -351,7 +351,7 @@ async function saveCompactionField(key: string, value: unknown) {
   try {
     await setServerValue(key, value)
   } catch {
-    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -421,7 +421,7 @@ async function saveBasePrompt() {
     await patchHarness(h.id, { basePrompt: basePromptDraft.value })
     toast.show(t('settings.items.harnessSaveSuccess'), { icon: 'success', type: 'success', duration: 2000 })
   } catch {
-    toast.show(t('settings.items.harnessSaveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.items.harnessSaveFailed'), { type: 'warning', duration: 3000 })
   } finally {
     basePromptSaving.value = false
   }
@@ -464,14 +464,14 @@ async function saveEdit() {
   } catch (err) {
     const msgKey = (err as { msgKey?: string } | null)?.msgKey
     if (msgKey === 'AcpCommandManagedByDiscovery') {
-      toast.show(t('settings.items.harnessCommandManaged'), { icon: 'warning', type: 'error', duration: 3000 })
+      toast.show(t('settings.items.harnessCommandManaged'), { type: 'warning', duration: 3000 })
       return
     }
     if (msgKey === 'HarnessNameTaken') {
-      toast.show(t('settings.items.harnessNameTaken'), { icon: 'warning', type: 'error', duration: 3000 })
+      toast.show(t('settings.items.harnessNameTaken'), { type: 'warning', duration: 3000 })
       return
     }
-    toast.show(t('settings.items.harnessSaveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.items.harnessSaveFailed'), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -482,7 +482,7 @@ async function refreshModels() {
     await refreshHarnessModels(h.id)
     toast.show(t('chat.sessionSetting.refreshSuccess'), { icon: 'success', type: 'success', duration: 2000 })
   } catch {
-    toast.show(t('chat.sessionSetting.refreshFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('chat.sessionSetting.refreshFailed'), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -494,7 +494,7 @@ async function remove() {
     await deleteHarness(h.id)
     emit('deleted')
   } catch {
-    toast.show(t('settings.items.harnessDeleteFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.items.harnessDeleteFailed'), { type: 'warning', duration: 3000 })
   } finally {
     deleting.value = false
   }

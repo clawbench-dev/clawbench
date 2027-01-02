@@ -13,19 +13,6 @@
 
     <div class="mcp-toolbar">
       <SearchInput v-model="query" :placeholder="t('settings.items.mcpSearchPlaceholder')" />
-      <!-- 添加表单收进抽屉：原先整块表单常驻在页面底部，占掉小半屏，
-           而大多数人打开这一页是来看已配好的服务。 -->
-      <button class="fbtn fbtn-primary" :disabled="saving" data-mcp-add @click="openAdd">
-        <Plus :size="14" />
-        {{ t('settings.items.mcpAdd') }}
-      </button>
-      <!-- Migration path: pasting a config from another tool is faster and
-           less error-prone than retyping every field, and it is the reason
-           most people open this page in the first place. -->
-      <button class="fbtn" :disabled="saving" @click="openImport">
-        <FileJson :size="14" />
-        {{ t('settings.items.mcpImport') }}
-      </button>
     </div>
 
     <div class="mcp-list settings-scroll-list">
@@ -43,9 +30,14 @@
           <span class="mcp-name">ClawBench</span>
           <span class="mcp-badge">{{ t('settings.items.mcpBuiltIn') }}</span>
           <span class="mcp-transport">stdio</span>
-          <button class="fbtn" @click="toolsDrawer.open()">
+          <button
+            class="icon-btn"
+            :title="t('settings.items.mcpToolsConfigure')"
+            :aria-label="t('settings.items.mcpToolsConfigure')"
+            data-mcp-tools-configure
+            @click="toolsDrawer.open()"
+          >
             <ListChecks :size="14" />
-            {{ t('settings.items.mcpToolsConfigure') }}
           </button>
         </div>
         <div class="mcp-summary">
@@ -155,6 +147,34 @@
       <span>{{ error }}</span>
     </div>
 
+    <!-- 本页自己的两个入口落在设置页的常驻底栏（Teleport）：从 JSON 导入 ·
+         手动添加；「从市场添加」与「检查更新」由 MarketSection 放进同一条栏。
+         抽屉/单测里没有页脚槽，就地渲染。 -->
+    <Teleport :to="panelFooterTarget || 'body'" :disabled="!panelFooterTarget">
+      <div class="mcp-footer-actions">
+        <button
+          type="button"
+          class="fbtn fbtn--lg mcp-footer-btn"
+          :disabled="saving"
+          data-mcp-import
+          @click="openImport"
+        >
+          <FileJson :size="14" />
+          {{ t('settings.items.mcpImport') }}
+        </button>
+        <button
+          type="button"
+          class="fbtn fbtn--lg fbtn-primary mcp-footer-btn"
+          :disabled="saving"
+          data-mcp-add
+          @click="openAdd"
+        >
+          <Plus :size="14" />
+          {{ t('settings.items.mcpAddManual') }}
+        </button>
+      </div>
+    </Teleport>
+
     <!-- 添加表单收进抽屉：原先整块表单常驻页面底部，占掉小半屏，而这一页的
          主要用途是看已经配好的服务。抽屉跟设置页签绑定，切走即关。 -->
     <BottomSheet
@@ -235,6 +255,7 @@ import { CircleAlert, CircleArrowUp, CircleCheck, FileJson, ListChecks, LoaderCi
 import '@/assets/modal-footer-btn.css'
 import '@/assets/form-controls.css'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
+import { useSettingsPanelFooter } from '@/composables/useSettingsPanelFooter'
 import { useTabDrawer } from '@/composables/useTabDrawer'
 import { useConnectivityTest } from '@/composables/useConnectivityTest'
 import { useMcpTools } from '@/composables/useMcpTools'
@@ -263,6 +284,7 @@ interface McpServer {
 const { t } = useI18n()
 const { getServerValue, setServerValue, loadConfig } = useSettingsConfig()
 const { testResults: testResultsList, runTests } = useConnectivityTest()
+const { target: panelFooterTarget } = useSettingsPanelFooter()
 
 const saving = ref(false)
 const error = ref('')
@@ -659,6 +681,9 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+  /* 撑满设置页剩下的高度（SettingsCategory 的 --fill 模式把卡片一路 flex 下来）。 */
+  flex: 1 1 auto;
+  min-height: 0;
 }
 /* 搜索框独占一行，跟着列表一起上下走（不是固定在卡片顶上）。
    这一行也是正文里的动作行：按设置页统一规则换行、16px 行距（见
@@ -668,7 +693,15 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: var(--space-4);
 }
-.mcp-toolbar .fbtn {
+/* 三个入口（从市场添加 · 从 JSON 导入 · 手动添加）落在设置页常驻底栏里，
+   一行排开、可换行，与其它设置页的底部动作行同一个间距。 */
+.mcp-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+.mcp-footer-btn {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -683,11 +716,26 @@ onMounted(() => {
   color: var(--color-yellow);
   border: 1px solid color-mix(in srgb, var(--color-yellow) 35%, transparent);
 }
+/* 平铺列表：一条一条排下来，行与行之间只用一条细分隔线（与技能页
+   「已发现的技能」同一形态），不再是一张张带边框的卡片。负边距让行和
+   分隔线横贯整个卡片宽度，文字仍对齐到 16px 内边距。 */
 .mcp-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
   min-height: 0;
+  margin: 0 calc(-1 * var(--space-7));
+  /* 列表吃掉页面剩下的高度、自己滚动：屏幕多高就多高，不再写死上限。
+     共享类 .settings-scroll-list 的 360dp 上限用 max-height: none 盖掉。
+     每条行不压缩（flex-shrink: 0），否则内容一多行会被压扁。 */
+  flex: 1 1 auto;
+  max-height: none;
+}
+.mcp-list > * {
+  flex-shrink: 0;
+}
+/* 列表以外的那几块（搜索框、错误行）不许被压缩，只有列表吃剩余高度。 */
+.mcp-setting > *:not(.mcp-list) {
+  flex-shrink: 0;
 }
 .mcp-hint,
 .mcp-empty {
@@ -695,14 +743,24 @@ onMounted(() => {
   font-size: var(--font-size-md);
   line-height: var(--line-height-normal);
 }
+.mcp-empty {
+  padding: 0 var(--space-7);
+}
 .mcp-row {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
+  padding: var(--space-5) var(--space-7);
+  position: relative;
+}
+.mcp-row + .mcp-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: calc(16 * var(--dp));
+  right: 0;
+  height: 1px;
+  background: var(--border-color);
 }
 .mcp-row-head {
   display: flex;
@@ -713,7 +771,8 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 .mcp-name {
-  font-weight: var(--font-weight-medium);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
   color: var(--text-primary);
   /* A market-installed name can be long and has no break opportunity inside it;
      without this it would push the row wider than the card. */

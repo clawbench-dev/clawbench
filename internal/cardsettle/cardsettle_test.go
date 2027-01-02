@@ -239,3 +239,32 @@ func TestAnnotateCardStatesPatchesOnlySettledCards(t *testing.T) {
 		t.Fatalf("an unrelated session's content was changed")
 	}
 }
+
+// 聚合时间线（一次工作流运行的多个节点会话）里，每条消息按它自己那条会话
+// 的结算表回填状态，不能串到别的会话去。
+func TestAnnotateCardStatesBySessionUsesEachMessagesSession(t *testing.T) {
+	setupCardSettleDB(t)
+	if _, err := SettleCardAnswer("node-a", "card-1", "ask", "问 A",
+		[]model.CardAnswer{{ID: "q1", Selected: []string{"A"}}}, "settled"); err != nil {
+		t.Fatal(err)
+	}
+	card := `{"blocks":[{"type":"card","id":"card-1","name":"ask","input":{"questions":[]},"text":"等"}]}`
+	msgs := []model.ChatMessage{
+		{ID: 1, SessionID: "node-a", Content: card},
+		{ID: 2, SessionID: "node-b", Content: card},
+	}
+	out := AnnotateCardStatesBySession("run-sess", msgs)
+
+	var doc struct {
+		Blocks []map[string]any `json:"blocks"`
+	}
+	if err := json.Unmarshal([]byte(out[0].Content), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Blocks[0]["state"] != "settled" {
+		t.Fatalf("node-a's card must be settled: %v", doc.Blocks[0])
+	}
+	if out[1].Content != card {
+		t.Fatalf("node-b's card must stay untouched: %s", out[1].Content)
+	}
+}

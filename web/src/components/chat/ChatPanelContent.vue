@@ -16,18 +16,32 @@
          wraps the SAME message list, so node speakers render through the ordinary
          pipeline. The run panel hides the composer's job — see the input bar's
          `v-else-if` below — because answers to a workflow go on the cards. -->
+    <!-- 这次运行的只读快照：直接摆在会话界面里（复用工作流编辑画布的快照模式），
+         顶掉运行面板与消息列表；返回回到运行总览。 -->
+    <WorkflowCanvas
+      v-if="workflowSnapshotOpen"
+      class="chat-wf-snapshot"
+      :key="`snap-${workflowSnapshotRunId}`"
+      :workflow-id="workflowSnapshotWorkflowId"
+      :snapshot-run-id="workflowSnapshotRunId"
+      :snapshot-run="workflowRun"
+      :snapshot-run-error="workflowResolveError || (!workflowResolving && !workflowRunId && !workflowRun)"
+      @back="closeWorkflowSnapshot"
+      @open-exec="openWorkflowExecution"
+    />
     <WorkflowRunPanel
-      ref="runPanelRef"
-      :session-id="identity.currentSessionId.value"
-      :active="props.active"
+      v-else
       :enabled="isWorkflowSession"
+      :run="workflowRun"
+      :run-loading="workflowResolving || workflowRunLoading"
+      :resolve-error="workflowResolveError"
       :node-chat="workflowNode"
-      :read-only="isReadOnlySession"
-      @refresh-history="onWorkflowRunStatusChanged"
       @open-node="openWorkflowNode"
       @close-node="closeWorkflowNode"
-      @run-change="workflowRun = $event"
       @refresh-run="onWorkflowFooterRefresh"
+      @open-snapshot="openWorkflowSnapshot"
+      @swipe-touchstart="swipeSession.onTouchStart"
+      @swipe-touchend="swipeSession.onTouchEnd"
     >
     <ChatMessageList
       ref="messageListRef"
@@ -340,17 +354,15 @@
     />
 
     <!-- 工作流运行概览的底部条：整块面板的最底部（节点会话的输入栏在上面）。
-         左边是会话列表入口 + 查看快照，右边是交互式·无人值守；对整条运行的命令
-         （继续 / 暂停 / 取消运行）在头部 WorkflowStageHeader 的命令组里；待开始的
-         输入在时间轴顶部卡片。 -->
+         左边是会话列表入口，右边是对整条运行的命令（继续 / 暂停 / 中止）和
+         最右端的交互式·无人值守开关；流程快照入口在头部 WorkflowStageHeader。 -->
     <WorkflowRunFooter
-      v-if="isWorkflowSession && !isReadOnlySession"
+      v-if="isWorkflowSession && !isReadOnlySession && !workflowSnapshotOpen"
       :run="workflowRun"
       :node-chat="workflowNode"
       :chat-unread-count="store.state.chatUnreadCount"
       :chat-running="identity.runningSessions.value.size > 0"
       @open-session-list="identity.openSessionTab()"
-      @open-snapshot="onOpenSnapshot"
       @refresh="onWorkflowFooterRefresh"
     />
 
@@ -358,7 +370,7 @@
          左边会话列表胶囊（窄屏上这就是唯一的会话列表入口），右边是命令
          （继续对话 / 返回任务 / 恢复会话）。输入栏只读时不渲染。 -->
     <ChatReadOnlyFooter
-      v-if="isReadOnlySession"
+      v-if="isReadOnlySession && !workflowSnapshotOpen"
       :mode="readOnlyMode"
       :task-id="identity.currentSessionTask.value?.taskId || 0"
       :can-continue="canContinueFromReadOnly"
@@ -380,7 +392,7 @@
          reads as one continuous thing. The rows come from the message list's own
          composable, so it can never disagree with the index drawer. -->
     <ChatMessageRail
-      v-if="messageListRef"
+      v-if="messageListRef && (!isWorkflowSession || nodeViewActive)"
       :messages="messageListRef.userMsgIndexList"
       :active-id="messageListRef.railActiveId"
       :resolve-speaker="messageListRef.getRailSpeakerResolver()"
@@ -567,10 +579,12 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
  */
 import { resolveWorkflowAskTarget, normalizeAskAnswer } from '@/components/workflow/askRouting'
 import { advanceNodeFollow, filterMessagesForNode, mergeNodeMessages, nodeExecutions, oldestDbMessageId, viewedExecOfRun } from '@/components/workflow/nodeChat'
-import { isWaitingNode } from '@/components/workflow/runStages'
+import { waitingAnswerTargetOf, waitingNodes } from '@/components/workflow/runStages'
 import { playNodeFollowSlideIn } from '@/components/workflow/nodeFollowMotion'
 import { setWorkflowHandoffTargets } from '@/components/workflow/handoffTargets'
-import { answerQuestion, chatWithNode, stopNode } from '@/components/workflow/api'
+import { setWorkflowSpeakerRuns } from '@/components/workflow/speakers'
+import { useRunPolling } from '@/components/workflow/useRunPolling'
+import { answerQuestion, chatWithNode, getRunBySession, stopNode } from '@/components/workflow/api'
 import { openWorkflowNodeRequest } from '@/components/workflow/nodeRequest'
 import { usePanelBack } from '@/composables/useBackHandler'
 
@@ -580,6 +594,10 @@ const WorkflowRunPanel = defineAsyncComponent(
 // 同属运行会话专用：底部操作栏跟面板一样懒加载，非工作流会话不进首屏包。
 const WorkflowRunFooter = defineAsyncComponent(
   buildAsyncComponentOptions({ loader: () => import('@/components/workflow/WorkflowRunFooter.vue') }),
+)
+// 快照视图复用工作流编辑画布（只读快照模式）；同样是懒加载，别把 Vue Flow 拉进首屏包。
+const WorkflowCanvas = defineAsyncComponent(
+  buildAsyncComponentOptions({ loader: () => import('@/components/workflow/WorkflowCanvas.vue') }),
 )
 import { usePlanProgress } from '@/composables/usePlanProgress'
 import { useChatRender } from '@/composables/useChatRender.ts'
@@ -672,7 +690,7 @@ const props = defineProps({
      *  toggle is emitted back up so App owns the PATCH + roster refresh. */
     groupParallelDefault: { type: Boolean, default: false },
 })
-const emit = defineEmits(['open', 'message', 'task-card-click', 'open-app', 'open-snapshot', 'open-session-search', 'open-group-settings', 'open-agent-config', 'toggle-group-cruise', 'toggle-group-parallel', 'refresh-group-members'])
+const emit = defineEmits(['open', 'message', 'task-card-click', 'open-app', 'open-session-search', 'open-group-settings', 'open-agent-config', 'toggle-group-cruise', 'toggle-group-parallel', 'refresh-group-members'])
 
 // ── Singletons ──
 const identity = useSessionIdentity()
@@ -979,7 +997,7 @@ async function resumeArchivedSession() {
   } catch (err) {
     appLog.w(TAG, 'resume archived session failed', err)
     const msg = err instanceof Error ? err.message : ''
-    toast.show(msg || t('sessionSearch.resumeFailed'), { icon: 'warning', type: 'error' })
+    toast.show(msg || t('sessionSearch.resumeFailed'), { type: 'warning' })
   } finally {
     resumingArchived.value = false
   }
@@ -1008,7 +1026,70 @@ async function destroyArchivedSession() {
   }
 }
 // 当前查看的运行详情与选中的节点会话（为空 = 看整条运行）。
-const workflowRun = ref(null)
+//
+// 运行详情在这里统一持有（按会话查运行 id + useRunPolling 跟着
+// workflow_run_update 事件刷新）：运行面板、节点视图、快照视图都读同一份，
+// 不再各自拉取/订阅。快照视图打开时运行面板被顶掉，这份数据照样在刷新。
+const workflowRunId = ref(null)
+const workflowResolveError = ref(false)
+const workflowResolving = ref(false)
+
+async function resolveWorkflowRun(sessionId) {
+  workflowRunId.value = null
+  workflowResolveError.value = false
+  workflowResolving.value = false
+  if (!isWorkflowSession.value || !sessionId) return
+  workflowResolving.value = true
+  try {
+    const found = await getRunBySession(sessionId)
+    if (identity.currentSessionId.value !== sessionId) return
+    workflowRunId.value = found?.id ?? null
+  } catch (err) {
+    appLog.w(TAG, 'resolve run by session failed', err)
+    if (identity.currentSessionId.value === sessionId) workflowResolveError.value = true
+  } finally {
+    if (identity.currentSessionId.value === sessionId) workflowResolving.value = false
+  }
+}
+
+watch(
+  [() => identity.currentSessionId.value, () => isWorkflowSession.value],
+  ([sid]) => {
+    void resolveWorkflowRun(sid)
+  },
+  { immediate: true },
+)
+
+// 只在面板可见 + 拿到运行 id 时刷新。
+const workflowRunPollingEnabled = computed(() => props.active !== false && !!workflowRunId.value)
+const { run: workflowRun, loading: workflowRunLoading, reload: reloadWorkflowRun } =
+  useRunPolling(workflowRunId, workflowRunPollingEnabled)
+
+// 节点记录交给发言人缓存（消息的 speaker 是节点会话 id，见 speakers.ts）。
+watch(
+  workflowRun,
+  (r) => {
+    if (r && identity.currentSessionId.value) setWorkflowSpeakerRuns(identity.currentSessionId.value, r)
+  },
+  { immediate: true },
+)
+
+// 运行状态一变就让会话列表行刷新进度；等待态与终态还要重放一次消息（刚切过来时
+// 订阅可能还没建好，卡片/节点气泡的 WS 事件会被丢掉）。
+watch(
+  () => [workflowRun.value?.status, workflowRun.value?.pausedCount ?? 0],
+  ([status], prev) => {
+    // 运行详情被清空（切会话时 workflowRun = null）不是状态变化：不 bump、不重放。
+    // 否则切到一条正在跑的运行会话会先触发一次 status=undefined 的重放，
+    // 把刚接上的实时气泡换成历史快照。
+    if (!status) return
+    if (prev && status === prev[0] && (workflowRun.value?.pausedCount ?? 0) === prev[1]) return
+    store.state.sessionListVersion++
+    if (status === 'running') return
+    onWorkflowRunStatusChanged()
+  },
+)
+
 const workflowNode = ref(null)
 
 // ── 节点视图自己的历史（按节点会话拉，不借运行聚合的分页）──
@@ -1242,17 +1323,8 @@ const workflowWaitingRow = computed(() => {
   // 停着（paused）或还在跑但有节点停住等你处理（部分暂停）都算在等你。
   // cancelled 不算（已取消不再催你，isWaitingNode 也一律 false）。
   if (!run || !(run.status === 'paused' || run.status === 'running')) return null
-  // 以账本 nodeStatuses 为准（见 runStages.isWaitingNode）：只看 nodes 里的历史
-  // paused 记录会把已经被后续轮次取代的那一步当成「现在在等你」。
-  const byNode = new Map()
-  for (const n of run.nodes ?? []) {
-    if (!isWaitingNode(run, n.nodeId)) continue
-    const prev = byNode.get(n.nodeId)
-    if (!prev || n.iteration > prev.iteration || (n.iteration === prev.iteration && n.execSeq >= prev.execSeq)) {
-      byNode.set(n.nodeId, n)
-    }
-  }
-  return [...byNode.values()]
+  // 以账本 nodeStatuses 为准（waitingNodes 内部按 isWaitingNode 判，同一步只取最新一次）。
+  return waitingNodes(run)
     .sort((a, b) => b.iteration - a.iteration || b.execSeq - a.execSeq)[0] ?? null
 })
 
@@ -1427,11 +1499,40 @@ function openWorkflowNodeSession(sessionId) {
   openWorkflowNode({ nodeId: row.nodeId, name: row.nodeName || graphName || row.nodeId, execId: row.id })
 }
 
-/** 查看这次运行冻结的工作流快照：交给宿主切到工作流页签的只读快照页。 */
-function onOpenSnapshot(payload) {
+/**
+ * 这次运行的只读快照：在会话界面里展示（复用工作流编辑画布的快照模式），
+ * 顶掉运行面板与消息列表；返回回到运行总览。运行详情仍是上面那一份。
+ */
+const workflowSnapshotRunId = ref(null)
+const workflowSnapshotWorkflowId = ref('')
+const workflowSnapshotOpen = computed(() => isWorkflowSession.value && !!workflowSnapshotRunId.value)
+
+function openWorkflowSnapshot(payload) {
   if (!payload?.runId) return
-  emit('open-snapshot', payload)
+  workflowSnapshotWorkflowId.value = payload.workflowId || workflowRun.value?.workflowId || ''
+  workflowSnapshotRunId.value = payload.runId
+  workflowNode.value = null
 }
+
+function closeWorkflowSnapshot() {
+  workflowSnapshotRunId.value = null
+  onWorkflowRunStatusChanged()
+}
+
+/** 快照页的节点面板点了某次执行：就在这条运行会话里进那次执行的节点视图。 */
+function openWorkflowExecution(payload) {
+  if (!payload?.nodeId) return
+  // 先试着打开节点视图：那次执行还没有会话 id（找不到）时不静默丢掉快照页。
+  if (!openWorkflowNode({ nodeId: payload.nodeId, name: payload.name, execId: payload.execId || '' })) return
+  workflowSnapshotRunId.value = null
+}
+
+// 快照视图也是下钻页：内滑 / 安卓返回退回运行总览。
+usePanelBack('workflow-snapshot', {
+  active: () => props.keyboardActive,
+  canGoBack: () => workflowSnapshotOpen.value,
+  goBack: () => closeWorkflowSnapshot(),
+})
 
 function closeWorkflowNode() {
   resetNodeFollow()
@@ -1452,6 +1553,7 @@ watch(
   () => identity.currentSessionId.value,
   () => {
     workflowNode.value = null
+    workflowSnapshotRunId.value = null
     workflowRun.value = null
   },
 )
@@ -1888,7 +1990,7 @@ async function saveQuoteNote(note) {
         }
     } catch (err) {
         appLog.w(TAG, 'save quote note failed', err)
-        toast.show(t('quoteBar.sendFailed', { error: err?.message || String(err) }), { icon: 'warning', type: 'error' })
+        toast.show(t('quoteBar.sendFailed', { error: err?.message || String(err) }), { type: 'warning' })
     } finally {
         quoteNoteSaving.value = false
     }
@@ -3044,7 +3146,7 @@ async function handleSwitchModel(model) {
     const msg = detail
       ? t('chat.modelSwitcher.switchFailedDetail', { detail })
       : err?.message || t('chat.modelSwitcher.switchFailed')
-    toast.show(msg, { icon: 'warning', type: 'error' })
+    toast.show(msg, { type: 'warning' })
     // The server rejected the switch outright and did not keep it, so the
     // optimistic chip would lie. Restore the previous model.
     restoreModelSelection(sid)
@@ -3155,7 +3257,7 @@ function handleSwitchConfigOption(payload) {
   identity.setConfigOptionValue(configId, value)
   persistSessionUpdate({ configOptions: { [configId]: value } }).then((res) => {
     if (res?.saveFailed) {
-      toast.show(t('chat.sessionSetting.configOptionSaveFailed'), { icon: 'warning', type: 'error' })
+      toast.show(t('chat.sessionSetting.configOptionSaveFailed'), { type: 'warning' })
     }
   })
 }
@@ -3186,7 +3288,7 @@ function handleSwitchThinkingEffort(level) {
   // on the same model would pick this level up.
   persistSessionUpdate({ thinkingEffort: level }).then((res) => {
     if (res?.saveFailed) {
-      toast.show(t('chat.thinkingEffortSwitcher.saveFailed', { effort: levelName }), { icon: 'warning', type: 'error' })
+      toast.show(t('chat.thinkingEffortSwitcher.saveFailed', { effort: levelName }), { type: 'warning' })
       return
     }
     if (!res?.thinkingEffortRejected) return
@@ -3201,7 +3303,7 @@ function handleSwitchThinkingEffort(level) {
     identity.thinkingEffortState.currentName.value = previousName
     toast.show(
       t('chat.thinkingEffortSwitcher.rejected', { effort: levelName }),
-      { icon: 'warning', type: 'error' },
+      { type: 'warning' },
     )
   })
 }
@@ -3229,7 +3331,7 @@ function handleSwitchMode(mode) {
     if (identity.modeState.currentId.value !== mode.id) return // user already moved on
     identity.modeState.currentId.value = previous
     identity.modeState.currentName.value = previousName
-    toast.show(t('chat.modeSwitcher.saveFailed', { mode: modeDisplayName(mode) }), { icon: 'warning', type: 'error' })
+    toast.show(t('chat.modeSwitcher.saveFailed', { mode: modeDisplayName(mode) }), { type: 'warning' })
   })
 }
 
@@ -3480,7 +3582,7 @@ async function patchNodeSessionSettings(fields) {
     await loadNodeSessionState(sid)
   } catch (err) {
     appLog.w(TAG, 'node session settings patch failed', err)
-    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error' })
+    toast.show(t('settings.saveFailed'), { type: 'warning' })
   }
 }
 
@@ -3560,7 +3662,7 @@ async function handleBtw(question) {
   // 节点视图里旁路提问挂在那条节点会话上（它不是运行会话，服务端会放行）。
   const sid = composerSessionId.value
   if (!sid) {
-    toast.show(t('chat.btw.failed'), { icon: 'warning', type: 'error' })
+    toast.show(t('chat.btw.failed'), { type: 'warning' })
     return
   }
 
@@ -3596,7 +3698,7 @@ async function handleBtw(question) {
     const rec = data?.record
     if (!rec) {
       removePendingBtw(pendingId)
-      toast.show(t('chat.btw.failed'), { icon: 'warning', type: 'error' })
+      toast.show(t('chat.btw.failed'), { type: 'warning' })
       return
     }
     // A model failure still returns a record (with `error` set) so the anchor
@@ -3615,7 +3717,7 @@ async function handleBtw(question) {
     removePendingBtw(pendingId)
     appLog.w(TAG, 'btw question failed', err)
     const msg = err?.message || t('chat.btw.failed')
-    toast.show(msg, { icon: 'warning', type: 'error' })
+    toast.show(msg, { type: 'warning' })
   }
 }
 
@@ -4060,7 +4162,7 @@ async function sendMessageNow(text, filePaths, files) {
         // best-effort; if any of them throws, the error would otherwise skip
         // straight to sendMessage's catch (which restores the input text) and
         // the "发送失败" toast would never appear.
-        toast.show(t('toast.sendFailed'), { icon: 'warning', type: 'error' })
+        toast.show(t('toast.sendFailed'), { type: 'warning' })
         appLog.e(TAG, 'sendMessageNow failed', err)
         // Remove the optimistically pushed user message on failure — its POST
         // never committed, so the in-flight guard must also be released.
@@ -4083,24 +4185,25 @@ async function sendMessageNow(text, filePaths, files) {
 
 /**
  * 运行状态变化时重放一次消息：刚切到运行会话时订阅可能还没建好，卡片/节点
- * 气泡的 WS 事件会被丢掉。状态轮询是可靠信号，用它兜底（见 WorkflowRunPanel）。
+ * 气泡的 WS 事件会被丢掉。运行详情刷新是可靠信号，用它兜底（见本文件 workflowRun watch）。
  */
 function onWorkflowRunStatusChanged() {
     void session.loadHistory(false, false, true)
     if (nodeViewActive.value) void loadNodeHistory()
 }
 
-/** 头部命令组点了暂停 / 继续 / 取消：让运行面板立刻重拉一次（不等下一次推送）。 */
+/** 头部命令组点了暂停 / 继续 / 取消：立刻重拉一次运行详情（不等下一次推送）。 */
 function onWorkflowFooterRefresh() {
-    void runPanelRef.value?.reload?.(true)
+    void reloadWorkflowRun(true)
     onWorkflowRunStatusChanged()
 }
 
-const runPanelRef = ref(null)
-
-/** 当前运行在等回答的节点：提问卡片的答案要喂回它（见 handleToolSendMessage）。 */
+/**
+ * 当前运行在等回答的节点：提问卡片的答案要喂回它（见 handleToolSendMessage）。
+ * 口径与 workflowWaitingRow 同一份（runStages.waitingAnswerTargetOf）。
+ */
 function currentWorkflowAnswerTarget() {
-    return runPanelRef.value?.waitingAnswerTarget() ?? null
+    return waitingAnswerTargetOf(workflowRun.value)
 }
 
 /** Handle a tool-triggered message send (a tool renderer's action emits one).
@@ -4226,7 +4329,7 @@ watch(
                 // must not claim a search happened for those sources.
                 toast.show(
                     gt(jumpFailureMessageKey(req.source)),
-                    { icon: 'warning', type: 'error' },
+                    { type: 'warning' },
                 )
             }
         })
@@ -4506,7 +4609,7 @@ async function handleResetSession() {
           toast.show(t('chat.contentBlocks.resetSessionBlocked'), { icon: 'warning', type: 'info' })
         }
     } catch {
-        toast.show(t('chat.contentBlocks.resetSessionFailed'), { icon: 'warning', type: 'error' })
+        toast.show(t('chat.contentBlocks.resetSessionFailed'), { type: 'warning' })
     }
 }
 
@@ -4526,12 +4629,12 @@ async function handleResumeSession({ sessionId, sessionTitle }) {
         })
         if (!resp.ok) {
             const data = await resp.json().catch(() => ({}))
-            toast.show(data.error || t('chat.contentBlocks.ragResumeFailed'), { icon: 'warning', type: 'error' })
+            toast.show(data.error || t('chat.contentBlocks.ragResumeFailed'), { type: 'warning' })
             return
         }
         await session.switchSession(sessionId)
     } catch {
-        toast.show(t('chat.contentBlocks.ragResumeFailed'), { icon: 'warning', type: 'error' })
+        toast.show(t('chat.contentBlocks.ragResumeFailed'), { type: 'warning' })
     }
 }
 
@@ -4732,6 +4835,15 @@ defineExpose({
    same class-level weight, so without the extra type selector which rule
    wins would depend on stylesheet order.
    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
+/* 聊天栏里的运行快照视图：复用工作流画布的整块壳，撑满聊天面板（画布自己
+   管头部 / 画布 / 右侧面板，这里只给它一份可伸缩的高度）。 */
+.chat-wf-snapshot {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .chat-panel-content > div.plan-panel,
 .chat-panel-content > div.team-panel,
 .chat-panel-content > div.member-panel,

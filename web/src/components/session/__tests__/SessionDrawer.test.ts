@@ -88,13 +88,16 @@ vi.mock('@/utils/format', () => ({
 }))
 
 // 工作流模式在抽屉里直接起运行并切会话，这两个依赖都换成桩，避免测试真发请求。
-const { mockStartWorkflowRun, mockSwitchSession, mockOpenChatPanel, mockToastShow } = vi.hoisted(() => ({
+const { mockStartWorkflowRun, mockSwitchSession, mockOpenChatPanel, mockToastShow, mockAskWorkflowRunInput } = vi.hoisted(() => ({
   mockStartWorkflowRun: vi.fn(),
   mockSwitchSession: vi.fn(),
   mockOpenChatPanel: vi.fn(),
   mockToastShow: vi.fn(),
+  mockAskWorkflowRunInput: vi.fn(),
 }))
 vi.mock('@/components/workflow/api', () => ({ startRun: mockStartWorkflowRun }))
+// 初始输入弹窗：测试里不弹真的统一对话框，直接给一个可控的返回值。
+vi.mock('@/components/workflow/startRunDialog', () => ({ askWorkflowRunInput: mockAskWorkflowRunInput }))
 vi.mock('@/composables/useSessionIdentity', () => ({
   useSessionIdentity: () => ({ switchSession: mockSwitchSession, openChatPanel: mockOpenChatPanel }),
 }))
@@ -123,6 +126,7 @@ function mountDrawer(props = {}) {
 describe('SessionDrawer', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockAskWorkflowRunInput.mockResolvedValue('')
     mockAgentsHolder.list = [
       { id: 'agent-1', name: 'Agent One', backend: 'cli' },
       { id: 'agent-2', name: 'Agent Two', backend: 'acp' },
@@ -243,13 +247,36 @@ describe('SessionDrawer', () => {
       expect(el.attributes('data-multiple')).toBe('false')
       expect(el.attributes('data-host-id')).toBe('')
 
-      selector.vm.$emit('pick-workflow', 'wf_1')
+      selector.vm.$emit('pick-workflow', 'wf_1', false)
       await flushPromises()
+      expect(mockAskWorkflowRunInput).toHaveBeenCalledWith(false)
       expect(mockStartWorkflowRun).toHaveBeenCalledWith('wf_1', '')
       expect(mockSwitchSession).toHaveBeenCalledWith('s_run')
       expect(mockOpenChatPanel).toHaveBeenCalled()
       // 选完要回到单聊，否则下次打开又被当成工作流模式。
       expect(wrapper.find('.agent-selector-drawer-stub').attributes('data-workflow-mode')).toBe('false')
+    })
+
+    it('passes the dialog input to startRun when the flow uses input, and skips on cancel', async () => {
+      mockAskWorkflowRunInput.mockResolvedValue('把周报整理成一页')
+      mockStartWorkflowRun.mockResolvedValue({ runId: 'run_1', sessionId: 's_run' })
+      const wrapper = mountDrawer()
+      await nextTick()
+      const selector = wrapper.findComponent(AgentSelectorDrawerStub)
+      selector.vm.$emit('switch-mode', 'workflow')
+      await nextTick()
+
+      selector.vm.$emit('pick-workflow', 'wf_1', true)
+      await flushPromises()
+      expect(mockAskWorkflowRunInput).toHaveBeenCalledWith(true)
+      expect(mockStartWorkflowRun).toHaveBeenCalledWith('wf_1', '把周报整理成一页')
+
+      // 取消弹窗（null）：不发请求、不切会话。
+      mockStartWorkflowRun.mockClear()
+      mockAskWorkflowRunInput.mockResolvedValue(null)
+      selector.vm.$emit('pick-workflow', 'wf_1', true)
+      await flushPromises()
+      expect(mockStartWorkflowRun).not.toHaveBeenCalled()
     })
 
     it('keeps the picker open and reports why when the run cannot start', async () => {
@@ -260,11 +287,11 @@ describe('SessionDrawer', () => {
       selector.vm.$emit('switch-mode', 'workflow')
       await nextTick()
 
-      selector.vm.$emit('pick-workflow', 'wf_1')
+      selector.vm.$emit('pick-workflow', 'wf_1', false)
       await flushPromises()
       expect(mockToastShow).toHaveBeenCalledWith(
         '节点「执行」还没有选择智能体',
-        expect.objectContaining({ type: 'error' }),
+        expect.objectContaining({ type: 'warning' }),
       )
       expect(mockSwitchSession).not.toHaveBeenCalled()
       // 抽屉留在原地，用户能换一条流程。

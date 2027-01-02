@@ -11,7 +11,7 @@ import {
  *  n1(起草, s1) → n2(评审, s2)：无条件边 e1
  *  n2 → n3(定稿, s3)：无条件边 e2
  *  n2 → n1：条件边 e3（「不通过，重写」）
- *  n2 → n4(归档, s4)：默认边 e4
+ *  n2 → n4(归档, s4)：无条件边 e4
  */
 function seedRun() {
   setWorkflowHandoffTargets({
@@ -44,7 +44,7 @@ function seedRun() {
         { id: 'e1', from: 'n1', to: 'n2', condition: { type: 'none' } },
         { id: 'e2', from: 'n2', to: 'n3', condition: { type: 'none' } },
         { id: 'e3', from: 'n2', to: 'n1', condition: { type: 'prompt', prompt: '需要改进' } },
-        { id: 'e4', from: 'n2', to: 'n4', condition: { type: 'none' }, default: true },
+        { id: 'e4', from: 'n2', to: 'n4', condition: { type: 'none' } },
       ],
     },
     nodes: [
@@ -81,13 +81,13 @@ describe('handoffTargets', () => {
     expect(handoffNextFor('s2', ['e3']).map((t) => t.name)).toEqual(['起草'])
   })
 
-  it('without routes it follows the unconditional edges (success path)', () => {
-    expect(handoffNextFor('s2', undefined).map((t) => t.name)).toEqual(['定稿'])
-    expect(handoffNextFor('s2', []).map((t) => t.name)).toEqual(['定稿'])
+  it('without routes it follows every unconditional edge (both are unconditional now)', () => {
+    expect(handoffNextFor('s2', undefined).map((t) => t.name)).toEqual(['定稿', '归档'])
+    expect(handoffNextFor('s2', []).map((t) => t.name)).toEqual(['定稿', '归档'])
   })
 
-  it('falls back to the default edge only when nothing else matched', () => {
-    // 只有默认边的节点。
+  it('follows the unconditional edge of a node that has only one', () => {
+    // 只有无条件边的节点。
     setWorkflowHandoffTargets({
       id: 'r2', workflowId: 'wf', workflowName: '测试', projectId: 1, input: '', status: 'running',
       waitReason: '', trigger: 'manual', sessionId: 'run-sess', totalNodes: 2, doneNodes: 1, skippedNodes: 0,
@@ -98,7 +98,7 @@ describe('handoffTargets', () => {
           { id: 'n1', type: 'agent', name: '起草', x: 0, y: 0 },
           { id: 'n2', type: 'agent', name: '兜底', x: 300, y: 0 },
         ],
-        edges: [{ id: 'e1', from: 'n1', to: 'n2', condition: { type: 'none' }, default: true }],
+        edges: [{ id: 'e1', from: 'n1', to: 'n2', condition: { type: 'none' } }],
       },
       nodes: [
         { id: 'x1', runId: 'r2', nodeId: 'n1', nodeName: '起草', nodeType: 'agent', agentId: 'ag', model: '', iteration: 0, attempt: 0, execSeq: 0, status: 'succeeded', sessionId: 's1', messageId: 0, inputPrompt: '', output: '', error: '', startedAt: '', finishedAt: '' },

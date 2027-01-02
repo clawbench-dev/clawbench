@@ -20,13 +20,13 @@ func IsWorkflowRunSessionWithHistory(sessionID string) bool {
 	return wfhistory.IsWorkflowRunSessionWithHistory(sessionID)
 }
 
-// GetWorkflowRunHistoryPaged 读一次运行的全部消息：运行会话 + 它的所有节点会话。
+// GetWorkflowRunHistoryPaged 读一次运行的全部消息：它的所有节点会话（运行会话是壳）。
 // 分页语义与 GetChatHistoryPaged 完全相同（limit=0 不限量；before_id 是游标）。
 func GetWorkflowRunHistoryPaged(projectPath, sessionID string, limit int, beforeID int) ([]model.ChatMessage, int, error) {
 	return wfhistory.GetWorkflowRunHistoryPaged(projectPath, sessionID, limit, beforeID)
 }
 
-// WorkflowRunAggregateSessionIDs 是聚合查询读的那批会话 id（运行会话 + 节点会话），
+// WorkflowRunAggregateSessionIDs 是聚合查询读的那批会话 id（只有节点会话），
 // 供调用方按会话补状态（卡片结算等）。
 func WorkflowRunAggregateSessionIDs(runSessionID string) []string {
 	return wfhistory.WorkflowRunAggregateSessionIDs(runSessionID)

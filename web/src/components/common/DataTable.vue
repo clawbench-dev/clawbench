@@ -964,7 +964,7 @@ function copyTable(format: 'markdown' | 'html' | 'tsv' | 'csv'): void {
   copyText(
     text,
     () => toast.show(t('common.copied'), { icon: 'copy', type: 'success', duration: 1500 }),
-    () => toast.show(t('common.operationFailed'), { type: 'error', icon: 'warning' }),
+    () => toast.show(t('common.operationFailed'), { type: 'warning' }),
   )
 }
 
@@ -976,7 +976,7 @@ function copyColumn(col: number): void {
   copyText(
     text,
     () => toast.show(t('common.copied'), { icon: 'copy', type: 'success', duration: 1500 }),
-    () => toast.show(t('common.operationFailed'), { type: 'error', icon: 'warning' }),
+    () => toast.show(t('common.operationFailed'), { type: 'warning' }),
   )
 }
 

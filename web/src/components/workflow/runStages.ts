@@ -1,49 +1,62 @@
 /**
- * 运行阶段的「分层步骤条」数据：一列 = 一个阶段（图的层号），同一列里并排的
- * 节点就是并行跑的；走不到的分支留在原位（状态 skipped 划掉），还没轮到的
- * 虚线淡显。数据全部来自运行详情接口已有的字段（graph / nodeStatuses / nodes）。
+ * 节点视图头部那条「自己那条轴」的数据。
+ *
+ * 只取「这一条线上已经跑过的节点」：当前节点 + 它已跑过的上游 + 它已跑过的
+ * 下游（按图的有向边能走到的节点），按执行发生的先后排；并行的兄弟分支及其
+ * 下游不出现。同一节点循环跑了几轮就出现几格（一次执行一格），靠格子上的
+ * 「第 N 轮」区分。数据全部来自运行详情已有的字段（graph / nodeStatuses / nodes）。
  */
 import type { NodeStatus, RunNode, WorkflowRun } from './api'
 
-export interface StageNode {
+export interface ChainEntry {
+  /** 这一格的 key：一次执行一格，用执行记录的 id（没有记录时退回节点 id）。 */
+  key: string
   nodeId: string
+  /** 这次执行那行 workflow_run_nodes 的 id（进它的会话时带上；还没跑过为空）。 */
+  execId: string
   name: string
   status: NodeStatus
-  /** 这个节点在本运行里跑到的轮次（0 = 第一轮）。 */
+  /** 这次执行是第几轮（0 = 第一轮）。 */
   round: number
-  /** 本运行里这个节点跑了不止一轮：格子上挂「第 N 轮」。 */
+  /** 这一格跑的不是第一轮：格子上挂「第 N 轮」。 */
   showRound: boolean
+  sessionId: string
 }
 
-export interface StageColumn {
-  index: number
-  nodes: StageNode[]
-}
-
-/**
- * 回边（指回上游 / 自己指自己的循环线）。阶段条不画它，只在条尾挂一行小字
- * 「<边的文字> → 回到 <上游节点>」；`fired` = 这条回边这次运行里真的走过了
- * （目标节点跑到了第 2 轮及以上）。
- */
-export interface StageLoop {
+/** 回边（循环）小字：「<边的文字> → 回到 <上游节点>」。 */
+export interface ChainLoop {
   from: string
   to: string
-  /** 边的文字（用户给的「不通过」之类）；空 = 只写「回到 X」。 */
   label: string
   toName: string
+  /** 这条回边这次运行里真的走过了（目标节点跑到了第 2 轮及以上）。 */
   fired: boolean
 }
 
-export interface RunStages {
-  columns: StageColumn[]
-  /** 回边（循环）。 */
-  loops: StageLoop[]
-  /** nodeId → 列下标（找「第 N 阶段」用）。 */
-  layerOf: Record<string, number>
+export interface NodeChain {
+  entries: ChainEntry[]
+  /** 当前节点那次执行在 entries 里的下标（没有执行记录时指向那一格自己）。 */
+  currentIndex: number
+  /** 后面接一段「待定」：当前节点还没交接，或它之后的路还没定。 */
+  tailUnknown: boolean
+  loops: ChainLoop[]
+}
+
+/** 按开始时间升序排；时间相同（或缺失）时保留原来的插入顺序。 */
+function sortByStart(nodes: RunNode[]): RunNode[] {
+  return nodes
+    .map((n, i) => ({ n, i }))
+    .sort((a, b) => {
+      const ta = a.n.startedAt || ''
+      const tb = b.n.startedAt || ''
+      if (ta && tb && ta !== tb) return ta < tb ? -1 : 1
+      return a.i - b.i
+    })
+    .map((x) => x.n)
 }
 
 /**
- * 按最长路径分层（Kahn 拓扑）。
+ * 按最长路径分层（Kahn 拓扑）—— 流程形状缩略图（WorkflowShape）用。
  *
  * **成环的边先剔掉**：像「评审 → 起草」这种把流程送回上游的线不参与分层。
  * 不剔的话被它指到的节点入度永远不归零，只能靠兜底塞进某一层——串行的
@@ -107,6 +120,31 @@ export function layerizeGraph<T extends { id: string }>(
   return [...byDepth.keys()].sort((a, b) => a - b).map((d) => byDepth.get(d) ?? [])
 }
 
+/** 沿有向边能走到的全部节点（正向 + 反向，不含起点自身）。 */
+function reachableFrom(graph: WorkflowRun['graph'], nodeId: string): Set<string> {
+  const next = new Map<string, string[]>()
+  const prev = new Map<string, string[]>()
+  for (const e of graph?.edges ?? []) {
+    next.set(e.from, [...(next.get(e.from) ?? []), e.to])
+    prev.set(e.to, [...(prev.get(e.to) ?? []), e.from])
+  }
+  const seen = new Set<string>()
+  const walk = (map: Map<string, string[]>) => {
+    const stack = [nodeId]
+    while (stack.length) {
+      const cur = stack.pop() as string
+      for (const nx of map.get(cur) ?? []) {
+        if (seen.has(nx) || nx === nodeId) continue
+        seen.add(nx)
+        stack.push(nx)
+      }
+    }
+  }
+  walk(next)
+  walk(prev)
+  return seen
+}
+
 /** 某节点最新的一次执行记录（按 iteration / execSeq 取最大）。 */
 export function latestExecOf(run: WorkflowRun | null | undefined, nodeId: string): RunNode | undefined {
   let latest: RunNode | undefined
@@ -165,55 +203,153 @@ export function waitingNodes(r: WorkflowRun | null | undefined): RunNode[] {
   return [...byNode.values()]
 }
 
-/** 把一次运行拆成「阶段列 + 相邻列之间的连线 + 回边」。 */
-export function buildRunStages(run: WorkflowRun | null | undefined): RunStages {
-  const graphNodes = run?.graph?.nodes ?? []
-  const graphEdges = run?.graph?.edges ?? []
-  if (!graphNodes.length) return { columns: [], loops: [], layerOf: {} }
+/**
+ * 当前运行在等回答的那个节点（提问卡片的答案要喂回它）。
+ *
+ * 并行分支同时停在已暂停时有多条 paused 记录：取**最新的一条**
+ * （iteration / execSeq 最大）。运行不在跑 / 不在暂停时返回 null。
+ * 哪些节点算「停在等你处理」以账本 nodeStatuses 为准（见 waitingNodes）。
+ */
+export function waitingAnswerTargetOf(run: WorkflowRun | null | undefined): { runId: string; nodeId: string } | null {
+  if (!run || !(run.status === 'paused' || run.status === 'running')) return null
+  const waiting = waitingNodes(run)
+    .sort((a, b) => b.iteration - a.iteration || b.execSeq - a.execSeq)[0]
+  if (!waiting) return null
+  return { runId: run.id, nodeId: waiting.nodeId }
+}
 
-  const statuses = run?.nodeStatuses ?? {}
-  const maxIteration = new Map<string, number>()
-  for (const n of run?.nodes ?? []) {
-    maxIteration.set(n.nodeId, Math.max(maxIteration.get(n.nodeId) ?? 0, n.iteration))
+/**
+ * 节点视图头部那条轴：当前节点所在的那条线（已跑过的上游 + 自己 + 已跑过的下游）。
+ *
+ * 一条执行一格（循环跑几轮就出现几格）；并行兄弟分支及它们下游不出现。
+ * `tailUnknown` 表示后面还要接一段「待定」：当前节点还没交接（在跑 / 已暂停 /
+ * 已取消），或交接后走哪条边还不确定 / 下一个节点还没跑完。已交接且只有唯一
+ * 出边、目标还没跑过时，把那一个待执行节点补进 entries 再标待定。
+ */
+export function buildNodeChain(
+  run: WorkflowRun | null | undefined,
+  viewed: { nodeId: string; execId?: string } | null | undefined,
+): NodeChain {
+  const empty: NodeChain = { entries: [], currentIndex: -1, tailUnknown: false, loops: [] }
+  if (!run || !viewed?.nodeId) return empty
+  const graph = run.graph
+  const graphNodes = graph?.nodes ?? []
+  const graphEdges = graph?.edges ?? []
+  const nameOf = new Map(graphNodes.map((n) => [n.id, n.name || n.id]))
+
+  const inLine = reachableFrom(graph, viewed.nodeId)
+  inLine.add(viewed.nodeId)
+
+  const rows = sortByStart((run?.nodes ?? []).filter((n) => inLine.has(n.nodeId)))
+
+  const runsPerNode = new Map<string, number>()
+  const latestIterOfNode = new Map<string, RunNode>()
+  for (const n of rows) {
+    runsPerNode.set(n.nodeId, (runsPerNode.get(n.nodeId) ?? 0) + 1)
+    const prev = latestIterOfNode.get(n.nodeId)
+    if (!prev || n.iteration > prev.iteration || (n.iteration === prev.iteration && n.execSeq >= prev.execSeq)) {
+      latestIterOfNode.set(n.nodeId, n)
+    }
   }
 
-  const columns = layerizeGraph(graphNodes, graphEdges).map((col, index): StageColumn => ({
-    index,
-    nodes: col.map((gn): StageNode => {
-      const exec = latestExecOf(run, gn.id)
-      const status: NodeStatus = displayNodeStatus(run, statuses[gn.id] ?? exec?.status ?? 'pending')
-      const round = maxIteration.get(gn.id) ?? 0
-      return {
-        nodeId: gn.id,
-        name: gn.name || exec?.nodeName || gn.id,
-        status,
-        round,
-        showRound: round > 0,
-      }
-    }),
+  const ledger = run.nodeStatuses ?? {}
+  const statusOf = (n: RunNode): NodeStatus => {
+    const isLatest = latestIterOfNode.get(n.nodeId)?.id === n.id
+    const raw = isLatest && Object.prototype.hasOwnProperty.call(ledger, n.nodeId) ? ledger[n.nodeId] : n.status
+    return displayNodeStatus(run, raw)
+  }
+
+  const entries: ChainEntry[] = rows.map((n) => ({
+    key: n.id || `${n.nodeId}-${n.iteration}-${n.execSeq}`,
+    nodeId: n.nodeId,
+    execId: n.id || '',
+    name: n.nodeName || nameOf.get(n.nodeId) || n.nodeId,
+    status: statusOf(n),
+    round: n.iteration,
+    showRound: n.iteration > 0,
+    sessionId: n.sessionId || '',
   }))
 
-  const layerOf: Record<string, number> = {}
-  for (const col of columns) {
-    for (const n of col.nodes) layerOf[n.nodeId] = col.index
+  // 当前节点：按 execId 找那一次执行；没给 execId 就取它最新的一次。
+  let currentIndex = -1
+  if (viewed.execId) currentIndex = entries.findIndex((e) => e.execId === viewed.execId)
+  if (currentIndex < 0) {
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      if (entries[i].nodeId === viewed.nodeId) {
+        currentIndex = i
+        break
+      }
+    }
+  }
+  // 这个节点一次都没跑过：就画它自己一格（还没轮到）。
+  if (currentIndex < 0) {
+    entries.push({
+      key: `pending-${viewed.nodeId}`,
+      nodeId: viewed.nodeId,
+      execId: '',
+      name: nameOf.get(viewed.nodeId) || viewed.nodeId,
+      status: displayNodeStatus(run, ledger[viewed.nodeId] ?? 'pending'),
+      round: 0,
+      showRound: false,
+      sessionId: '',
+    })
+    currentIndex = entries.length - 1
   }
 
-  // 回边（目标不在后面的列：指回上游或指回自己）不画线，只在条尾挂一行小字。
-  // `fired` = 目标节点已经跑到第 2 轮及以上（这条回边这次运行里真的走过了）。
-  const nameOf = new Map(graphNodes.map((n) => [n.id, n.name || n.id]))
-  const loops: StageLoop[] = []
+  // 尾部「待定」：当前节点还没交接，或它之后的路还没定。
+  let tailUnknown = false
+  const last = entries[entries.length - 1]
+  if (last) {
+    const outs = graphEdges.filter((e) => e.from === last.nodeId)
+    const terminal = last.status === 'succeeded' && (outs.length === 0 || run.status === 'succeeded')
+    if (!terminal) {
+      tailUnknown = true
+      // 已交接、只有唯一一条出边、目标还没跑过：那个待执行节点是确定的，补进来。
+      if (last.status === 'succeeded' && last.nodeId === viewed.nodeId && outs.length === 1) {
+        const target = outs[0].to
+        const targetNode = graphNodes.find((n) => n.id === target)
+        const alreadyRan = (run.nodes ?? []).some((n) => n.nodeId === target)
+        if (targetNode && !alreadyRan) {
+          entries.push({
+            key: `pending-${target}`,
+            nodeId: target,
+            execId: '',
+            name: targetNode.name || target,
+            status: displayNodeStatus(run, ledger[target] ?? 'pending'),
+            round: 0,
+            showRound: false,
+            sessionId: '',
+          })
+        }
+      }
+    }
+  }
+
+  // 回边小字：目标节点在轴上排在源节点之前、且目标跑到了第 2 轮及以上（真走过了）。
+  const firstIndex = new Map<string, number>()
+  entries.forEach((e, i) => {
+    if (!firstIndex.has(e.nodeId)) firstIndex.set(e.nodeId, i)
+  })
+  const loops: ChainLoop[] = []
+  const seenLoop = new Set<string>()
   for (const e of graphEdges) {
-    const a = layerOf[e.from]
-    const b = layerOf[e.to]
-    if (a === undefined || b === undefined || b > a) continue
+    const fi = firstIndex.get(e.from)
+    const ti = firstIndex.get(e.to)
+    if (fi === undefined || ti === undefined) continue
+    if (ti > fi) continue
+    const key = `${e.from}>${e.to}`
+    if (seenLoop.has(key)) continue
+    seenLoop.add(key)
+    const fired = (latestIterOfNode.get(e.to)?.iteration ?? 0) > 0
+    if (!fired) continue
     loops.push({
       from: e.from,
       to: e.to,
       label: (e.label ?? '').trim(),
       toName: nameOf.get(e.to) || e.to,
-      fired: (maxIteration.get(e.to) ?? 0) > 0,
+      fired,
     })
   }
 
-  return { columns, loops, layerOf }
+  return { entries, currentIndex, tailUnknown, loops }
 }

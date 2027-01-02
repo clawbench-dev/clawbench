@@ -28,6 +28,7 @@ const todo = (id: number, over: Record<string, unknown> = {}) => ({
   detail: '',
   status: 'open',
   dueDate: '',
+  createdBy: 'manual',
   scope: 'project',
   createdAt: '2026-12-25T10:00:00Z',
   updatedAt: '2026-12-25T10:00:00Z',
@@ -106,6 +107,20 @@ describe('useTodos', () => {
     expect(c.items.value.map((i) => i.id)).toEqual([1])
   })
 
+  it('sends createdBy / scope / sort filters and reloads on change', async () => {
+    mockGet.mockResolvedValue({ items: [], openCount: 0 })
+    const c = useTodos()
+    c.setCreatedBy('ai_auto')
+    await vi.waitFor(() => expect(mockGet).toHaveBeenCalledWith('/api/todos?project=%2Fproj&status=open&createdBy=ai_auto'))
+    c.setScope('global')
+    await vi.waitFor(() => expect(mockGet).toHaveBeenCalledWith('/api/todos?project=%2Fproj&status=open&createdBy=ai_auto&scope=global'))
+    c.setSort('due_asc')
+    await vi.waitFor(() => expect(mockGet).toHaveBeenCalledWith('/api/todos?project=%2Fproj&status=open&createdBy=ai_auto&scope=global&sort=due_asc'))
+    // 默认排序不往 query 里塞 sort。
+    c.setSort('created_desc')
+    await vi.waitFor(() => expect(mockGet).toHaveBeenLastCalledWith('/api/todos?project=%2Fproj&status=open&createdBy=ai_auto&scope=global'))
+  })
+
   it('loadOpenCount only asks for the current project', async () => {
     mockGet.mockResolvedValue({ items: [], openCount: 4 })
     const c = useTodos()
@@ -149,5 +164,23 @@ describe('parkTodoFocus', () => {
     todoPanelUnmounted()
     parkTodoFocus(9)
     expect(takeTodoFocus()).toBe(9)
+  })
+})
+
+describe('useTodos clearDone', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    _resetTodosForTest()
+    store.state.projectRoot = '/proj'
+  })
+
+  it('posts to clear-done and reloads the list, returning the removed count', async () => {
+    mockPost.mockResolvedValue({ ok: true, removed: 3 })
+    mockGet.mockResolvedValue({ items: [], openCount: 0 })
+    const c = useTodos()
+    const removed = await c.clearDone()
+    expect(mockPost).toHaveBeenCalledWith('/api/todos/clear-done', {})
+    expect(removed).toBe(3)
+    expect(mockGet).toHaveBeenCalled()
   })
 })

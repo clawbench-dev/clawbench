@@ -131,7 +131,7 @@
              is a no-op. Leaving it enabled there offers an affordance that
              silently does nothing. -->
         <button
-          class="dir-up-btn"
+          class="icon-btn dir-up-btn"
           :disabled="!hasParentDir"
           :title="upTitle"
           @click="goToParentDir"
@@ -145,7 +145,7 @@
              `CornerUpRight` because it reads as "leave here and land somewhere
              else"; the previous `FolderSearch` was read as a second search (the
              row already has content search and the filename filter). -->
-        <button class="dir-jump-btn jump-btn" @click="jumpOpen = true" :title="t('jump.button')">
+        <button class="icon-btn dir-jump-btn jump-btn" @click="jumpOpen = true" :title="t('jump.button')">
           <CornerUpRight :size="14" />
         </button>
         <!-- Explicit label beside the breadcrumb: the orange Home crumb alone
@@ -262,7 +262,7 @@
               </div>
               <span class="file-meta">{{ treeMetaText(node) }}</span>
               <button
-                class="file-fav-btn"
+                class="icon-btn file-fav-btn"
                 :class="{ active: isFavorited(path) }"
                 :data-fav-path="path"
                 :title="isFavorited(path)
@@ -280,7 +280,7 @@
           <template #dir-trailing="{ node, path }">
             <span v-if="node.modified" class="file-meta">{{ formatDate(node.modified) }}</span>
             <button
-              class="file-fav-btn"
+              class="icon-btn file-fav-btn"
               :class="{ active: isFavorited(path) }"
               :data-fav-path="path"
               :title="isFavorited(path) ? t('file.favorite.removeTitle') : t('file.favorite.add')"
@@ -415,7 +415,7 @@
                action, and hunting for the context menu to do it was the slow
                path. `stop` so the click never selects/navigates the row. -->
           <button
-            class="file-fav-btn"
+            class="icon-btn file-fav-btn"
             :class="{ active: isFavorited(pathOf(entry)) }"
             :data-fav-path="pathOf(entry)"
             :title="isFavorited(pathOf(entry))
@@ -3651,7 +3651,7 @@ async function doSendByMail() {
     closeCtxMenu()
     const res = await sendPathsByMail([path], entry.type === 'dir' ? name + '.zip' : name)
     if (res.outcome === 'no-mailbox') {
-        if (toast) toast.show(t('file.toast.mailNotConfigured'), { icon: 'warning', type: 'error', duration: 3000 })
+        if (toast) toast.show(t('file.toast.mailNotConfigured'), { type: 'warning', duration: 3000 })
     } else if (res.outcome === 'failed') {
         if (toast) toast.show(res.error || t('file.toast.mailSendFailed'), { icon: 'error', type: 'error', duration: 3000 })
     }
@@ -3914,12 +3914,12 @@ async function onKBPicked(collection) {
         // Only failures: the server's reason is the whole story ("1 failed"
         // would hide that a legacy .doc just needs saving as .docx).
         if (failureText && totals.added === 0 && totals.skipped === 0 && totals.duplicates === 0) {
-            toast.show(failureText, { icon: 'warning', type: 'error', duration: 4000 })
+            toast.show(failureText, { type: 'warning', duration: 4000 })
             return
         }
         if (totals.added === 0 && totals.failed === 0) {
             const hint = skipReasonHint(skipReasons, kbT)
-            toast.show(hint || t('kb.dirImportEmpty'), { icon: 'warning', type: 'error', duration: 3000 })
+            toast.show(hint || t('kb.dirImportEmpty'), { type: 'warning', duration: 3000 })
             return
         }
         // One toast: show() replaces the visible message, so a second call
@@ -4418,20 +4418,8 @@ function scrollSelectedIntoView(path) {
 /* Pinned outside the breadcrumb's horizontal scroll area so it stays reachable
    when a deep path overflows. Same geometry as the up-one-level button on the
    left, so the two ends of the row read as a pair. */
-.dir-up-btn,
-.dir-jump-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: calc(3 * var(--dp)) var(--space-3);
-    border: none;
-    border-radius: var(--radius-xs);
-    background: transparent;
-    color: var(--text-muted, #999);
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: background var(--duration-base), color var(--duration-base);
-}
+/* Shape / hover come from the shared `.icon-btn`; only the trailing pin below
+   is local. */
 
 /* The go-to-path button sits at the END of the row, and does so on every
    breadcrumb state — the external-badge swap happens mid-row, so it cannot be
@@ -4513,28 +4501,6 @@ function scrollSelectedIntoView(path) {
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
-}
-
-@media (hover: hover) {
-    .dir-up-btn:hover,
-    .dir-jump-btn:hover {
-        background: var(--bg-secondary, #e0e0e0);
-        color: var(--accent-color, #4a90d9);
-    }
-}
-
-/* At a filesystem root there is nowhere to go up to; keep the button present so
-   the bar's layout does not shift, but make the dead affordance read as dead. */
-.dir-up-btn:disabled {
-    cursor: default;
-    opacity: 0.4;
-}
-
-@media (hover: hover) {
-    .dir-up-btn:disabled:hover {
-        background: transparent;
-        color: var(--text-muted, #999);
-    }
 }
 
 .dir-nav-bottom :deep(.dir-breadcrumb) {
@@ -4766,22 +4732,10 @@ function scrollSelectedIntoView(path) {
 
 /* Row bookmark. Always present but muted until hovered or starred: a full-tone
    star on every row would compete with the file names, and the starred state
-   is the only one worth emphasising. */
+   is the only one worth emphasising. Shape and hover tint come from the shared
+   `.icon-btn`; only the resting opacity and the lit starred state are local. */
 .file-fav-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: calc(24 * var(--dp));
-    height: calc(24 * var(--dp));
-    padding: 0;
-    border: none;
-    border-radius: var(--radius-xs);
-    background: transparent;
-    color: var(--text-muted, #999);
     opacity: 0.4;
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: opacity var(--duration-base), color var(--duration-base), background var(--duration-base);
 }
 
 /* Hover only recolours the glyph — no tile behind it. A filled square made

@@ -12,8 +12,9 @@
     </div>
 
     <!-- 作用域：原在画布标题栏的胶囊，搬进这里。点一下在项目级 / 全局级之间切换，
-         说明放悬停提示里；跟开关行同一排法：标签在左、控件在右。 -->
-    <div class="wf-switch-row">
+         说明放悬停提示里；跟开关行同一排法：标签在左、控件在右。
+         快照页（hideScope）隐藏：快照里没有作用域数据。 -->
+    <div v-if="!hideScope" class="wf-switch-row">
       <span class="wf-switch-label">
         {{ t('workflow.settings.scope') }}
         <FieldHelp :text="t('workflow.settings.scopeHint')" />
@@ -122,7 +123,9 @@ const props = withDefaults(defineProps<{
   readonly: boolean
   /** 流程作用域：project（项目级）/ global（全局级）。 */
   scope?: 'project' | 'global'
-}>(), { scope: 'project' })
+  /** 隐藏作用域行（快照页：只读快照里没有作用域数据）。 */
+  hideScope?: boolean
+}>(), { scope: 'project', hideScope: false })
 
 const emit = defineEmits<{ change: []; close: []; 'toggle-scope': [] }>()
 

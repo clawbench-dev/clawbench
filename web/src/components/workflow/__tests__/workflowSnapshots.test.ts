@@ -3,8 +3,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { readWebFile } from '@/testUtils/readWebFile'
 
 /**
- * 工作流「历史快照」：运行详情里的小地图已删掉，换成「查看快照」入口 →
- * 工作流页签的只读快照页；快照列表在画布头部的「历史快照」按钮里（侧边面板），
+ * 工作流「历史快照」：运行会话头部第一行的「流程快照」在会话里就地展示只读快照
+ * （复用 WorkflowCanvas 快照模式）；画布头部的「历史快照」按钮打开侧边面板，
  * 一条 = 一张图（按内容去重），可展开看关联的运行。
  */
 
@@ -107,45 +107,84 @@ describe('snapshot entry points and read-only page wiring (source contract)', ()
   const app = readWebFile('src/App.vue')
   const chat = readWebFile('src/components/chat/ChatPanelContent.vue')
 
-  it('the bottom command bar carries the "view snapshot" entry (the timeline tool row is gone)', () => {
+  it('the stage header carries the "flow snapshot" pill (the timeline tool row and footer entry are gone)', () => {
     expect(structure).not.toContain('RunGraph')
-    // 时间轴顶部的工具行整个删掉，查看快照搬到面板底部的命令栏。
+    // 时间轴顶部的工具行整个删掉；入口现在在头部第一行的胶囊上，底栏不再有它。
     expect(structure).not.toContain('workflow-view-snapshot')
+    const header = readWebFile('src/components/workflow/WorkflowStageHeader.vue')
+    expect(header).toContain('data-action="workflow-view-snapshot"')
+    expect(header).toContain("emit('open-snapshot', { runId: props.run.id, workflowId: props.run.workflowId })")
     const footer = readWebFile('src/components/workflow/WorkflowRunFooter.vue')
-    expect(footer).toContain('data-action="workflow-view-snapshot"')
-    expect(footer).toContain("emit('open-snapshot', { runId: props.run!.id, workflowId: props.run!.workflowId })")
+    expect(footer).not.toContain('workflow-view-snapshot')
   })
 
-  it('the run snapshot entry is forwarded from the footer through chat to App', () => {
+  it('the run snapshot is shown inside the conversation, not by jumping to the workflow tab', () => {
     const panel = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
-    expect(panel).not.toContain('open-snapshot')
-    expect(chat).toContain('@open-snapshot="onOpenSnapshot"')
-    expect(chat).toContain("emit('open-snapshot', payload)")
-    expect(app).toContain('@open-snapshot="onOpenWorkflowSnapshot"')
-    expect(app).toMatch(/function onOpenWorkflowSnapshot[\s\S]*?showDockTab\('workflow'\)[\s\S]*?requestOpenSnapshot\(/)
+    expect(panel).toContain('@open-snapshot="$emit(\'open-snapshot\', $event)"')
+    expect(chat).toContain('@open-snapshot="openWorkflowSnapshot"')
+    // 快照视图复用工作流编辑画布（快照模式），在聊天面板里顶掉运行面板与消息列表。
+    expect(chat).toContain('const WorkflowCanvas = defineAsyncComponent(')
+    expect(chat).toMatch(/<WorkflowCanvas\s+v-if="workflowSnapshotOpen"[\s\S]{0,300}?:snapshot-run-id="workflowSnapshotRunId"/)
+    expect(chat).toMatch(/<WorkflowRunPanel\s+v-else/)
+    // 不再跨界面跳转：App 与请求队列里的那条旧链路整块删掉。
+    expect(app).not.toContain('onOpenWorkflowSnapshot')
+    expect(app).not.toContain('requestOpenSnapshot')
+    expect(readWebFile('src/components/workflow/newRequest.ts')).not.toContain('openSnapshotRequest')
+    expect(tab).not.toContain('openSnapshotRequest')
+    // 快照视图里底栏不出现（它在概览页才有意义）。
+    expect(chat).toMatch(/v-if="isWorkflowSession && !isReadOnlySession && !workflowSnapshotOpen"/)
   })
 
-  it('the workflow tab opens a read-only snapshot page for the requested run', () => {
-    expect(tab).toContain(':snapshot-run-id="snapshotRunId"')
-    expect(tab).toContain('watch(\n  openSnapshotRequest,')
-    expect(tab).toMatch(/openSnapshotRequest[\s\S]*?openSnapshot\(req\)/)
-    expect(tab).toContain('async function closeSnapshot()')
+  it('the chat panel runs the single run-detail poller and feeds both the run panel and the snapshot canvas', () => {
+    const panel = readWebFile('src/components/workflow/WorkflowRunPanel.vue')
+    // 运行详情（按会话查 id + 事件驱动刷新）统一在聊天面板，面板与快照画布都读同一份。
+    expect(chat).toContain("import { useRunPolling } from '@/components/workflow/useRunPolling'")
+    expect(chat).toContain('const { run: workflowRun, loading: workflowRunLoading, reload: reloadWorkflowRun } =')
+    expect(chat).toMatch(/useRunPolling\(workflowRunId, workflowRunPollingEnabled\)/)
+    expect(chat).toMatch(/getRunBySession\(sessionId\)/)
+    expect(chat).toContain(':run="workflowRun"')
+    expect(chat).toContain(':snapshot-run="workflowRun"')
+    // 运行面板自己不再拉取或订阅。
+    expect(panel).not.toContain("import { useRunPolling }")
+    expect(panel).not.toContain('getRunBySession')
+    expect(panel).not.toContain('useWorkflowRunUpdates')
+    // 画布在宿主喂了运行详情时不自拉、不自订。
+    expect(canvas).toContain('snapshotRun?: WorkflowRun | null')
+    expect(canvas).toMatch(/const hostManaged = computed\(\(\) => snapshotMode\.value && props\.snapshotRun !== undefined\)/)
+    expect(canvas).toMatch(/if \(hostManaged\.value\) return/)
+    expect(canvas).toMatch(/hostManaged\.value\s*\n\s*\? await waitForHostSnapshotRun\(\)/)
   })
 
-  it('opening a snapshot from the run session joins the navigation stack (back returns to the conversation)', () => {
-    // 从运行会话点「查看快照」是一次跨界面跳转：先记下会话为跳转来源（与聊天里
-    // 的任务卡、应用跳转同一套），返回（返回箭头 / 内滑 / 安卓返回键）回会话。
-    expect(app).toMatch(/function onOpenWorkflowSnapshot[\s\S]*?beginExternalJump\('chat', surfaceLabel\('chat'\), \{ tab: 'chat' \}\)[\s\S]*?showDockTab\('workflow'\)/)
-    // 统一的返回入口注入给下钻页，返回按钮与手势/返回键走同一条状态机。
-    expect(app).toContain("provide('navigateBack', navigateBack)")
-    expect(tab).toContain("inject<(reason: BackReason) => Promise<boolean>>('navigateBack'")
-    // 快照页返回先看有没有跳转来源：有就走 navigateBack 回来源。
-    expect(tab).toMatch(/async function closeSnapshot\(\) \{[\s\S]*?navigation\.hasOrigin\.value && await navigateBack\('header'\)/)
-    // 从运行会话进来时不偷偷把 editing 设上——否则返回后工作流页签停在画布上。
-    expect(tab).not.toMatch(/if \(!editing\.value && payload\.workflowId\) editing\.value = payload\.workflowId/)
-    // 内滑 / 安卓返回键走的是状态机的「回跳转来源」那一步，不经过 closeSnapshot：
-    // 来源被消费掉时把快照页一起收掉，再切回工作流页签不该还停在快照上。
-    expect(tab).toMatch(/watch\(\s*\(\) => navigation\.hasOrigin\.value,[\s\S]*?snapshotRunId\.value = null/)
+  it('does not replay history when the run detail is cleared on session switch', () => {
+    // 切会话时 workflowRun = null 会触发状态 watcher；空状态不是状态变化，不能 bump / 重放
+    //（否则切到一条正在跑的运行会先把实时气泡换成历史快照）。
+    expect(chat).toMatch(/watch\(\s*\(\) => \[workflowRun\.value\?\.status, workflowRun\.value\?\.pausedCount \?\? 0\],[\s\S]{0,200}?if \(!status\) return/)
+  })
+
+  it('does not hang on a skeleton when the host cannot get the run detail', () => {
+    // 宿主拿不到运行详情（按会话查运行失败 / 没有运行）要能结束等待、显示失败；
+    // 否则快照画布永远停在骨架屏。
+    expect(chat).toContain(':snapshot-run-error=')
+    expect(canvas).toContain('snapshotRunError?: boolean')
+    expect(canvas).toMatch(/if \(props\.snapshotRunError\) return Promise\.resolve\(null\)/)
+    expect(canvas).toMatch(/watch\(\(\) => props\.snapshotRunError/)
+  })
+
+  it('opening a snapshot from the conversation stays in the chat (back returns to the run overview)', () => {
+    expect(chat).toMatch(/function openWorkflowSnapshot\(payload\) \{[\s\S]*?workflowSnapshotRunId\.value = payload\.runId/)
+    expect(chat).toMatch(/function closeWorkflowSnapshot\(\) \{\s*workflowSnapshotRunId\.value = null/)
+    expect(chat).toContain('@back="closeWorkflowSnapshot"')
+    // 快照视图是下钻页：内滑 / 安卓返回键回运行总览。
+    expect(chat).toMatch(/usePanelBack\('workflow-snapshot',\s*\{[\s\S]*?canGoBack: \(\) => workflowSnapshotOpen\.value,[\s\S]*?goBack: \(\) => closeWorkflowSnapshot\(\)/)
+    // 换会话时快照视图一起收掉。
+    expect(chat).toMatch(/workflowNode\.value = null\s*\n\s*workflowSnapshotRunId\.value = null/)
+    // 快照页里点某次执行：就在这条运行会话里进那次执行的节点视图。
+    // 先开节点视图、成功了才收快照页（找不到那次执行时不静默把用户丢回总览）。
+    expect(chat).toMatch(/function openWorkflowExecution\(payload\) \{[\s\S]*?if \(!openWorkflowNode\(\{[\s\S]*?\}\)\) return[\s\S]*?workflowSnapshotRunId\.value = null/)
+    expect(chat).toContain('@open-exec="openWorkflowExecution"')
+    // 工作流页签里的快照页只剩「历史快照」面板这条入口。
+    expect(tab).toContain('@open-snapshot="openSnapshot"')
+    expect(tab).toContain('function closeSnapshot()')
   })
 
   it('the canvas in snapshot mode reads the run snapshot and locks every edit path', () => {
@@ -157,8 +196,6 @@ describe('snapshot entry points and read-only page wiring (source contract)', ()
     // 头部在快照页里不出「保存 / 运行 / 检查 / 改名 / 作用域 / 快照面板」
     expect(canvas).toMatch(/v-if="!snapshotMode"\s+type="button"[\s\S]*?data-action="workflow-save"/)
     expect(canvas).toContain('v-if="!appOwned && !snapshotMode"')
-    // 流程设置齿轮在快照页里也不出现（:disabled 由 locked 挡，按钮本身 v-if="!snapshotMode"）
-    expect(canvas).toMatch(/v-if="!snapshotMode"[\s\S]{0,300}?data-action="workflow-flow-settings"/)
     // 快照列表按钮本身也只在编辑页出现（快照页里不显示）
     expect(canvas).toMatch(/v-if="!snapshotMode"[\s\S]{0,200}?data-action="workflow-snapshots"/)
     // 快照页返回不走未保存守卫
@@ -223,5 +260,51 @@ describe('snapshot page paints the state of the run that was opened (source cont
   it('the snapshot canvas node uses the shared waiting motion class', () => {
     expect(node).toContain(`'wf-waiting-surface': isWaiting`)
     expect(node).toMatch(/const isWaiting = computed\(\(\) => status\.value === 'paused'\)/)
+  })
+})
+
+describe('entering an execution from the snapshot page (source contract)', () => {
+  const canvas = readWebFile('src/components/workflow/WorkflowCanvas.vue')
+  const tab = readWebFile('src/components/workflow/WorkflowTab.vue')
+  const inspector = readWebFile('src/components/workflow/NodeInspector.vue')
+
+  it('keeps the opened run detail and feeds the node executions to the inspector', () => {
+    // 快照页把这次运行的详情留下来（含 nodes 执行记录），点节点时按节点过滤
+    expect(canvas).toContain('const snapshotRunDetail = ref<WorkflowRun | null>(null)')
+    expect(canvas).toMatch(/const selectedNodeExecutions = computed\([\s\S]*?nodeExecutions\(snapshotRunDetail\.value, selectedNodeId\.value\)/)
+    // 只认打开的那条运行：WS 刷新时一起更新
+    expect(canvas).toMatch(/refreshSnapshotRun[\s\S]*?snapshotRunDetail\.value = run/)
+    expect(canvas).toContain(':executions="selectedNodeExecutions"')
+    // 编辑页不传（undefined → 块不渲染）
+    expect(canvas).toMatch(/if \(!snapshotMode\.value \|\| !selectedNodeId\.value\) return undefined/)
+    // 点了某次执行：带 execId 交给宿主（不带 execId 会落到最近一次执行）
+    expect(canvas).toMatch(/function onOpenExecution\(ex: NodeExecution\)[\s\S]*?emit\('open-exec', \{[\s\S]*?execId: ex\.execId/)
+    expect(canvas).toContain('@open-exec="onOpenExecution"')
+  })
+
+  it('the tab switches to the run session and asks the chat panel for that execution', () => {
+    expect(tab).toContain('@open-exec="openExecution"')
+    expect(tab).toMatch(/async function openExecution\(payload[\s\S]*?requestOpenWorkflowNode\(\{[\s\S]*?sessionId: payload\.sessionId,[\s\S]*?execId: payload\.execId/)
+    expect(tab).toMatch(/async function openExecution\(payload[\s\S]*?sessionIdentity\.switchSession\(payload\.sessionId, undefined, \{ includeArchived: true \}\)/)
+    expect(tab).toMatch(/async function openExecution\(payload[\s\S]*?sessionIdentity\.openChatPanel\(\)/)
+    // 已经在运行会话里不重复 switchSession（重载一遍）
+    expect(tab).toMatch(/if \(sessionIdentity\.currentSessionId\.value !== payload\.sessionId\)/)
+    // 归档 / 定时触发的运行会话不带 includeArchived 会 404 被当成会话没了
+    expect(tab).toContain('includeArchived: true')
+  })
+
+  it('the inspector keeps executions in their own tab, one card per execution', () => {
+    expect(inspector).toContain('data-role="workflow-node-executions"')
+    expect(inspector).toContain('data-action="workflow-open-execution"')
+    expect(inspector).toMatch(/:disabled="!ex\.sessionId"/)
+    expect(inspector).toContain("emit('open-exec', ex)")
+    // 执行记录是独立的页签（只快照页有），默认停在它上面，不和配置挤在一起
+    expect(inspector).toContain("type NodeInspectorTab = 'basic' | 'advanced' | 'exec'")
+    expect(inspector).toMatch(/const tab = ref<NodeInspectorTab>\(props\.executions \? 'exec' : 'basic'\)/)
+    expect(inspector).toMatch(/props\.executions[\s\S]{0,120}\{ value: 'exec', label: t\('workflow\.node\.executions'/)
+    // 卡片正文是这次执行的产出，长内容默认收起、点底部折叠条展开
+    expect(inspector).toContain('v-html="outputHtml(ex.output)"')
+    expect(inspector).toContain("data-action=\"workflow-toggle-exec\"")
+    expect(inspector).toMatch(/isLongOutput\(ex\.output \|\| ''\)/)
   })
 })

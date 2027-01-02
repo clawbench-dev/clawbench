@@ -448,7 +448,7 @@ const dialog = useDialog()
 const { handleLocalhostUrlClick } = useLocalhostUrlClickHandler()
 const codeLinkPreview = useCodeLinkPreview({ containerRef: messagesRef, source: 'chat' })
 
-// Speaking group members shaped for AvatarStack (the host gets the accent ring).
+// Speaking group members shaped for AvatarStack (the host leads the stack).
 // Disabled members are excluded — they are still in the group, but disabled.
 const groupStackMembers = computed(() =>
   (props.groupMembers || [])

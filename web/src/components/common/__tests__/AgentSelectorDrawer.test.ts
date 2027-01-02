@@ -1308,7 +1308,7 @@ describe('AgentSelectorDrawer — workflow mode', () => {
     // 第一行永远是「新建流程」，流程从第二行开始。
     expect(rows).toHaveLength(2)
     await rows[1].trigger('click')
-    expect(wrapper.emitted('pick-workflow')).toEqual([['wf_1']])
+    expect(wrapper.emitted('pick-workflow')).toEqual([['wf_1', false]])
   })
 
   it('emits create-workflow from the top row', async () => {

@@ -509,7 +509,6 @@
                       @open="switchTab('chat')"
                       @task-card-click="onTaskCardClick"
                       @open-app="onOpenApp"
-                      @open-snapshot="onOpenWorkflowSnapshot"
                       @open-session-search="sessionSearchDrawer.open()"
                       @open-group-settings="openGroupSettings"
                       @refresh-group-members="refreshGroupMembers(sessionIdentity.currentSessionId.value)"
@@ -877,7 +876,7 @@ import { useGroupMembers } from '@/composables/useGroupMembers'
 import { setGroupCruise, setGroupParallelDefault } from '@/composables/useGroupChat'
 import { resetUsageStats } from '@/composables/useUsageStats'
 import { resetGitStats } from '@/composables/useGitCodeStats'
-import { useSessionIdentity, registerSessionDrawerRef, registerOpenSessionTabOverride, registerGroupRosterRefresh, resetIdentity, applyCruiseAutoApproveDefault } from './composables/useSessionIdentity.ts'
+import { useSessionIdentity, registerSessionDrawerRef, registerOpenSessionTabOverride, registerGroupRosterRefresh, resetIdentity, applyCruiseAutoApproveDefault, registerChatPanelRevealer } from './composables/useSessionIdentity.ts'
 import { useSessionSidebar } from './composables/useSessionSidebar.ts'
 import type { SessionSearchResult } from './composables/useSessionSearch'
 import { loadSessionsOnce, resetChatSessionState, switching } from './composables/useChatSession.ts'
@@ -1166,7 +1165,7 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
   // Deliberately synchronous: the session id below must be captured before the
   // first await of this function.
   if (useLiveShare().state.value !== 'idle') {
-    toast.show(t('appHeader.switchProjectBlockedByMeeting'), { icon: 'warning', type: 'error', duration: 4000 })
+    toast.show(t('appHeader.switchProjectBlockedByMeeting'), { type: 'warning', duration: 4000 })
     return
   }
   // Capture the session being left BEFORE any await. Two awaits below
@@ -1233,7 +1232,7 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
     const msgKey = (err as Error & { msgKey?: string })?.msgKey
     if (msgKey === 'NotADirectory') {
       invalidateProjectSnapshot(newProjectPath)
-      toast.show(t('appHeader.projectPathNotFound'), { icon: 'warning', type: 'error', duration: 3000 })
+      toast.show(t('appHeader.projectPathNotFound'), { type: 'warning', duration: 3000 })
       fetch('/api/recent-projects', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
@@ -1244,9 +1243,9 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
       // configured root paths — e.g. a cross-project session row pointing at a
       // project the admin has since removed from the roots.
       invalidateProjectSnapshot(newProjectPath)
-      toast.show(t('appHeader.projectPathNotAllowed'), { icon: 'warning', type: 'error', duration: 3000 })
+      toast.show(t('appHeader.projectPathNotAllowed'), { type: 'warning', duration: 3000 })
     } else {
-      toast.show(t('appHeader.switchProjectFailed', { error: (err as Error).message }), { icon: 'warning', type: 'error', duration: 3000 })
+      toast.show(t('appHeader.switchProjectFailed', { error: (err as Error).message }), { type: 'warning', duration: 3000 })
     }
     return
   }
@@ -1639,11 +1638,11 @@ async function onHostAppOpenChat(payload: { appId?: string; agent?: string; text
   if (!appId || !ref) return
   const target = allAgents.value.find(a => a.sourceApp === appId && (a.sourceKey === ref || a.id === ref))
   if (!target) {
-    toast.show(t('hostApps.openChatAgentMissing'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('hostApps.openChatAgentMissing'), { type: 'warning', duration: 3000 })
     return
   }
   if (target.disabled) {
-    toast.show(t('hostApps.openChatAgentDisabled'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('hostApps.openChatAgentDisabled'), { type: 'warning', duration: 3000 })
     return
   }
   if (sessionIdentity.currentAgentId.value !== target.id) {
@@ -1674,28 +1673,11 @@ function onHostAppOpenWorkflow(payload: { appId?: string; workflow?: string } | 
   const app = hostApps.value.find((a) => a.id === appId)
   const wf = app?.workflows?.find((w) => w.id === ref || w.workflowId === ref)
   if (!wf) {
-    toast.show(t('hostApps.openWorkflowMissing'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('hostApps.openWorkflowMissing'), { type: 'warning', duration: 3000 })
     return
   }
   showDockTab('workflow')
   requestOpenWorkflow(wf.workflowId)
-}
-
-/**
- * 运行详情里点了「查看快照」：切到工作流页签并打开这次运行的只读快照页。
- *
- * 与「应用页面打开流程」同一个入口（showDockTab + 请求队列），页签是懒挂载的，
- * 请求可能先于组件挂载到达。
- *
- * 这是一次跨界面跳转（和聊天里的任务卡、应用卡片同一套）：先把会话记成跳转
- * 来源，返回（快照页的返回箭头 / 内滑 / 安卓返回键）才能回到那条会话，而不是
- * 掉进工作流画布。
- */
-function onOpenWorkflowSnapshot(payload: { runId: string; workflowId: string } | null): void {
-  if (!payload?.runId) return
-  beginExternalJump('chat', surfaceLabel('chat'), { tab: 'chat' })
-  showDockTab('workflow')
-  requestOpenSnapshot(payload.runId, payload.workflowId || '')
 }
 
 function onHostAppOpenFile(payload: { path?: string } | null): void {
@@ -2277,7 +2259,7 @@ const { getAgent, getAgentBackend, getAgentName, getAgentAvatar, agents: allAgen
 import { createWorkflowSpeakerResolver } from '@/components/workflow/speakers'
 import WorkflowAvatarStack from '@/components/workflow/WorkflowAvatarStack.vue'
 import { useWorkflowRunAgents } from '@/components/workflow/runAgents'
-import { requestNewWorkflow, requestOpenSnapshot, requestOpenWorkflow } from '@/components/workflow/newRequest'
+import { requestNewWorkflow, requestOpenWorkflow } from '@/components/workflow/newRequest'
 import { requestOpenWorkflowNode } from '@/components/workflow/nodeRequest'
 
 /**
@@ -3264,6 +3246,9 @@ const quoteQuestion = useQuoteQuestion()
 // the handler is injected here once. Same pattern as `setOpenSessionHandler`.
 const chatBridge = useChatBridge()
 setChatRevealHandler(() => switchTab('chat'))
+// 会话身份层在聊天面板还没挂载时要靠它把聊天页签切出来（面板懒挂载，切过去
+// 才会挂载并注册会话动作的真实实现）。同 setChatRevealHandler 一个写法。
+registerChatPanelRevealer(() => switchTab('chat'))
 
 // Quote bar commits. The bar emits `(text, { pickTarget })`; `pickTarget` is
 // set by the long-press gesture ("send this to another conversation"), so it
@@ -3571,7 +3556,7 @@ async function handleRenameSession() {
   if (ok) {
     toast.show(gt('chat.sessionRename.success'), { icon: 'success', type: 'success', duration: 2000 })
   } else {
-    toast.show(gt('chat.sessionRename.failed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(gt('chat.sessionRename.failed'), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -3592,16 +3577,16 @@ async function handleResumeFromSearch(session: SessionSearchResult) {
     if (!resp.ok) {
       const data = await resp.json().catch(() => ({}))
       if (resp.status === 403) {
-        toast.show(gt('sessionSearch.resumeProjectMismatch'), { icon: 'warning', type: 'error' })
+        toast.show(gt('sessionSearch.resumeProjectMismatch'), { type: 'warning' })
       } else {
-        toast.show(data.error || gt('sessionSearch.resumeFailed'), { icon: 'warning', type: 'error' })
+        toast.show(data.error || gt('sessionSearch.resumeFailed'), { type: 'warning' })
       }
       return
     }
     sessionSearchDrawer.close()
     handleSessionSelect(session.session_id, session.backend, session.project_path || undefined)
   } catch {
-    toast.show(gt('sessionSearch.resumeFailed'), { icon: 'warning', type: 'error' })
+    toast.show(gt('sessionSearch.resumeFailed'), { type: 'warning' })
   }
 }
 
@@ -3635,7 +3620,7 @@ function handleOpenAcpSessionsFromSearch() {
 function handleNativeError(event: Event) {
   const detail = (event as CustomEvent<{ message?: string }>).detail
   if (typeof detail?.message === 'string') {
-    toast.show(detail.message.slice(0, 240), { icon: 'warning', type: 'error' })
+    toast.show(detail.message.slice(0, 240), { type: 'warning' })
   }
 }
 
@@ -3880,7 +3865,7 @@ async function initializeApp() {
   //    loadProject sets clawbench_project cookie (needed by loadHistory).
   //    initSessionFromAPI sets session identity (needed by ChatPanelContent).
   try { await store.loadProject() } catch {
-      toast.show(t('toast.projectLoadFailed'), { icon: 'warning', type: 'error', duration: 0, onClick: () => location.reload() }); return false
+      toast.show(t('toast.projectLoadFailed'), { type: 'warning', duration: 0, onClick: () => location.reload() }); return false
   }
   await sessionIdentity.initSessionFromAPI()
 
@@ -3984,7 +3969,7 @@ function applyShareTargetAttachments() {
 /** Report a fatal startup error to the user and to the client log relay. */
 function reportStartupFailure(context: string, err: unknown) {
   appLog.e(TAG, `[${context}] app initialization failed:`, err)
-  toast.show(t('toast.initFailed'), { icon: 'warning', type: 'error', duration: 0, onClick: () => location.reload() })
+  toast.show(t('toast.initFailed'), { type: 'warning', duration: 0, onClick: () => location.reload() })
 }
 
 async function handleLoginSuccess() {
@@ -4453,7 +4438,7 @@ async function handleSetAsBackground(path: string) {
         await setWallpaperFromPath(path, setSetting)
         toast.show(t('settings.items.wallpaperSetOk'), { icon: 'image', type: 'success', duration: 2500 })
     } catch {
-        toast.show(t('settings.items.wallpaperUploadFailed'), { icon: 'warning', type: 'error', duration: 4000 })
+        toast.show(t('settings.items.wallpaperUploadFailed'), { type: 'warning', duration: 4000 })
     }
 }
 
@@ -4964,7 +4949,7 @@ async function handleMeetingQuoteButton(token: string): Promise<void> {
   if (!record) return
   const quote = await meetingHistory.buildQuote(record)
   if (!quote) {
-    toast.show(t('meeting.quote.unavailable'), { type: 'error', icon: 'warning' })
+    toast.show(t('meeting.quote.unavailable'), { type: 'warning' })
     return
   }
   quoteQuestion.openComposer({ quote, label: quote.filePath })
@@ -5639,9 +5624,9 @@ onMounted(async () => {
     } catch {
         isAuthenticated.value = false
         if (isAppMode.value) {
-            toast.show(t('toast.serverUnreachableApp'), { icon: 'warning', type: 'error', duration: 5000 })
+            toast.show(t('toast.serverUnreachableApp'), { type: 'warning', duration: 5000 })
         } else {
-            toast.show(t('toast.serverUnreachableWeb'), { icon: 'warning', type: 'error', duration: 0, onClick: () => location.reload() })
+            toast.show(t('toast.serverUnreachableWeb'), { type: 'warning', duration: 0, onClick: () => location.reload() })
         }
         // Login view stays mounted — drop the native splash so it can't cover it.
         dismissSplash()
@@ -5667,9 +5652,9 @@ onMounted(async () => {
                 } else {
                     isAuthenticated.value = false
                     if (outcome === 'auth-failed') {
-                        toast.show(t('toast.authFailed'), { icon: 'warning', type: 'error', duration: 5000 })
+                        toast.show(t('toast.authFailed'), { type: 'warning', duration: 5000 })
                     } else if (outcome === 'network-error') {
-                        toast.show(t('toast.serverUnreachableApp'), { icon: 'warning', type: 'error', duration: 5000 })
+                        toast.show(t('toast.serverUnreachableApp'), { type: 'warning', duration: 5000 })
                     }
                     // 'no-password' needs no toast: the login page IS the
                     // expected destination, not a failure.
@@ -5684,9 +5669,9 @@ onMounted(async () => {
         } else {
             isAuthenticated.value = false
             if (isAppMode.value) {
-                toast.show(t('toast.serverError'), { icon: 'warning', type: 'error', duration: 5000 })
+                toast.show(t('toast.serverError'), { type: 'warning', duration: 5000 })
             } else {
-                toast.show(t('toast.serverError'), { icon: 'warning', type: 'error', duration: 0, onClick: () => location.reload() })
+                toast.show(t('toast.serverError'), { type: 'warning', duration: 0, onClick: () => location.reload() })
             }
             dismissSplash()
             return
@@ -5779,7 +5764,7 @@ onMounted(async () => {
             const nav = await getNative()?.getPendingNavigation?.()
             if (nav) {
               const parsed = JSON.parse(nav)
-              const { sessionId, taskId, executionId, projectPath, forge, messageId, mail, mailMessageId } = parsed
+              const { sessionId, taskId, executionId, projectPath, forge, messageId, mail, mailMessageId, workflowNode } = parsed
               // Same resolver as the live-click handler: the native shell names
               // this field `forgeTarget`, and routing both entry points through
               // one function is what keeps them from drifting apart.
@@ -5833,6 +5818,14 @@ onMounted(async () => {
                 // Navigation data found — stop polling
                 pollCleared = true
                 if (messageId) setPendingMessageNavigation(sessionId, messageId)
+                if (workflowNode?.nodeId) {
+                  requestOpenWorkflowNode({
+                    sessionId: workflowNode.runSessionId || sessionId,
+                    nodeId: workflowNode.nodeId,
+                    name: workflowNode.nodeName || workflowNode.nodeId,
+                    execId: workflowNode.execId || '',
+                  })
+                }
                 if (projectPath && projectPath !== store.state.projectRoot) {
                   // Need to switch project first — use hot switch instead of reload
                   hotSwitchProject(projectPath, sessionId)
@@ -6322,6 +6315,8 @@ onUnmounted(() => {
 }
 /* Chat title bar: scoped to the chat column (see .chat-col below). */
 .chat-title-bar {
+    /* 标题栏底色是 --bg-secondary，头像堆叠的透明分隔环跟着它走。 */
+    --avatar-ring: var(--bg-secondary);
     flex-shrink: 0;
     display: flex;
     align-items: center;

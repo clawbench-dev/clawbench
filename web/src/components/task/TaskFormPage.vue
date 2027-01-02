@@ -45,7 +45,7 @@
               @click="useWorkflowTarget"
             >
               <span class="execution-mode-title">{{ t('task.form.targetKindWorkflow') }}</span>
-              <span class="execution-mode-desc">{{ workflowOptions.length ? t('task.form.targetKindWorkflowDesc') : t('task.form.targetKindWorkflowEmpty') }}</span>
+              <span class="execution-mode-desc">{{ workflowOptions.length ? t('task.form.targetKindWorkflowDesc') : workflowsAllPending ? t('task.form.targetKindWorkflowPending') : t('task.form.targetKindWorkflowEmpty') }}</span>
             </button>
           </div>
           <div v-if="form.targetKind === 'workflow'" class="form-group">
@@ -652,7 +652,14 @@ const { form, errors, formError, saving, submit: _submit, init } = useTaskForm({
 // 只列同项目的流程：后端在触发时也校验项目归属，这里先挡一层，避免存下一个
 // 注定触发失败的任务。
 const workflows = ref([])
-const workflowOptions = computed(() => workflows.value.map((w) => ({ value: w.id, label: w.name })))
+// 只列能运行的流程：半成品（还有待处理问题）不允许绑定定时任务，后端也会拒绝。
+const workflowOptions = computed(() =>
+  workflows.value
+    .filter((w) => (w.issues?.length ?? 0) === 0)
+    .map((w) => ({ value: w.id, label: w.name })),
+)
+/** 有流程、但全都是半成品：提示用户去画布把问题配完。 */
+const workflowsAllPending = computed(() => workflows.value.length > 0 && workflowOptions.value.length === 0)
 
 async function loadWorkflows() {
   try {
@@ -773,7 +780,7 @@ async function regenerateWebhookToken() {
     }
   } catch (e) {
     appLog.w('TaskForm', 'regenerate webhook token failed', e)
-    toast.show(t('task.form.webhookRegenerateFailed'), { icon: 'warning', type: 'error' })
+    toast.show(t('task.form.webhookRegenerateFailed'), { type: 'warning' })
   } finally {
     regenerating.value = false
   }

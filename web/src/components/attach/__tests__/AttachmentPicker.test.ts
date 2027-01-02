@@ -1641,7 +1641,7 @@ describe('AttachmentPicker clear-all (最近上传 / 最近分享 顶部一键�
 
     expect(mockToastShow.mock.calls[0][0]).toContain('2')
     expect(mockToastShow.mock.calls[0][0]).toContain('1')
-    expect(mockToastShow.mock.calls[0][1]).toMatchObject({ type: 'error' })
+    expect(mockToastShow.mock.calls[0][1]).toMatchObject({ type: 'warning' })
   })
 
   it('reports a failure when the request did not succeed', async () => {
@@ -1653,7 +1653,7 @@ describe('AttachmentPicker clear-all (最近上传 / 最近分享 顶部一键�
     await state.handleClearUploads()
 
     expect(mockToastShow).toHaveBeenCalledTimes(1)
-    expect(mockToastShow.mock.calls[0][1]).toMatchObject({ type: 'error' })
+    expect(mockToastShow.mock.calls[0][1]).toMatchObject({ type: 'warning' })
   })
 
   it('ignores a second tap while a sweep is in flight', async () => {

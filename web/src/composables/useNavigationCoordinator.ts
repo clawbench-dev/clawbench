@@ -6,7 +6,7 @@ import { isArchiveFilePath } from '@/utils/archivePreview'
 import { openRecentFile } from '@/composables/useRecentFiles'
 import { getFileScroll, getFileScrollEntry } from '@/utils/fileScrollCache'
 import { gt as defaultGt } from '@/composables/useLocale'
-import { useToast, type ToastIconKey } from '@/composables/useToast'
+import { useToast, type ToastIconKey, type ToastType } from '@/composables/useToast'
 import { PANE_LEFT, PANE_RIGHT, type ActivePane } from '@/composables/useWideScreenLayout'
 import {
   useNavigationContext,
@@ -89,7 +89,7 @@ export interface NavigationCoordinatorOptions {
     gt?: (key: string, args?: Record<string, unknown>) => string
   }
   toast?: {
-    show: (msg: string, opts?: { icon?: ToastIconKey; type?: 'info' | 'error' | 'success'; duration?: number }) => void
+    show: (msg: string, opts?: { icon?: ToastIconKey; type?: ToastType; duration?: number }) => void
   }
 }
 

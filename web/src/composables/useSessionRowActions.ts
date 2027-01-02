@@ -251,11 +251,11 @@ export function useSessionRowActions(options: SessionRowActionOptions) {
           { icon: 'archive', type: 'success', duration: 2000 },
         )
       } else {
-        toast.show(t('chat.session.archiveFailed'), { icon: 'warning', type: 'error' })
+        toast.show(t('chat.session.archiveFailed'), { type: 'warning' })
       }
     } catch (err) {
       appLog.e(TAG, 'Failed to archive session:', err)
-      toast.show(t('chat.session.archiveFailed'), { icon: 'warning', type: 'error' })
+      toast.show(t('chat.session.archiveFailed'), { type: 'warning' })
     } finally {
       pendingOps.delete(session.id)
     }
@@ -304,11 +304,11 @@ export function useSessionRowActions(options: SessionRowActionOptions) {
         afterRemoved(session, projectPath, data)
         toast.show(t('chat.session.destroyed'), { icon: 'delete', type: 'success', duration: 2000 })
       } else {
-        toast.show(t('chat.session.destroyFailed'), { icon: 'warning', type: 'error' })
+        toast.show(t('chat.session.destroyFailed'), { type: 'warning' })
       }
     } catch (err) {
       appLog.e(TAG, 'Failed to destroy session:', err)
-      toast.show(t('chat.session.destroyFailed'), { icon: 'warning', type: 'error' })
+      toast.show(t('chat.session.destroyFailed'), { type: 'warning' })
     } finally {
       pendingOps.delete(session.id)
     }

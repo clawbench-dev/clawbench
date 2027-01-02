@@ -84,6 +84,38 @@ tags:
     description: 凭证管理（值只写不读）
   - name: Browser
     description: 客户端内嵌浏览器（AI 通过内置 MCP 的 browser_* 工具驱动它）
+  - name: Cards
+    description: 会话卡片（提问 / 需确认）的动作记录与作答
+  - name: MCP
+    description: 内置 MCP 工具清单与启用开关
+  - name: Notifications
+    description: 通知中心日志
+  - name: LiveShare
+    description: 屏幕实时共享
+  - name: Skills
+    description: 技能发现与技能源（git 仓库）管理
+  - name: Providers
+    description: 模型提供商与权威模型目录
+  - name: WebDAV
+    description: WebDAV 共享
+  - name: Todo
+    description: 项目待办
+  - name: KnowledgeBase
+    description: 知识库与文档
+  - name: Desktop
+    description: 桌面客户端下载
+  - name: Group
+    description: 群聊与群成员
+  - name: Mail
+    description: 邮箱账号与邮件
+  - name: Voiceprint
+    description: 声纹录入与识别
+  - name: SelfImprove
+    description: 自我提升（记忆整理）面板
+  - name: Connections
+    description: 连接管理与桥接器（设备登记、配对、扫描与程序下载）
+  - name: Workflows
+    description: 工作流编排与运行
 
 security:
   - cookieAuth: []
@@ -2676,6 +2708,12 @@ paths:
         每台设备，是为了让同一台服务器的所有客户端共享——一个客户端关掉之后，别
         的设备不再自动弹出欢迎面板。**设置 → 关于 → 显示欢迎页** 仍可手动再打开。
 
+        `push_always`（默认 `false`）为 `true` 时，即使有客户端在线（UI 打开着），
+        也照常把通知推送到 `push_mode` 选中的渠道（钉钉 / 飞书 / 微信 / Webhook）；
+        为 `false` 时只在没有客户端连着时才推。四个渠道共用这一个开关。设置页
+        「通知 → 移动端通知」的开关与 IM 的 `/push on|off` 命令写的是同一个字段。
+        热更新，改完下一次发送即生效。
+
         `user` 是用户本人的身份配置：`user.nickname` 是专家称呼你的名字（留空回退
         `User`；不能含引号 / 尖括号 / 逗号 / 控制字符，且不得与专家同名）；
         `user.profile` 是你的自述，注入系统提示词（上限 4000 字符）。
@@ -2757,7 +2795,9 @@ paths:
 
         子键：`tasks.retention_enabled` / `tasks.retention_days`（1–3650）、
         `tasks.notify_on_success` / `tasks.notify_on_failure`、`tasks.timezone`
-        （IANA 名称或空，非法值 400）；`share.allow_files` / `allow_sessions` /
+        （IANA 名称或空，非法值 400）；`todo.retention_enabled` /
+        `todo.retention_days`（1–3650，只清 `status=done` 且 `done_at` 早于
+        保留窗口的待办）；`share.allow_files` / `allow_sessions` /
         `allow_meetings` / `allow_download`、`share.link_ttl_days`（0–3650，0 = 永久）、
         `share.show_project_name`；`git_history.page_size`（1–200）。全部热更新。
 
@@ -2768,6 +2808,9 @@ paths:
         （`port_forward.transport must be a string`）。
 
         `welcome_dismissed` 只接受布尔值，热更新；客户端在关闭欢迎面板时写 `true`。
+
+        `push_always` 只接受布尔值（其他类型 400：`push_always must be a boolean`），
+        热更新；与 IM 的 `/push on|off` 命令写同一字段。
 
         `user.nickname` 非法值返回 400，与专家同名返回 **409**
         （`msgKey=UserNicknameTaken`）；`user.profile` 超 4000 字符返回 400
@@ -3490,7 +3533,7 @@ paths:
 
             `messages[].injected`（仅用户消息，`true` 时出现）：该消息是运行中
             插话（mid-turn steering）并入上一回复的，且该后端**不切分**回复
-            （claude/codex）——前端据此在气泡上标注「回复已并入上一轮」。切分型后端
+            （claude/codex/antigravity）——前端据此在气泡上标注「回复已并入上一轮」。切分型后端
             （CodeBuddy）不置此位。
 
             `cruise`：该会话的无人值守开关（`chat_sessions.context_state` 的 `cruise`
@@ -9077,6 +9120,12 @@ paths:
                           description: |
                             同名技能中实际生效那一条的 SKILL.md 路径。为空表示本行就是生效项。
                             清单会列出每一份拷贝（用户需要看到装了什么），但只有一条会被注入。
+                        deletable:
+                          type: boolean
+                          description: |
+                            该技能能否在设置页删除（`POST /api/skills/delete`）：市场安装、用户目录、
+                            专家原生目录为 true；git 检出、项目自带、应用、系统内置与自我提升托管的
+                            技能为 false（省略即不可删）。
                   skipped:
                     type: array
                     description: |
@@ -9270,6 +9319,46 @@ paths:
                   skill_count:
                     type: integer
                     description: 重扫后发现的技能总数
+
+  /api/skills/delete:
+    post:
+      tags: [Skills]
+      summary: 删除一个已发现的技能
+      operationId: skillsDelete
+      description: |
+        删除一个已发现技能的目录并重扫，`path` 是 `GET /api/skills` 里那一行的 SKILL.md 路径。
+        只允许删除本机磁盘上、且不会因同步而回来的来源：市场安装（同时清掉来源账本里那一行，
+        检查更新不再提示它）、用户目录、专家原生目录。git 检出、项目自带（`.agents/skills`）、
+        应用自带、系统内置与自我提升托管的技能会被拒绝（400）；扫描根目录本身就是技能时也拒绝，
+        避免把整个来源目录删掉。目录删除不可恢复。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path:
+                  type: string
+                  description: SKILL.md 的绝对路径（与 `GET /api/skills` 的 `skills[].path` 同口径）
+      responses:
+        "200":
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  name:
+                    type: string
+                    description: 被删技能的名字
+        "400":
+          description: 请求体不合法，或该来源不可删除
+        "404":
+          description: 该路径不在已发现的技能里
 
   /api/skills/write:
     post:
@@ -9989,6 +10078,7 @@ paths:
           description: 名称已被占用（`AgentNameTaken`），或等于群聊用户称谓（`AgentNameReserved`）
     patch:
       tags: [Agents]
+      summary: 部分更新 agent（改名 / 模型 / 人设 / 工具授权等）
       # The full field contract below is for whoever reads the API docs. A prompt
       # that runs /cb-agent or /cb-mcp needs the write shape and the few rules
       # that change behaviour, not the avatar/ACP-ownership/name-uniqueness prose
@@ -10078,7 +10168,7 @@ paths:
 
         `skill_allow` 是显式勾上的技能名（字符串数组，写入时规范化），`skill_unpicked`
         是显式取消的技能名。勾没勾的判据：在 `skill_allow` 里 → 勾；在 `skill_unpicked`
-        里 → 取消；两边都没写 → 按来源默认表（ClawBench 自带、应用自带、你主动加的
+        里 → 取消；两边都没写 → 按来源默认表（系统内置、自我提升维护的技能、应用自带、你主动加的
         目录 / Git 仓库 / 市场安装默认勾上；从别的专家目录与项目工作树扫到的默认
         不勾）。应用自带专家与普通专家同一套规则，清单里的 `skills` 只是初始勾选。
         专家自己目录里的技能不注入、也不用写进名单；`#技能名` 引用不受影响。
@@ -10476,7 +10566,7 @@ paths:
         `builtin` 是该专家自己目录里的技能（如 `.claude/skills`），**只读、不注入**：
         专家本来就有，ClawBench 再写一遍只会重复占用上下文。
 
-        `others` 是其他来源（ClawBench 自带、应用、用户目录、Git 仓库、市场安装、
+        `others` 是其他来源（系统内置、自我提升维护的技能、应用、用户目录、Git 仓库、市场安装、
         共享 `.agents/skills`、其他专家目录，以及**当前项目**的工作树 / 项目仓库 /
         项目目录——项目按请求 Cookie 限定）。`selected` 是服务端按统一判据
         （`skill_allow` / `skill_unpicked` / 来源默认表）算出的勾选状态；`locked`
@@ -11886,7 +11976,9 @@ paths:
       description: |
         列出待办（`project` 给项目路径时返回「该项目的 + 全局的」，缺省 = 全部项目）。`status` 筛状态（open / done / all）；
         `q` 是搜索词，匹配标题或说明（不区分大小写，`%`/`_`/`\` 已转义），传了 `q` 就忽略 `status`。
-        未知项目返回空列表而不是错误。`openCount` 是未完成条数（页签角标用）。
+        `scope` 筛作用域（project / global），`createdBy` 筛创建类型（manual / ai_auto / ai_assisted），
+        `sort` 选排序（`created_desc` 默认创建时间新→旧 / `due_asc` 截止日期近→远，没设的排最后）。
+        筛选值非法返回 400。未知项目返回空列表而不是错误。`openCount` 是未完成条数（页签角标用）。
       operationId: todosList
       parameters:
         - name: project
@@ -11905,9 +11997,29 @@ paths:
           description: 搜索词（匹配标题或说明，不区分大小写）；传了就忽略 status
           schema:
             type: string
+        - name: scope
+          in: query
+          description: 作用域筛选（project 只留本项目自己的 / global 只留全局级）
+          schema:
+            type: string
+            enum: [project, global]
+        - name: createdBy
+          in: query
+          description: 创建类型筛选（manual 用户手动 / ai_auto AI 主动 / ai_assisted AI 协助）
+          schema:
+            type: string
+            enum: [manual, ai_auto, ai_assisted]
+        - name: sort
+          in: query
+          description: 排序：created_desc（默认，创建时间新→旧）/ due_asc（截止日期近→远，没设的排最后）
+          schema:
+            type: string
+            enum: [created_desc, due_asc]
       responses:
         "200":
           description: 待办列表
+        "400":
+          description: 筛选值非法（scope / createdBy / sort 不在枚举内）
         "409":
           description: 待办功能已关闭（`msgKey=TodoDisabled`）
     post:
@@ -11917,6 +12029,9 @@ paths:
         新建一条待办（记在当前项目下）。`title` 必填（≤ 200 字），`detail` 可空（≤ 4000 字，Markdown），
         `dueDate` 可空、必须是 `YYYY-MM-DD` 或空串。`scope` 可空，缺省 `project`（当前项目）；
         `global` → project_id 置 0（所有项目可见），非法值 400。
+        `createdBy` 是创建类型，规则在服务端：浏览器新建一律记 `manual`（传什么都忽略）；
+        AI（带合法 MCP 令牌）新建必须显式传 `ai_auto`（AI 主动记下）或 `ai_assisted`（用户要求 AI 建），
+        漏传或传 `manual` 返回 400。创建后不可改（PATCH 不收这个字段）。
       operationId: todosCreate
       requestBody:
         required: true
@@ -11935,11 +12050,37 @@ paths:
                 scope:
                   type: string
                   enum: [project, global]
+                createdBy:
+                  type: string
+                  enum: [manual, ai_auto, ai_assisted]
+                  description: 创建类型。浏览器调用忽略此值（一律 manual）；AI 调用必填且只能是 ai_auto / ai_assisted
       responses:
         "200":
           description: 新建成功
         "400":
-          description: 标题缺失/超长，或 dueDate 格式不对，或 scope 非法
+          description: 标题缺失/超长，或 dueDate 格式不对，或 scope 非法，或 AI 调用时 createdBy 缺失/不是 ai_auto / ai_assisted
+        "409":
+          description: 待办功能已关闭（`msgKey=TodoDisabled`）
+
+  /api/todos/clear-done:
+    post:
+      tags: [Todo]
+      summary: 清空已完成待办
+      description: |
+        删除**当前项目**下所有已完成的待办（`status = done`），不可恢复。
+        全局待办（`project_id = 0`）不动——它们属于所有项目，不在单个项目的清空范围内；
+        自动清理（`todo.retention_enabled`）同样不动全局待办。
+        响应 `removed` 是实际删除的条数。MCP 调用需用户确认。
+      operationId: todosClearDone
+      responses:
+        "200":
+          description: 清空成功，`removed` 为删除条数
+        "403":
+          description: 没带项目 cookie（`NoProjectSelected`）
+        "404":
+          description: 项目未登记（`TodoNotFound`）
+        "405":
+          description: 非 POST（`MethodNotAllowed`）
         "409":
           description: 待办功能已关闭（`msgKey=TodoDisabled`）
 
@@ -15956,6 +16097,7 @@ paths:
   /api/connections/device/heartbeat:
     post:
       tags: [Connections]
+      operationId: connectionsDeviceHeartbeat
       summary: 独立桥接器登记在线心跳
       description: 独立桥接器（kind=connector）用 Authorization Bearer 设备凭据调用；服务端检查凭据及设备代次，并刷新最近在线时间。原生客户端（本机/桌面/安卓/鸿蒙）走登录会话自动登记，不需要心跳调用配对凭据之外的接口。
       security:
@@ -15967,6 +16109,7 @@ paths:
   /api/connections/device/ws:
     get:
       tags: [Connections]
+      operationId: connectionsDeviceWS
       summary: 设备命令通道（WebSocket）
       description: |
         桥接器与服务器之间的长连接，两种认证方式：
@@ -16009,6 +16152,7 @@ paths:
   /api/connections/devices:
     get:
       tags: [Connections]
+      operationId: connectionsDevicesList
       summary: 列出桥接器
       description: |
         列出本安装实例的全部桥接器：`kind=native`（本机服务端与每个用登录会话连上的原生客户端，
@@ -16025,6 +16169,7 @@ paths:
               schema: { type: object, properties: { devices: { type: array, items: { type: object } } } }
     put:
       tags: [Connections]
+      operationId: connectionsDeviceRename
       summary: 修改桥接器显示名
       description: |
         请求体 `{device_id, name}`。只改显示名（`name` 是纯标签：设备 id、凭据、已有映射与活动通道都不变），
@@ -16050,6 +16195,7 @@ paths:
           description: 桥接器不存在
     delete:
       tags: [Connections]
+      operationId: connectionsDeviceDelete
       summary: 删除设备
       description: |
         查询参数 `device_id`。把 `revoked` 置 1、`generation` 加一并立刻断开其活动命令通道，
@@ -16071,6 +16217,7 @@ paths:
   /api/connections/devices/reconnect:
     post:
       tags: [Connections]
+      operationId: connectionsDeviceReconnect
       summary: 让桥接器重连
       description: |
         请求体 `{device_id}`。主动断开该桥接器当前的命令通道，令客户端重新拨号建连
@@ -16097,6 +16244,7 @@ paths:
   /api/connections/devices/interfaces:
     post:
       tags: [Connections]
+      operationId: connectionsDeviceInterfaces
       summary: 让指定桥接器上报自己的网卡
       description: |
         请求体 `{device_id}`。只读、不扫描：经该设备的命令通道派发 `list_interfaces`，
@@ -16121,6 +16269,7 @@ paths:
   /api/connections/devices/listen-ports:
     post:
       tags: [Connections]
+      operationId: connectionsDeviceListenPorts
       summary: 让指定桥接器列出自己本机正在监听的端口
       description: |
         请求体 `{device_id}`。只读、只读该设备自己的系统套接字表：经该设备的命令通道派发
@@ -16146,6 +16295,7 @@ paths:
   /api/connections/test:
     post:
       tags: [Connections]
+      operationId: connectionsTest
       summary: 按映射测试目标 TCP 连通性
       description: |
         请求体 `{local_port}` 是某条已启用映射的监听端口。按对端类型分别测试：
@@ -16178,6 +16328,7 @@ paths:
   /api/connections/pairing-codes:
     post:
       tags: [Connections]
+      operationId: connectionsPairingCodeCreate
       summary: 生成一次性配对码
       description: |
         已登录用户生成短时（10 分钟）单次使用的配对码，用于给独立部署的桥接器配对。
@@ -16195,6 +16346,7 @@ paths:
   /api/connections/pair:
     post:
       tags: [Connections]
+      operationId: connectionsPair
       summary: 用配对码登记独立桥接器
       description: |
         公开接口（新下载的独立桥接器没有会话 Cookie，配对码即凭证）。配对码单次有效，
@@ -16223,6 +16375,7 @@ paths:
   /api/connections/scan:
     post:
       tags: [Connections]
+      operationId: connectionsScan
       summary: 由指定桥接器执行局域网扫描
       description: |
         请求体 `{device_id, cidr?}`。必须指定在线桥接器 ID，且该设备声明 `lan_scan` 能力位；
@@ -16250,6 +16403,7 @@ paths:
   /api/connections/bridge/release:
     get:
       tags: [Connections]
+      operationId: connectionsBridgeRelease
       summary: 列出当前服务端可下载的桥接器程序
       description: |
         公开接口。本地存在的构建返回 `source=local`、`url=/api/connections/bridge/download?platform=…`
@@ -16263,6 +16417,7 @@ paths:
   /api/connections/bridge/download:
     get:
       tags: [Connections]
+      operationId: connectionsBridgeDownload
       summary: 下载桥接器程序
       description: 公开接口；按平台返回数据目录中固定的桥接器文件（不拼接请求路径）。
       security: []
@@ -16282,7 +16437,7 @@ paths:
       operationId: workflowsList
       responses:
         "200":
-          description: 工作流列表（每行带 scope：project / global）
+          description: 工作流列表（每行带 scope：project / global；usesInput 表示流程里有没有节点用到 {{input}}）
     post:
       tags: [Workflows]
       summary: 新建工作流
@@ -16296,6 +16451,8 @@ paths:
         "400":
           description: 图或作用域不合法
   /api/workflows/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     get:
       tags: [Workflows]
       summary: 工作流详情（含图）
@@ -16308,13 +16465,14 @@ paths:
       summary: 保存整张图
       operationId: workflowsSave
       description: |
-        保存前跑结构校验（入口、可达、边、回边、规模、未知字段）。
-        配置缺失（智能体被删、模型不可用）不拦保存，由运行前检查拦。
+        保存不拦结构 / 配置问题（半成品也能存）：未知字段、流程名为空仍 400。
+        保存响应带 issues（这条流程还不能运行的全部问题），空数组 = 能跑。
+        运行（POST /run）与定时任务绑定会拦下 issues 非空的流程。
       responses:
         "200":
-          description: 保存成功
+          description: 保存成功（issues 非空表示半成品，还不能运行）
         "400":
-          description: 图不合法，details 带节点/边 id
+          description: 请求不合法（名称为空 / 未知字段 / 作用域非法）
     patch:
       tags: [Workflows]
       summary: 局部更新（改名 / 改描述 / 改作用域 / 带图时保存图）
@@ -16336,14 +16494,31 @@ paths:
         "200":
           description: 删除成功
   /api/workflows/{id}/check:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     get:
       tags: [Workflows]
-      summary: 检查清单（结构 + 配置缺失）
+      summary: 检查清单（结构 + 配置缺失 + 变量引用）
       operationId: workflowsCheck
+      description: 查库里保存的图。
       responses:
         "200":
-          description: 问题清单
+          description: 问题清单（issues 为空 = 能跑）
+    post:
+      tags: [Workflows]
+      summary: 检查一张还没保存的图
+      operationId: workflowsCheckGraph
+      description: |
+        请求体同保存：`{graph}`。只检查、不落库——画布上有未保存修改时用它，
+        检查规则与保存后查出来的完全一致（唯一一份 checkWorkflow）。
+      responses:
+        "200":
+          description: 问题清单（issues 为空 = 能跑）
+        "400":
+          description: 缺少图
   /api/workflows/{id}/snapshots:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     get:
       tags: [Workflows]
       summary: 运行快照列表（按图内容去重，最近用过的在前）
@@ -16356,14 +16531,31 @@ paths:
         "200":
           description: 快照列表（snapshots）
   /api/workflows/{id}/run:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     post:
       tags: [Workflows]
       summary: 手动运行
       operationId: workflowsRun
+      description: >-
+        可选 input：本次运行的初始输入（节点里 {{input}} 的来源，前端在点「运行」
+        时弹窗填好一起带进来）。创建后直接开始跑，没有「待开始」状态。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                input:
+                  type: string
+                  description: 本次运行的初始输入（{{input}} 的来源），可空
       responses:
         "200":
-          description: 运行已创建（runId + sessionId）
+          description: 运行已创建并开始（runId + sessionId）
   /api/workflows/{id}/layout:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     post:
       tags: [Workflows]
       summary: 自动排版（只算坐标，不落库）
@@ -16378,6 +16570,8 @@ paths:
         "400":
           description: 缺少图
   /api/workflows/{id}/generate-name:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     post:
       tags: [Workflows]
       summary: AI 自动命名工作流（返回候选名称，不落库）；优先参考第一次运行的用户输入，没跑过时用流程定义
@@ -16394,6 +16588,8 @@ paths:
         "200":
           description: 运行列表
   /api/workflow-runs/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     get:
       tags: [Workflows]
       summary: 运行详情（含节点记录与进度分解）
@@ -16406,6 +16602,8 @@ paths:
         "200":
           description: 运行详情
   /api/workflow-runs/{id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     post:
       tags: [Workflows]
       summary: 取消运行
@@ -16414,6 +16612,8 @@ paths:
         "200":
           description: 已取消
   /api/workflow-runs/{id}/pause:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     post:
       tags: [Workflows]
       summary: 暂停运行（可继续）
@@ -16422,6 +16622,8 @@ paths:
         "200":
           description: 已暂停
   /api/workflow-runs/{id}/resume:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     post:
       tags: [Workflows]
       summary: 暂停后继续
@@ -16430,6 +16632,8 @@ paths:
         "200":
           description: 已继续
   /api/workflow-runs/{id}/unattended:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     post:
       tags: [Workflows]
       summary: 切换本次运行的无人值守模式
@@ -16453,28 +16657,9 @@ paths:
           description: 已切换
         "409":
           description: 运行已结束
-  /api/workflow-runs/{id}/start:
-    post:
-      tags: [Workflows]
-      summary: 给待开始的手动运行填初始输入并开始跑
-      description: >-
-        手动创建且没带输入运行会停在 pending（初始输入改在运行会话里填）。这里传
-        input（节点里 {{input}} 的来源）并启动调度；input 为空表示「不填，直接开始」。
-      operationId: workflowRunsStart
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                input:
-                  type: string
-                  description: 本次运行的初始输入（{{input}} 的来源），可空
-      responses:
-        "200":
-          description: 已开始
   /api/workflow-runs/{id}/answer:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     post:
       tags: [Workflows]
       summary: 回答节点提问
@@ -16483,6 +16668,9 @@ paths:
         "200":
           description: 已回答
   /api/workflow-runs/{id}/nodes/{nodeId}/stop:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/NodeId"
     post:
       tags: [Workflows]
       summary: 单节点暂停（节点视图的终止按钮）
@@ -16506,6 +16694,9 @@ paths:
         "409":
           description: 这一步不在执行中
   /api/workflow-runs/{id}/nodes/{nodeId}/resume:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/NodeId"
     post:
       tags: [Workflows]
       summary: 单节点继续（暂停后接着跑）
@@ -16529,6 +16720,9 @@ paths:
         "409":
           description: 运行还在跑 / 这一步不在暂停状态
   /api/workflow-runs/{id}/nodes/{nodeId}/handoff:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/NodeId"
     post:
       tags: [Workflows]
       summary: 启动交接（催模型写交接卡跑一轮）
@@ -16552,6 +16746,9 @@ paths:
         "409":
           description: 运行已结束 / 这一步不在暂停状态
   /api/workflow-runs/{id}/nodes/{nodeId}/chat:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/NodeId"
     post:
       tags: [Workflows]
       summary: 在节点会话里追问该步骤的智能体
@@ -16612,6 +16809,13 @@ components:
       name: id
       in: path
       required: true
+      schema:
+        type: string
+    NodeId:
+      name: nodeId
+      in: path
+      required: true
+      description: 工作流运行里节点的稳定 id
       schema:
         type: string
     FilePath:

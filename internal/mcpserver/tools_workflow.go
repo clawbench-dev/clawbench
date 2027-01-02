@@ -26,7 +26,7 @@ func init() {
 
 // workflowConditionInput 对应 Edge.condition。
 type workflowConditionInput struct {
-	Type   string `json:"type" jsonschema:"条件类型：none（默认，无条件）或 prompt（按上一步输出是否符合提示词条件）"`
+	Type   string `json:"type" jsonschema:"条件类型：none（无条件，每次都走）或 prompt（条件边，必须填 prompt）"`
 	Prompt string `json:"prompt,omitempty" jsonschema:"prompt 时的条件：用一句白话写什么情况下走这条边，专家按它判断"`
 }
 
@@ -52,9 +52,8 @@ type workflowEdgeInput struct {
 	ID        string                  `json:"id" jsonschema:"边 id，图内唯一（如 e1）"`
 	From      string                  `json:"from" jsonschema:"起点节点 id"`
 	To        string                  `json:"to" jsonschema:"终点节点 id"`
-	Condition *workflowConditionInput `json:"condition,omitempty" jsonschema:"可选：按上一步输出走不同分支（条件提示词）；不填等于无条件"`
-	Default   bool                    `json:"default,omitempty" jsonschema:"是否默认边：上一步没命中任何出边时走这条（同源最多一条）"`
-	Label     string                  `json:"label,omitempty" jsonschema:"边上的文字（画布显示用）"`
+	Condition *workflowConditionInput `json:"condition,omitempty" jsonschema:"可选：不填等于无条件（每次都走，多条无条件边即并行全走）；填 type=prompt 加 prompt 就是条件边，prompt 必填，留空保存会 400"`
+	Label     string                  `json:"label,omitempty" jsonschema:"边上的文字（画布显示用），条件边会随条件一起给专家看"`
 	MaxLoops  int                     `json:"maxLoops,omitempty" jsonschema:"回边（指向上游的边）循环上限 1–20，默认 3"`
 }
 
@@ -74,26 +73,28 @@ type rawRunBrief struct {
 }
 
 type rawWorkflowSummary struct {
-	ID          string       `json:"id"`
-	Name        string       `json:"name"`
-	Description string       `json:"description"`
-	NodeCount   int          `json:"nodeCount"`
-	EdgeCount   int          `json:"edgeCount"`
-	Agents      []string     `json:"agents"`
-	LastRun     *rawRunBrief `json:"lastRun"`
-	CreatedAt   string       `json:"createdAt"`
-	UpdatedAt   string       `json:"updatedAt"`
+	ID          string             `json:"id"`
+	Name        string             `json:"name"`
+	Description string             `json:"description"`
+	NodeCount   int                `json:"nodeCount"`
+	EdgeCount   int                `json:"edgeCount"`
+	Agents      []string           `json:"agents"`
+	LastRun     *rawRunBrief       `json:"lastRun"`
+	Issues      []rawWorkflowIssue `json:"issues"`
+	CreatedAt   string             `json:"createdAt"`
+	UpdatedAt   string             `json:"updatedAt"`
 }
 
 type rawWorkflowDetail struct {
-	ID          string          `json:"id"`
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Graph       json.RawMessage `json:"graph"`
-	NodeCount   int             `json:"nodeCount"`
-	Agents      []string        `json:"agents"`
-	CreatedAt   string          `json:"createdAt"`
-	UpdatedAt   string          `json:"updatedAt"`
+	ID          string             `json:"id"`
+	Name        string             `json:"name"`
+	Description string             `json:"description"`
+	Graph       json.RawMessage    `json:"graph"`
+	NodeCount   int                `json:"nodeCount"`
+	Agents      []string           `json:"agents"`
+	Issues      []rawWorkflowIssue `json:"issues"`
+	CreatedAt   string             `json:"createdAt"`
+	UpdatedAt   string             `json:"updatedAt"`
 }
 
 type rawWorkflowIssue struct {
@@ -112,25 +113,29 @@ type workflowRunOut struct {
 }
 
 type workflowSummaryOut struct {
-	ID          string          `json:"id"`
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	NodeCount   int             `json:"node_count"`
-	EdgeCount   int             `json:"edge_count"`
-	Agents      []string        `json:"agents,omitempty"`
-	LastRun     *workflowRunOut `json:"last_run,omitempty"`
-	UpdatedAt   string          `json:"updated_at,omitempty"`
+	ID          string             `json:"id"`
+	Name        string             `json:"name"`
+	Description string             `json:"description,omitempty"`
+	NodeCount   int                `json:"node_count"`
+	EdgeCount   int                `json:"edge_count"`
+	Agents      []string           `json:"agents,omitempty"`
+	LastRun     *workflowRunOut    `json:"last_run,omitempty"`
+	Runnable    bool               `json:"runnable"`
+	Issues      []workflowIssueOut `json:"issues,omitempty"`
+	UpdatedAt   string             `json:"updated_at,omitempty"`
 }
 
 type workflowDetailOut struct {
-	ID          string          `json:"id"`
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	Graph       json.RawMessage `json:"graph"`
-	NodeCount   int             `json:"node_count"`
-	Agents      []string        `json:"agents,omitempty"`
-	CreatedAt   string          `json:"created_at,omitempty"`
-	UpdatedAt   string          `json:"updated_at,omitempty"`
+	ID          string             `json:"id"`
+	Name        string             `json:"name"`
+	Description string             `json:"description,omitempty"`
+	Graph       json.RawMessage    `json:"graph"`
+	NodeCount   int                `json:"node_count"`
+	Agents      []string           `json:"agents,omitempty"`
+	Runnable    bool               `json:"runnable"`
+	Issues      []workflowIssueOut `json:"issues,omitempty"`
+	CreatedAt   string             `json:"created_at,omitempty"`
+	UpdatedAt   string             `json:"updated_at,omitempty"`
 }
 
 type workflowIssueOut struct {
@@ -144,7 +149,9 @@ func toWorkflowSummaryOut(s rawWorkflowSummary) workflowSummaryOut {
 		ID: s.ID, Name: s.Name, Description: s.Description,
 		NodeCount: s.NodeCount, EdgeCount: s.EdgeCount,
 		Agents: s.Agents, UpdatedAt: s.UpdatedAt,
+		Runnable: len(s.Issues) == 0,
 	}
+	out.Issues = toWorkflowIssuesOut(s.Issues)
 	if s.LastRun != nil {
 		out.LastRun = &workflowRunOut{
 			Status: s.LastRun.Status, DoneNodes: s.LastRun.DoneNodes,
@@ -155,7 +162,24 @@ func toWorkflowSummaryOut(s rawWorkflowSummary) workflowSummaryOut {
 }
 
 func toWorkflowDetailOut(d rawWorkflowDetail) workflowDetailOut {
-	return workflowDetailOut(d)
+	out := workflowDetailOut{
+		ID: d.ID, Name: d.Name, Description: d.Description, Graph: d.Graph,
+		NodeCount: d.NodeCount, Agents: d.Agents, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
+		Runnable: len(d.Issues) == 0,
+	}
+	out.Issues = toWorkflowIssuesOut(d.Issues)
+	return out
+}
+
+func toWorkflowIssuesOut(in []rawWorkflowIssue) []workflowIssueOut {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]workflowIssueOut, 0, len(in))
+	for _, is := range in {
+		out = append(out, workflowIssueOut(is))
+	}
+	return out
 }
 
 // workflowIDPath 拼 /api/workflows/{id}。
@@ -197,6 +221,7 @@ func toolsWorkflow(srv *mcp.Server, gw *Gateway) {
 	registerCreateWorkflow(srv, gw)
 	registerUpdateWorkflow(srv, gw)
 	registerDeleteWorkflow(srv, gw)
+	registerStartWorkflow(srv, gw)
 }
 
 // ---------- list_workflows ----------
@@ -305,7 +330,8 @@ func registerCreateWorkflow(srv *mcp.Server, gw *Gateway) {
 			"edges 的 from/to 必须是节点 id；指向上游的边就是循环（maxLoops 上限）。" +
 			"坐标可以不填，工具会按层次自动摆好。" +
 			"提示词里可用 {{input}}（本次输入）、{{prev}}（上一步的交接内容）、{{step:节点id}}（指定节点的交接内容）、{{now}}（当前时间）、{{round}}（这个节点第几轮）、{{trigger}}（手动/定时触发）、{{project.path}}（运行所属项目的目录）。节点之间的交接靠 AI 写在回复末尾的 handoff 交接卡（含交接内容与走向），交接卡的说明与示例由引擎自动追加，提示词里不用写。" +
-			"交互模式下节点可以提问、会停下来等用户回答；节点开了 confirmBeforeHandoff 的，AI 写出交接卡后会停下来等用户点「提交到下一步」。无人值守时不问。创建后用 check_workflow 确认没有配置缺失。",
+			"交互模式下节点可以提问、会停下来等用户回答；节点开了 confirmBeforeHandoff 的，AI 写出交接卡后会停下来等用户点「提交到下一步」。无人值守时不问。" +
+			"半成品图也能保存（没入口、没选专家、提示词为空等都存得下），但返回里的 runnable=false + issues 会列出还差什么，按它补齐后再交付。",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args createWorkflowArgs) (*mcp.CallToolResult, any, error) {
 		if strings.TrimSpace(args.Name) == "" {
 			return nil, nil, fmt.Errorf("流程名不能为空")
@@ -342,7 +368,7 @@ func registerUpdateWorkflow(srv *mcp.Server, gw *Gateway) {
 		Name: "update_workflow",
 		Description: "修改工作流的名称、说明或图（只传要改的字段）。" +
 			"graph 是**整张替换**不是增量：先用 get_workflow 读原图，在返回的图上改完再整体传回来；只传一个节点会把其它节点删掉。" +
-			"改完用 check_workflow 复查。删除工作流用 delete_workflow，不在这里。",
+			"返回里的 runnable / issues 会告诉你这条流程还差什么才能跑（半成品也能保存）。删除工作流用 delete_workflow，不在这里。",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args updateWorkflowArgs) (*mcp.CallToolResult, any, error) {
 		path, err := workflowIDPath(args.ID)
 		if err != nil {
@@ -369,6 +395,56 @@ func registerUpdateWorkflow(srv *mcp.Server, gw *Gateway) {
 			return nil, nil, putErr
 		}
 		res, err := textResult(toWorkflowDetailOut(d))
+		return res, nil, err
+	})
+}
+
+// ---------- start_workflow ----------
+
+type startWorkflowArgs struct {
+	ID    string `json:"id" jsonschema:"要运行的工作流 id（从 list_workflows 取）"`
+	Input string `json:"input,omitempty" jsonschema:"本次运行的初始输入（节点里 {{input}} 的来源）；可空"`
+	Name  string `json:"name,omitempty" jsonschema:"运行会话的标题；不填沿用流程名（同项目重名自动加序号）"`
+}
+
+type startWorkflowOut struct {
+	RunID     string `json:"run_id" jsonschema:"运行 id"`
+	SessionID string `json:"session_id" jsonschema:"运行会话 id"`
+	Title     string `json:"title,omitempty" jsonschema:"运行会话标题（指定了 name 时是改名后的标题）"`
+}
+
+func registerStartWorkflow(srv *mcp.Server, gw *Gateway) {
+	addTool(srv, &mcp.Tool{
+		Name: "start_workflow",
+		Description: "运行一个工作流（流程）：立即建一次运行并开始跑，返回 run_id 与运行会话 session_id。" +
+			"用 id 指定流程（先 list_workflows 查，或 check_workflow 确认 runnable）；input 是节点里 {{input}} 的来源，可空。" +
+			"可用 name 指定运行会话的标题，不填沿用流程名。" +
+			"执行前会弹确认卡让用户点允许。",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args startWorkflowArgs) (*mcp.CallToolResult, any, error) {
+		path, err := workflowIDPath(args.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		body := map[string]any{}
+		if input := strings.TrimSpace(args.Input); input != "" {
+			body["input"] = input
+		}
+		var started struct {
+			RunID     string `json:"runId"`
+			SessionID string `json:"sessionId"`
+		}
+		if postErr := gw.Post(ctx, path+"/run", body, &started); postErr != nil {
+			return nil, nil, postErr
+		}
+		out := startWorkflowOut{RunID: started.RunID, SessionID: started.SessionID}
+		if name := strings.TrimSpace(args.Name); name != "" && started.SessionID != "" {
+			if patchErr := gw.Patch(ctx, "/api/ai/session/update",
+				map[string]any{"sessionId": started.SessionID, "title": name}, nil); patchErr != nil {
+				return nil, nil, patchErr
+			}
+			out.Title = name
+		}
+		res, err := textResult(out)
 		return res, nil, err
 	})
 }

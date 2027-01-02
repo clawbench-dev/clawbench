@@ -241,8 +241,6 @@ func (f *fakeExec) started() []nodeStart {
 func quietStreams(t *testing.T) {
 	t.Helper()
 	old := streamHooks
-	streamHooks.system = func(_, _, _ string) {}
-	streamHooks.user = func(_, _, _ string) {}
 	streamHooks.done = func(string) {}
 	streamHooks.finup = func(string, int64) {}
 	t.Cleanup(func() { streamHooks = old })
@@ -342,7 +340,7 @@ func TestEngine_NoHandoffPausesRunAndKeepsDownstream(t *testing.T) {
 	require.Equal(t, "boom", nodeError(t, "a"))
 }
 
-// 条件边的走向一条都没命中（又没有默认边）：节点落 paused 写「交出的走向没有
+// 条件边的走向一条都没命中（又没有无条件边）：节点落 paused 写「交出的走向没有
 // 命中任何连线」，下游不启动。
 func TestEngine_NoEdgeHitPausesWithReason(t *testing.T) {
 	useFixtureDB(t)
@@ -496,7 +494,7 @@ func TestEngine_SkippedNodeReactivatesWhenEdgeTaken(t *testing.T) {
 	useFixtureDB(t)
 
 	// s → 起草 → 评审 --e_rewrite(prompt)--> 起草
-	//                 └─ e_pass(default) --> 定稿
+	//                 └─ e_pass(prompt) --> 定稿
 	g := Graph{Version: 1, Nodes: []Node{
 		node("s"), node("draft"),
 		node("review"), node("final"),
@@ -508,7 +506,7 @@ func TestEngine_SkippedNodeReactivatesWhenEdgeTaken(t *testing.T) {
 			ID: "e_rewrite", From: "review", To: "draft",
 			Condition: Condition{Type: ConditionPrompt, Prompt: "需要改进"}, MaxLoops: 3,
 		},
-		{ID: "e_pass", From: "review", To: "final", Default: true, MaxLoops: 3},
+		{ID: "e_pass", From: "review", To: "final", Condition: Condition{Type: ConditionPrompt, Prompt: "通过"}, MaxLoops: 3},
 	}
 	g = g.normalized()
 	run := &Run{ID: "r_reenter", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: 4}
@@ -519,21 +517,17 @@ func TestEngine_SkippedNodeReactivatesWhenEdgeTaken(t *testing.T) {
 		seq: map[string][]nodeOutcome{
 			"review": {
 				{Status: NodeSucceeded, Output: "需要改进", Routes: []string{"e_rewrite"}, Handoff: &handoffInfo{Content: "需要改进", Routes: []string{"e_rewrite"}}},
-				{Status: NodeSucceeded, Output: "通过", Handoff: &handoffInfo{Content: "通过"}},
+				{Status: NodeSucceeded, Output: "通过", Handoff: &handoffInfo{Content: "通过", Routes: []string{"e_pass"}}},
 			},
 		},
 	}
 	e := newFakeEngine(t, run, exec)
-	var systems []string
-	streamHooks.system = func(_, _, text string) { systems = append(systems, text) }
-
 	res := e.drive(context.Background(), run)
 	require.Equal(t, RunSucceeded, res.status)
 	require.Equal(t, NodeSucceeded, run.State.NodeStatuses["final"], "定稿最终必须执行，不能停在 skipped")
 	require.Equal(t, 0, run.SkippedNodes, "定稿最终执行了，不再计为跳过")
 	require.Contains(t, exec.called(), "final")
 	require.Equal(t, "final", exec.called()[len(exec.called())-1], "定稿在评审通过后才执行")
-	require.Contains(t, systems, "第 4 步 · final 重新进入")
 }
 
 func TestEngine_ProgressNeverDecreases(t *testing.T) {

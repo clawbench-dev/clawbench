@@ -1565,7 +1565,7 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 	// the stored value is stable.
 	//
 	// 勾没勾的判据只有一条（skill.SkillPicked）：显式勾 → 勾；显式取消 → 不勾；
-	// 两边都没写 → 按来源的默认表（ClawBench 自带、应用自带、你主动加的默认勾
+	// 两边都没写 → 按来源的默认表（系统内置、自我提升维护的技能、应用自带、你主动加的默认勾
 	// 上；扫描发现的默认不勾）。所以 skill_allow 不再是一张「空 = 全不注入」的
 	// 白名单，而是「我明确勾了这些」。
 	//

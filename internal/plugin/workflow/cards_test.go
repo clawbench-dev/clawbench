@@ -164,7 +164,7 @@ func TestHandoff_RoutesPickConditionalEdges(t *testing.T) {
 		Edges: []Edge{
 			{ID: "e_a", From: "s", To: "a", Condition: Condition{Type: ConditionPrompt, Prompt: "命中 a"}},
 			{ID: "e_b", From: "s", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "命中 b"}},
-			{ID: "e_def", From: "s", To: "c", Condition: Condition{Type: ConditionNone}, Default: true},
+			{ID: "e_uncond", From: "s", To: "c", Condition: Condition{Type: ConditionNone}},
 		},
 	}.normalized()
 	run := &Run{ID: "r_route", WorkflowID: "wf", WorkflowName: "路由", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes), Unattended: true}
@@ -177,7 +177,7 @@ func TestHandoff_RoutesPickConditionalEdges(t *testing.T) {
 	require.Equal(t, RunSucceeded, res.status)
 	require.True(t, run.State.Verdicts["e_a"], "routes 里的第一条应走通")
 	require.True(t, run.State.Verdicts["e_b"], "routes 里的第二条也应走通（可一次命中多条）")
-	require.False(t, run.State.Verdicts["e_def"], "默认边不应被误走")
+	require.True(t, run.State.Verdicts["e_uncond"], "无条件边照样走（每次都走）")
 }
 
 // 交互式下模型没写交接卡：节点停在「等你回答」，不催也不失败（用户可能还没聊完）。
@@ -360,7 +360,7 @@ func TestSubmitHandoff_OldCardStillClickable(t *testing.T) {
 	waitRunSettled(t, "r3")
 }
 
-// 无人值守催卡：模型没写交接卡就发系统消息催它写，写出来才往下走。
+// 无人值守催卡：模型没写交接卡就在节点会话里发催卡提示，写出来才往下走。
 func TestHandoff_UnattendedNudgesUntilCardAppears(t *testing.T) {
 	useFixtureDB(t)
 	insertWorkflowChatTables(t)
@@ -369,10 +369,6 @@ func TestHandoff_UnattendedNudgesUntilCardAppears(t *testing.T) {
 	require.NoError(t, insertRun(run))
 
 	e := newEngine(run, "/tmp/proj", "sess-run")
-	var nudges []string
-	old := streamHooks.user
-	streamHooks.user = func(_, _, text string) { nudges = append(nudges, text) }
-	t.Cleanup(func() { streamHooks.user = old })
 	e.mu.Lock()
 	e.state = &run.State
 	e.mu.Unlock()
@@ -487,7 +483,7 @@ func insertWorkflowChatTables(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// SubmitHandoff：节点只有条件出边、交接卡没写 routes（或写错）、又没有默认边时，
+// SubmitHandoff：节点只有条件出边、交接卡没写 routes（或写错）、又没有无条件边时，
 // 按规格 §4.2 判这一步失败——不能 panic，也不能把运行留在 running 没人驱动。
 func TestSubmitHandoff_NoEdgeHitFailsNode(t *testing.T) {
 	useWorkflowRunDB(t)
@@ -744,7 +740,7 @@ func TestSubmitHandoff_RejectedWhenNodeNotPaused(t *testing.T) {
 	require.NotEmpty(t, SubmitHandoff("node_a", "card-np"), "这一步不在暂停状态，不能提交")
 }
 
-// 走向判不出来（条件边都没命中又没有默认边）：节点落回「已暂停 · 交出的走向
+// 走向判不出来（条件边都没命中又没有无条件边）：节点落回「已暂停 · 交出的走向
 // 没有命中任何连线」，运行保持 paused，下游不启动。
 func TestSubmitHandoff_NoEdgeMatchPausesWithReason(t *testing.T) {
 	useWorkflowRunDB(t)
@@ -772,35 +768,43 @@ func TestSubmitHandoff_NoEdgeMatchPausesWithReason(t *testing.T) {
 	require.NotEqual(t, NodeSucceeded, run.State.NodeStatuses["b"], "下游不启动")
 }
 
-// 没有默认边的节点：出边对照表不能说「都不满足就不写」——那会让模型空着写，
+// 没有无条件边的节点：出边对照表不能说「都不满足就不写」——那会让模型空着写，
 // 这一步必落「走向未命中」的暂停。必须明说 routes 不能空着。
 func TestRouteTable_TellsModelToPickOneWhenNoFallback(t *testing.T) {
-	withDefault := routeSpec{prompts: []routePrompt{{edgeID: "e1", condition: "通过时"}}, fallback: true}
-	require.Contains(t, routeTable(withDefault), "都不满足就不写")
+	withFallback := routeSpec{prompts: []routePrompt{{edgeID: "e1", condition: "通过时"}}, fallback: true}
+	require.Contains(t, routeTable(withFallback), "都不满足就不写")
 
 	noFallback := routeSpec{prompts: []routePrompt{{edgeID: "e1", condition: "通过时"}}}
 	require.NotContains(t, routeTable(noFallback), "都不满足就不写")
-	require.Contains(t, routeTable(noFallback), "没有默认边")
+	require.Contains(t, routeTable(noFallback), "没有无条件边")
 	require.Contains(t, routeTable(noFallback), "不能空着")
 
 	// 交接卡说明里的 routes 那句也跟着变。
 	require.Contains(t, handoffInstruction(noFallback), "至少要写一条最接近的")
-	require.Contains(t, handoffInstruction(withDefault), "都不满足时可以不写")
+	require.Contains(t, handoffInstruction(withFallback), "都不满足时可以不写")
 	require.NotContains(t, handoffInstruction(routeSpec{}), "至少要写一条")
 }
 
-// routeLabelsFor 要认得「有兜底边」：默认边或无条件边都算。
+// 出边对照表要带上连线名与它指向的节点名，帮模型选对走向。
+func TestRouteTable_IncludesLabelAndTarget(t *testing.T) {
+	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b")}}
+	g.Nodes[0].Name = "评审"
+	g.Nodes[1].Name = "修改"
+	g.Edges = []Edge{
+		{ID: "e1", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "需要修改时"}, Label: "打回修改"},
+	}
+	spec := routeLabelsFor(newNodeIndex(g.normalized()), "a")
+	table := routeTable(spec)
+	require.Contains(t, table, "e1：需要修改时")
+	require.Contains(t, table, "连线名：打回修改")
+	require.Contains(t, table, "去往：修改")
+}
+
+// routeLabelsFor 要认得「有无条件出边」。
 func TestRouteLabels_MarksFallbackEdge(t *testing.T) {
 	noFallback := Graph{Version: 1, Nodes: []Node{node("a"), node("b")}}
 	noFallback.Edges = []Edge{{ID: "e1", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}}}
 	require.False(t, routeLabelsFor(newNodeIndex(noFallback.normalized()), "a").fallback)
-
-	withDefault := noFallback
-	withDefault.Edges = []Edge{
-		{ID: "e1", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
-		{ID: "ed", From: "a", To: "b", Default: true},
-	}
-	require.True(t, routeLabelsFor(newNodeIndex(withDefault.normalized()), "a").fallback)
 
 	withPlain := noFallback
 	withPlain.Edges = []Edge{
@@ -838,7 +842,7 @@ var registerRouteMissNudgeBackend = sync.OnceFunc(func() {
 	ai.RegisterBackend(routeMissNudgeBackendName, func() ai.AIBackend { return &routeMissNudgeBackend{} })
 })
 
-// 无人值守下交出了交接卡、但 routes 一条都没命中（又没有默认边）：不直接落
+// 无人值守下交出了交接卡、但 routes 一条都没命中（又没有无条件边）：不直接落
 // 「走向未命中」的暂停，而是在同一节点会话里催它重选一条，选出后正常往下走。
 func TestHandoff_UnattendedRouteMissNudgesAndRetries(t *testing.T) {
 	useWorkflowRunDB(t)

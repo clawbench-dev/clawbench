@@ -33,6 +33,10 @@ const (
 	// SessionModelCommand lists the session's selectable models, or switches
 	// to one ("/model").
 	SessionModelCommand = "/model"
+	// SessionPushCommand shows or flips the "push while a client is online"
+	// switch ("/push", "/push on", "/push off"). It needs no session, so it
+	// works before any target is picked.
+	SessionPushCommand = "/push"
 )
 
 // RouteKind identifies how an inbound IM message should be handled.
@@ -56,8 +60,8 @@ const (
 	// user wants the project list.
 	RouteNewSession
 	// RouteHelp asks for the command reference ("/help"). It needs no session
-	// and no argument, so it is the one command that works before any target is
-	// picked.
+	// and no argument, so it works before any target is picked (like /ls,
+	// /status and /push).
 	RouteHelp
 	// RouteStatus reports the target session, its project and whether a turn
 	// is running ("/status"). Arg carries an optional row number.
@@ -66,6 +70,9 @@ const (
 	RouteListModels
 	// RouteSetModel switches the target session's model ("/model <序号|名称>").
 	RouteSetModel
+	// RoutePushAlways shows or flips push_always ("/push [on|off]"). Arg is the
+	// raw argument: "" = show, "on" / "off" = set.
+	RoutePushAlways
 	// RouteNoTarget means the user sent something routable but has no sticky
 	// session yet. The caller must reply with the "/ls" hint.
 	RouteNoTarget
@@ -82,7 +89,8 @@ const (
 func (k RouteKind) IsCommand() bool {
 	return k == RouteListSessions || k == RouteShowLastReply ||
 		k == RouteStopSession || k == RouteNewSession || k == RouteHelp ||
-		k == RouteStatus || k == RouteListModels || k == RouteSetModel
+		k == RouteStatus || k == RouteListModels || k == RouteSetModel ||
+		k == RoutePushAlways
 }
 
 // CommandWord returns the slash word that produced this kind, or "" when the
@@ -104,6 +112,8 @@ func (k RouteKind) CommandWord() string {
 		return SessionStatusCommand
 	case RouteListModels, RouteSetModel:
 		return SessionModelCommand
+	case RoutePushAlways:
+		return SessionPushCommand
 	}
 	return ""
 }
@@ -119,7 +129,7 @@ type Route struct {
 // ClassifyIncoming routes an inbound text message from an IM user.
 //
 // Precedence: a leading command word (/ls, /show, /stop, /new, /status,
-// /model, /help); then any other text goes to the sticky session (SessionID
+// /model, /push, /help); then any other text goes to the sticky session (SessionID
 // left empty for the caller to resolve). An empty/whitespace-only text with no
 // sticky session is RouteNoTarget — the same hint a bare file gets when nothing
 // was ever chosen. "@N" is handled by the caller before this point.
@@ -152,16 +162,9 @@ func classifyCommandWord(cmd, arg, stickySessionID string) (Route, bool) {
 			return Route{Kind: RouteListSessions}, true
 		}
 	case SessionShowCommand:
-		if arg == "" && stickySessionID == "" {
-			// No argument and no sticky target: there is nothing to show.
-			return Route{Kind: RouteNoTarget}, true
-		}
-		return Route{Kind: RouteShowLastReply, Arg: arg}, true
+		return sessionTargetCommand(RouteShowLastReply, arg, stickySessionID), true
 	case SessionStopCommand:
-		if arg == "" && stickySessionID == "" {
-			return Route{Kind: RouteNoTarget}, true
-		}
-		return Route{Kind: RouteStopSession, Arg: arg}, true
+		return sessionTargetCommand(RouteStopSession, arg, stickySessionID), true
 	case SessionNewCommand:
 		return Route{Kind: RouteNewSession, Arg: arg}, true
 	case SessionHelpCommand:
@@ -180,8 +183,22 @@ func classifyCommandWord(cmd, arg, stickySessionID string) (Route, bool) {
 			return Route{Kind: RouteListModels}, true
 		}
 		return Route{Kind: RouteSetModel, Arg: arg}, true
+	case SessionPushCommand:
+		// Bare "/push" shows the current setting; "on" / "off" sets it. The
+		// argument is passed through verbatim so the handler can answer a bad
+		// value with the usage line instead of silently sending it to the AI.
+		return Route{Kind: RoutePushAlways, Arg: arg}, true
 	}
 	return Route{}, false
+}
+
+// sessionTargetCommand 处理「要指定一个会话」的命令（/show、/stop）：没给参数
+// 也没粘着会话时没有可操作的目标，回 RouteNoTarget；否则带上参数走该命令。
+func sessionTargetCommand(kind RouteKind, arg, stickySessionID string) Route {
+	if arg == "" && stickySessionID == "" {
+		return Route{Kind: RouteNoTarget}
+	}
+	return Route{Kind: kind, Arg: arg}
 }
 
 // splitCommand splits a trimmed message into its leading command word and the

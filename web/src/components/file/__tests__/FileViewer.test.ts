@@ -1678,7 +1678,7 @@ describe('FileViewer', () => {
       await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate')
       await flushPromises()
 
-      expect(mockToastShow).toHaveBeenCalledWith('还没有配置通用辅助模型', { type: 'error', icon: 'warning' })
+      expect(mockToastShow).toHaveBeenCalledWith('还没有配置通用辅助模型', { type: 'warning' })
       expect(wrapper.find('.file-translate-text').exists()).toBe(false)
     })
   })

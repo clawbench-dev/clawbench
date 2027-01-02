@@ -15,7 +15,7 @@ import (
 // 条件走向（P2）
 // ---------------------------------------------------------------------------
 
-// routeGraph：a 三条出边——e_pass→b（条件提示词）、e_fix→c（条件提示词）、default→d。
+// routeGraph：a 三条出边——e_pass→b（条件提示词）、e_fix→c（条件提示词）、e_uncond→d（无条件）。
 func routeGraph() Graph {
 	g := Graph{Version: 1, Nodes: []Node{
 		node("a"), node("b"),
@@ -24,7 +24,7 @@ func routeGraph() Graph {
 	g.Edges = []Edge{
 		{ID: "e_pass", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
 		{ID: "e_fix", From: "a", To: "c", Condition: Condition{Type: ConditionPrompt, Prompt: "需要修改时"}},
-		{ID: "e_def", From: "a", To: "d", Default: true},
+		{ID: "e_uncond", From: "a", To: "d", Condition: Condition{Type: ConditionNone}},
 	}
 	return g.normalized()
 }
@@ -42,12 +42,11 @@ func TestEngine_RouteTagFollowsEdge(t *testing.T) {
 
 	res := e.drive(context.Background(), run)
 	require.Equal(t, RunSucceeded, res.status)
-	require.Equal(t, []string{"a", "c"}, exec.called(), "交接卡的 routes 命中 e_fix 就走 e_fix 边，不走 default")
+	require.Equal(t, []string{"a", "c", "d"}, exec.called(), "交接卡的 routes 命中 e_fix 就走 e_fix 边；无条件边每次都走")
 	require.Equal(t, NodeSkipped, run.State.NodeStatuses["b"])
-	require.Equal(t, NodeSkipped, run.State.NodeStatuses["d"])
 }
 
-func TestEngine_RouteNoTagFallsBackToDefault(t *testing.T) {
+func TestEngine_RouteNoTagTakesUnconditionalEdge(t *testing.T) {
 	useFixtureDB(t)
 
 	g := routeGraph()
@@ -57,13 +56,13 @@ func TestEngine_RouteNoTagFallsBackToDefault(t *testing.T) {
 	e := newFakeEngine(t, run, exec)
 
 	require.Equal(t, RunSucceeded, e.drive(context.Background(), run).status)
-	require.Equal(t, []string{"a", "d"}, exec.called(), "交接卡没写 routes 就走 default")
+	require.Equal(t, []string{"a", "d"}, exec.called(), "交接卡没写 routes 就只走无条件边")
 }
 
-func TestEngine_RouteNoTagNoDefaultFailsWithLabels(t *testing.T) {
+func TestEngine_RouteNoTagNoUnconditionalFailsWithLabels(t *testing.T) {
 	useFixtureDB(t)
 
-	// 只有两条 route 边，没有 default：不提交标签 ⇒ 源节点失败，错误列出可用标签。
+	// 只有两条 route 边，没有无条件边：不提交标签 ⇒ 源节点失败，错误列出可用标签。
 	g := Graph{Version: 1, Nodes: []Node{node("a"), node("b"), node("c")}}
 	g.Edges = []Edge{
 		{ID: "e_pass", From: "a", To: "b", Condition: Condition{Type: ConditionPrompt, Prompt: "通过时"}},
@@ -86,7 +85,7 @@ func TestEngine_RouteNoMatchStillFails(t *testing.T) {
 	useFixtureDB(t)
 
 	g := routeGraph()
-	// 去掉 default，提交一个不命中任何边的值。
+	// 去掉无条件边，提交一个不命中任何边的值。
 	g.Edges = g.Edges[:2]
 	run := &Run{ID: "rr4", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
 	require.NoError(t, insertRun(run))

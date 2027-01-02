@@ -61,15 +61,15 @@ function edge(id: string, from: string, to: string, extra: Record<string, unknow
 }
 
 /**
- * 点「运行」→ 进入运行会话（待开始）→ 在时间轴顶部的输入卡片里点「开始运行」
- * （输入框留空 = 不填直接开始）。
+ * 点「运行」→ 流程里有节点用到 {{input}}，先弹初始输入框 → 留空点「开始运行」
+ * （空输入也能开始）→ 进入运行会话。
  */
 async function clickRun(page: { locator: (sel: string) => any }) {
   await page.locator('[data-action="workflow-run"]').click()
+  const ok = page.locator('.dlg-ok')
+  await ok.waitFor({ state: 'visible', timeout: 15000 })
+  await ok.click()
   await page.locator('.wf-run-panel').waitFor({ state: 'visible', timeout: 20000 })
-  const start = page.locator('[data-action="workflow-run-start"]')
-  await start.waitFor({ state: 'visible', timeout: 15000 })
-  await start.click()
 }
 
 async function createFlow(name: string, graph: Graph = LINEAR_GRAPH): Promise<{ id: string; name: string }> {
@@ -441,5 +441,59 @@ test.describe('Workflow P6 — entry clarification', () => {
     // 结束标记是引擎标记，不能漏进气泡。
     await expect(page.locator('.chat-message.assistant').last()).not.toContainText('clarify-done')
     await expect(page.locator('.chat-message.assistant').last()).not.toContainText('"card":"handoff"')
+  })
+})
+
+/**
+ * Workflow P7 — half-finished flows can be saved but not run.
+ *
+ * A graph with structural problems (an edge pointing at a missing node) and
+ * config gaps (no agent, empty prompt) saves fine; the canvas shows a pending
+ * banner, the list card shows a pending badge, and clicking Run is blocked.
+ */
+const PENDING_GRAPH: Graph = {
+  version: 1,
+  nodes: [
+    agentNode('x1', '未配置的步骤', 80, ''),
+    agentNode('x2', '另一个步骤', 360, '继续。\n\n{{prev}}'),
+  ],
+  edges: [edge('e1', 'x1', 'x2'), edge('e2', 'x2', 'missing')],
+}
+
+test.describe('Workflow P7 — pending (half-finished) flow', () => {
+  test('saves, shows the banner and the card badge, and blocks the run', async ({ page }) => {
+    const name = `E2E 半成品 ${Date.now()}`
+    const created = await createFlow(name, PENDING_GRAPH)
+
+    await page.goto('/')
+    await page.locator('[data-tab="workflow"]').click()
+    await expect(page.locator('.workflow-list')).toBeVisible({ timeout: 15000 })
+
+    // 列表卡片上有「N 个问题待处理」徽标。
+    const card = page.locator('.workflow-card').filter({ hasText: name }).first()
+    await expect(card.locator('[data-role="workflow-pending-badge"]')).toBeVisible({ timeout: 10000 })
+
+    // 画布顶部有横幅，点一下内联展开问题清单。
+    await card.click()
+    await expect(page.locator('.wf-canvas-shell')).toBeVisible({ timeout: 15000 })
+    const banner = page.locator('[data-role="workflow-pending-banner"]')
+    await expect(banner).toBeVisible({ timeout: 10000 })
+    await expect(banner).toContainText(/还不能运行|cannot run yet/i)
+    await page.locator('[data-action="workflow-pending-banner"]').click()
+    await expect(page.locator('[data-role="workflow-issues"]')).toBeVisible({ timeout: 10000 })
+
+    // 点「运行」被拦：弹说明框，不建运行会话；关掉后横幅展开着。
+    await page.locator('[data-action="workflow-run"]').click()
+    await expect(page.locator('.dlg-msg')).toContainText(/配好才能运行|before this flow can run/i, { timeout: 10000 })
+    await page.locator('.dlg-ok').click()
+    await expect(page.locator('.wf-run-panel')).toHaveCount(0)
+
+    // 接口层面也拒绝运行（400）。
+    const resp = await projectApiFetch(`/api/workflows/${created.id}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    })
+    expect(resp.status).toBe(400)
   })
 })

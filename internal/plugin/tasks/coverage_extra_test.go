@@ -25,6 +25,28 @@ func TestEnsureWorkflowTarget_Errors(t *testing.T) {
 	_, err = store.WriteExec(`INSERT INTO workflows (id, project_id) VALUES ('wf-other', 999999)`)
 	require.NoError(t, err)
 	assert.Error(t, ensureWorkflowTarget(env.ProjectDir, "wf-other"))
+
+	// 同项目的半成品流程（工作流插件报「还不能跑」）也不允许绑定。
+	projectID, err := store.ProjectIDForPath(env.ProjectDir)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO workflows (id, project_id) VALUES ('wf-half', ?)`, projectID)
+	require.NoError(t, err)
+	_, err = store.WriteExec(`INSERT INTO workflows (id, project_id) VALUES ('wf-ok', ?)`, projectID)
+	require.NoError(t, err)
+	oldHook := service.WorkflowRunnableHook
+	service.WorkflowRunnableHook = func(id string) string {
+		if id == "wf-half" {
+			return "节点「a」还没有选择专家"
+		}
+		return ""
+	}
+	t.Cleanup(func() { service.WorkflowRunnableHook = oldHook })
+	err = ensureWorkflowTarget(env.ProjectDir, "wf-half")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not runnable")
+	assert.Contains(t, err.Error(), "还没有选择专家")
+	// 能跑的流程照常放行。
+	assert.NoError(t, ensureWorkflowTarget(env.ProjectDir, "wf-ok"))
 }
 
 func TestServeTasks_TargetKindValidation(t *testing.T) {

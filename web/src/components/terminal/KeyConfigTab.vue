@@ -6,8 +6,8 @@
         <span class="kcf-section-title">{{ t('terminal.keyConfigSelected') }}</span>
         <span class="kcf-count count-badge count-badge--md">{{ localSelected.length }}</span>
         <div class="kcf-selected-actions">
-          <button class="kcf-action-btn" @click="resetToDefault">{{ t('terminal.keyConfigReset') }}</button>
-          <button class="kcf-action-btn kcf-action-btn-danger" @click="clearAll">{{ t('terminal.keyConfigClear') }}</button>
+          <button class="text-btn kcf-action-btn" @click="resetToDefault">{{ t('terminal.keyConfigReset') }}</button>
+          <button class="text-btn kcf-action-btn kcf-action-btn-danger" @click="clearAll">{{ t('terminal.keyConfigClear') }}</button>
         </div>
       </div>
       <div v-if="localSelected.length > 0" class="kcf-selected-grid">
@@ -139,22 +139,8 @@ defineExpose({ getSelectedIds })
   gap: var(--space-3);
 }
 
-.kcf-action-btn {
-  font-size: var(--font-size-sm);
-  color: var(--accent-color);
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: var(--space-1) var(--space-3);
-  border-radius: 0;
-  transition: background var(--duration-base);
-  font-family: inherit;
-}
-
-.kcf-action-btn:active {
-  background: var(--bg-tertiary, #eee);
-}
-
+/* Shape / colours come from the shared `.text-btn` (design-guide §按钮 纯文字
+   动作); only the destructive variant's colour is local. */
 .kcf-action-btn-danger {
   color: var(--color-red);
 }

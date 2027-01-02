@@ -1356,3 +1356,122 @@ func TestServeSkillsWrite_MethodNotAllowed(t *testing.T) {
 	w := callHandler(ServeSkillsWrite, req)
 	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
 }
+
+// ── POST /api/skills/delete ────────────────────────────────────────────────
+
+// TestServeSkillsDelete_RemovesDeletableSkill pins the happy path: a skill in
+// a user directory goes from disk, its market ledger row goes too, and the
+// registry no longer lists it.
+func TestServeSkillsDelete_RemovesDeletableSkill(t *testing.T) {
+	setupSkillsEnv(t)
+	openMarketLedgerDB(t, model.DataDir)
+
+	userDir := model.ConfigInstance.Skills.Dirs[0]
+	writeSkillMD(t, filepath.Join(userDir, "alpha"), "alpha")
+	skill.ResetForTest()
+	skill.Global().ScanAll()
+	if _, err := store.WriteExec(`INSERT INTO market_installs
+		(kind, local_key, source_id, item_id, version, hash, installed_at)
+		VALUES ('skills', 'alpha', 's1', 'i1', '', '', 1)`); err != nil {
+		t.Fatal(err)
+	}
+
+	body := `{"path":` + strconv.Quote(filepath.Join(userDir, "alpha", "SKILL.md")) + `}`
+	req := httptest.NewRequest(http.MethodPost, "/api/skills/delete", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeSkillsDelete, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	_, statErr := os.Stat(filepath.Join(userDir, "alpha"))
+	assert.True(t, os.IsNotExist(statErr), "the skill directory must be removed")
+	var count int
+	require.NoError(t, store.ReadDB().QueryRow(
+		`SELECT COUNT(*) FROM market_installs WHERE kind='skills' AND local_key='alpha'`).Scan(&count))
+	assert.Zero(t, count, "the market ledger row must be dropped with the skill")
+	for _, s := range skill.Global().AllForProject("") {
+		assert.NotEqual(t, "alpha", s.Name)
+	}
+}
+
+// TestServeSkillsDelete_RefusesReadOnlySource pins the 400 for a source that
+// cannot be deleted here: an app-shipped skill is owned by its app.
+func TestServeSkillsDelete_RefusesReadOnlySource(t *testing.T) {
+	setupSkillsEnv(t)
+
+	appSkill := filepath.Join(model.DataDir, "apps", "demo-app", "skills", "appskill")
+	writeSkillMD(t, appSkill, "appskill")
+	skill.ResetForTest()
+	skill.Global().ScanAll()
+
+	path := filepath.Join(appSkill, "SKILL.md")
+	body := `{"path":` + strconv.Quote(path) + `}`
+	req := httptest.NewRequest(http.MethodPost, "/api/skills/delete", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeSkillsDelete, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	_, statErr := os.Stat(path)
+	assert.NoError(t, statErr, "a refused delete must not touch the disk")
+}
+
+func TestServeSkillsDelete_UnknownPathIs404(t *testing.T) {
+	setupSkillsEnv(t)
+
+	body := `{"path":` + strconv.Quote(filepath.Join(model.DataDir, "nope", "SKILL.md")) + `}`
+	req := httptest.NewRequest(http.MethodPost, "/api/skills/delete", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeSkillsDelete, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+func TestServeSkillsDelete_MethodNotAllowed(t *testing.T) {
+	setupSkillsEnv(t)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/skills/delete", http.NoBody)
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeSkillsDelete, req)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+}
+
+// TestServeSkills_ReportsDeletable pins the per-row flag the UI uses to decide
+// whether to draw the delete button.
+func TestServeSkills_ReportsDeletable(t *testing.T) {
+	setupSkillsEnv(t)
+
+	userDir := model.ConfigInstance.Skills.Dirs[0]
+	writeSkillMD(t, filepath.Join(userDir, "mine"), "mine")
+	skill.ResetForTest()
+	skill.Global().ScanAll()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/skills", http.NoBody)
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeSkills, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var resp skillsListResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	byName := map[string]skillInfoJSON{}
+	for _, s := range resp.Skills {
+		byName[s.Name] = s
+	}
+	assert.True(t, byName["mine"].Deletable, "a user-dir skill is deletable")
+	assert.True(t, byName["demo"].Deletable, "an agent-native directory on this machine is deletable")
+
+	// An app-shipped skill is owned by its app, never deleted from here.
+	writeSkillMD(t, filepath.Join(model.DataDir, "apps", "demo-app", "skills", "appskill"), "appskill")
+	skill.ResetForTest()
+	skill.Global().ScanAll()
+	req = httptest.NewRequest(http.MethodGet, "/api/skills", http.NoBody)
+	withAuthCookie(req, model.SessionToken)
+	w = callHandler(ServeSkills, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	resp = skillsListResponse{}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	for _, s := range resp.Skills {
+		if s.Name == "appskill" {
+			assert.False(t, s.Deletable, "an app skill is not deletable")
+		}
+	}
+}

@@ -61,6 +61,14 @@ interface DialogState {
    * execute the command the guard exists to stop.
    */
   confirmOnEnter: boolean
+  /**
+   * Prompt only: confirming with an empty field resolves `''` instead of `null`.
+   *
+   * Off by default because for most prompts an empty answer is meaningless and
+   * callers treat null as "cancelled". On for callers where an empty value is
+   * a real choice (starting a workflow run without any input).
+   */
+  allowEmpty: boolean
   /** Element this dialog is mounted into (panel/column); null = global body. */
   scopeTarget?: HTMLElement | null
   resolve: ((v: string | boolean | null) => void) | null
@@ -85,6 +93,7 @@ const state = ref<DialogState>({
   enterInsertsNewline: false,
   hint: '',
   confirmOnEnter: true,
+  allowEmpty: false,
   scopeTarget: null,
   resolve: null,
 })
@@ -105,6 +114,7 @@ function open(type: DialogState['type'], message: string, opts: {
   enterInsertsNewline?: boolean
   hint?: string
   confirmOnEnter?: boolean
+  allowEmpty?: boolean
   scopeTarget?: HTMLElement | null
 } = {}): Promise<string | boolean | null> {
   return new Promise(resolve => {
@@ -140,6 +150,7 @@ function open(type: DialogState['type'], message: string, opts: {
       enterInsertsNewline: opts.enterInsertsNewline ?? false,
       hint: opts.hint || '',
       confirmOnEnter: opts.confirmOnEnter ?? true,
+      allowEmpty: opts.allowEmpty ?? false,
       scopeTarget: isOverlayScopeVisible(rawScope) ? rawScope : null,
       resolve,
     }

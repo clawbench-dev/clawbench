@@ -11,6 +11,7 @@ import { appLog } from '@/utils/appLog'
 
 export type McpToolGroup =
     | 'history'
+    | 'session'
     | 'kb'
     | 'usage'
     | 'task'

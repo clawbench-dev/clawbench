@@ -46,15 +46,18 @@ describe('duplicate directed edges', () => {
     expect(canvas).toContain("toast.show(t('workflow.canvas.duplicateEdge')")
   })
 
-  it('also reports duplicates from pre-existing graphs in the local check', () => {
-    expect(canvas).toMatch(/for \(const d of duplicateDirectedEdges\(graph\.edges\)\)/)
-    expect(canvas).toContain("t('workflow.check.duplicateEdge'")
+  it('leaves the issue list to the server instead of a local check', () => {
+    // 检查只有服务端一份：画布不再自己算一份再合并。
+    expect(canvas).not.toContain('collectIssues')
+    expect(canvas).not.toMatch(/for \(const d of duplicateDirectedEdges\(graph\.edges\)\)/)
+    expect(canvas).toContain('checkWorkflow(props.workflowId')
   })
 
-  it('has both Chinese and English copy for the toast and the check row', () => {
+  it('has both Chinese and English copy for the toast', () => {
     const zh = readWebFile('src/i18n/locales/zh.ts')
     const en = readWebFile('src/i18n/locales/en.ts')
-    expect(zh).toContain('duplicateEdge:')
-    expect(en).toContain('duplicateEdge:')
+    // 检查行（workflow.check.duplicateEdge）已随本地检查一起删除，只剩 toast 那句。
+    expect(zh).toContain('这两个节点之间已经有同方向的连线了')
+    expect(en).toContain('already linked in this direction')
   })
 })

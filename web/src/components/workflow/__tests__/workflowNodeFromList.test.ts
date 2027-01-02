@@ -18,11 +18,12 @@ const LIST = readWebFile('src/components/session/SessionList.vue')
 const ROW_UTIL = readWebFile('src/utils/workflowRow.ts')
 
 describe('workflow active nodes in the session list', () => {
-  it('renders a child row per running / waiting node and nothing else', () => {
+  it('renders a node chip per running / waiting node and nothing else', () => {
     // 只认 running / paused；已结束与未开始的不列。
     expect(ROW_UTIL).toContain("n.status === 'running' || n.status === 'paused'")
-    // 子行挂在运行行内部（主行之下），不新增排序项。
-    expect(ROW).toContain('class="session-wf-nodes"')
+    // 节点胶囊挂在元信息行里（不再有独立的一行子行）。
+    expect(ROW).toContain('class="wf-chips"')
+    expect(ROW).not.toContain('session-wf-nodes')
     expect(ROW).toContain('v-for="node in wfNodes"')
     expect(ROW).toContain('@click.stop="openWorkflowNode(node)"')
   })

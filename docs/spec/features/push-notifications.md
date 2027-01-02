@@ -122,7 +122,7 @@ sequenceDiagram
 
 所有 IM 通知都经 `internal/push` 的三个入口选当前渠道：`push.Message`、`push.SessionEvent`、`push.TaskEvent`。`push_mode` 只让一个后端在跑，所以调用方不再各写一遍「试钉钉、再试飞书、再试微信」——这张渠道表只在一处维护。
 
-- 渠道包只负责传输、标题排版和「有客户端连着就不推」的抑制；服务层负责渲染文案。
+- 渠道包只负责传输、标题排版和「有客户端连着就不推」的抑制；服务层负责渲染文案。抑制的开关是 `push_always`（默认 `false`，配置顶层布尔）：为 `true` 时 `common.FanOut` 与 Webhook 的 `clientOnline()` 都直接放行，四个渠道（钉钉 / 飞书 / 微信 / Webhook）一致。设置页「移动端通知」的开关和 IM 的 `/push on|off` 写的是同一个字段（`common.SetPushAlways`：拿 `cfgwrite.Mu`、改内存、`cfgwrite.Patch` 落盘，失败回滚内存），两边天然同步；每次发送现读内存，改完立即生效
 - 推送成功后删掉对应的 pending event，避免离线 Android 重连时再弹一次（`pushMessageToIM`）。
 - `Message(title, body)`：标题+正文由调用方渲染（forge / 用量 / 邮件 / 应用）。正文**不带标题**，标题由渠道自己放：钉钉进卡片正文、飞书进卡片头、微信作首行。
 - `SessionEvent` / `TaskEvent`：会话与任务的通知文案随状态变化（回复提示、审批详情、失败原因），由各渠道渲染。
@@ -137,7 +137,7 @@ sequenceDiagram
 - **Markdown 单聊消息**：`SendMarkdownMessage()`（`internal/push/dingtalk/sender.go`）调用 `/v1.0/robot/oToMessages/batchSend` API，以 `sampleMarkdown` 格式发送，4000 字符截断（`truncateForDingTalk`）
 - **标题必须同时写进正文**：钉钉的 `msgParam.title` 只用于会话列表预览，卡片本身只渲染 `msgParam.text`。所以正文顶部要自带 `### <标题>`：会话/任务由各自的正文构造器写，其余（forge / 用量 / 邮件 / 应用）由 `PushMessage()` 统一补。服务层传下来的正文**不得**自己再带标题——飞书的卡片头和微信的首行都会再放一次，重复就成了两个标题
 - **文案本地化**：推送后端跑在各自 goroutine（IM 回调 / 终态钩子）里，没有 HTTP 请求上下文，故与 `AutoContinue` 一样走 `common.T()` → `i18n.LocalizerForLocale(model.Language)`——语言取前端持久化到服务端的值，默认中文。**此前所有文案硬编码中文**，英文界面用户收到的机器人消息也是中文。缺键回退到键本身（可见而非空白）
-- **DB Outbox 可靠投递**：`PushSessionEvent()` / `PushTaskEvent()`（`internal/push/dingtalk/push.go`）遍历 DB 订阅者列表逐个发送。**当 WS 客户端在线时抑制推送**——避免重复通知。订阅者数据由 `internal/service/dingtalk_subscribers.go` 管理
+- **DB Outbox 可靠投递**：`PushSessionEvent()` / `PushTaskEvent()`（`internal/push/dingtalk/push.go`）遍历 DB 订阅者列表逐个发送。**当 WS 客户端在线时抑制推送**——避免重复通知（`push_always` 为 `true` 时不再抑制，见「统一分发」）。订阅者数据由 `internal/service/dingtalk_subscribers.go` 管理
 - **交互式命令**：用户在钉钉单聊中发 `@{短ID} 消息内容` 即可向对应会话发送消息。`handleSessionCommand()`（`internal/push/dingtalk/session_command.go`）解析短 ID、匹配运行中会话、入队消息。`handleSessionList()` 列出最近会话按项目分组。消息正文**保留多行**——解析正则使用 `(?s)` 内联标志使 `.` 匹配换行，否则 `@会话ID` 后的多行消息会被截断为第一行；钉钉与飞书共用 `ParseSessionCommand`，一处修复两边生效
 - **粘性会话（无 ID 默认发送）**：不带 `@{短ID}` 的文本、以及文件/图片消息，一律发往该用户**最近一次成功发送过的会话**（`last_session_id`，见下）。首次使用（无记录）回复「发送 /ls 查看会话列表」。`/ls` 是显式列出会话列表的命令，取代了旧的隐式行为（任何无 `@` 前缀的消息都回列表）。用户显式 `@{短ID}` 发送成功后会把粘性目标切换到该会话；**发送失败不切换**，否则用户的下一条无前缀消息会静默进入一个刚拒绝过它的会话
 - **收发文件与图片**：用户向机器人发送文件（`msgtype=file`）或图片（`msgtype=picture`）时，机器人下载并以**纯附件消息**（`content=""`、`files=[entry]`）发往目标会话。下载为两步：先用 `downloadCode` 换临时下载链接（`POST /v1.0/robot/messageFiles/download`），再 GET 该链接。落盘到该会话项目的 `.clawbench/uploads/`，与网页上传同目录；大小上限复用 `upload.max_size_mb`（超限回复提示并丢弃，不留半截文件）。回调**立即 ack**，下载在 goroutine 中异步执行——钉钉会重投未及时 ack 的帧，同步下载会造成重复消息
@@ -158,7 +158,7 @@ sequenceDiagram
 - **Lark SDK WebSocket 长连接**：`Manager`（`internal/push/feishu/manager.go`）通过飞书 Lark SDK（`larksuite/oapi-sdk-go/v3/ws`）建立 WebSocket 长连接，注册事件回调处理单聊消息。连接生命周期含 OnReady/OnError/OnDisconnected/OnReconnected 四个钩子
 - **交互式卡片（Interactive Card）**：`SendPostMessage()`（`internal/push/feishu/sender.go`）调用 `/open-apis/im/v1/messages` API，使用 `msg_type="interactive"` 发送交互式卡片消息，支持 Markdown 渲染（飞书 Post 消息不支持 Markdown 渲染，需用交互式卡片）。4000 字符截断（`truncateForFeishu`）
 - **文案本地化**：与钉钉同走 `common.T()`（`internal/push/common/text.go`）。钉钉与飞书少数文案仅强调/语序不同（如订阅提示、会话列表首行），故按平台分列键（`PushSubscribedNoAvailableDingtalk` / `...Feishu`），以保留各自既有输出
-- **DB Outbox 可靠投递**：`PushSessionEvent()` / `PushTaskEvent()`（`internal/push/feishu/push.go`）遍历 DB 订阅者列表逐个发送。**当 WS 客户端在线时抑制推送**——避免重复通知。订阅者数据由 `internal/service/feishu_subscribers.go` 管理，存储在 `feishu_subscribers` 表（`user_id`、`chat_id`、`user_name`、`source`）
+- **DB Outbox 可靠投递**：`PushSessionEvent()` / `PushTaskEvent()`（`internal/push/feishu/push.go`）遍历 DB 订阅者列表逐个发送。**当 WS 客户端在线时抑制推送**——避免重复通知（`push_always` 为 `true` 时不再抑制，见「统一分发」）。订阅者数据由 `internal/service/feishu_subscribers.go` 管理，存储在 `feishu_subscribers` 表（`user_id`、`chat_id`、`user_name`、`source`）
 - **交互式命令**：用户在飞书单聊中发 `@{短ID} 消息内容` 即可向对应会话发送消息。`handleSessionCommand()`（`internal/push/feishu/stream.go`）解析短 ID、匹配运行中会话、入队消息。`handleSessionList()` 列出最近会话按项目分组
 - **粘性会话与收发文件**：与钉钉行为对齐——不带 `@{短ID}` 的文本和文件/图片消息发往该用户最近成功发送过的会话；`/ls` 显式列出会话；无记录时回复选择提示。文件（`message_type=file`，`file_key`）与图片（`message_type=image`，`image_key`）通过 `GET /open-apis/im/v1/messages/{message_id}/resources/{file_key}?type=file|image` 下载（`type` 按消息类型取 `file` 或 `image`），以纯附件消息发往目标会话。落盘目录与大小上限同钉钉；回调同样立即 ack、下载异步
 - **富文本（文字 + 图片同发）**：飞书对应 `msgtype=post`，内容在 `{"zh_cn":{"title":...,"content":[[{"tag":"text",...},{"tag":"img","image_key":...}]]}}`。`extractTextContent` 只取文本，因此内嵌 `<img>` 会被静默丢弃（历史缺陷）。`parsePost`（`internal/push/feishu/stream.go`）同时收集 `tag=="img"` 的 `image_key` 与正文；`extractTextContent` 的输出保持原样（它前置 title，且有测试固化），路由改用**不含 title 的正文**
@@ -203,6 +203,7 @@ sequenceDiagram
 | `/stop [短ID]` | 停止目标会话正在执行的回合并清空其排队消息；回复区分「运行中」与「本来就没在运行」 |
 | `/new` | 列出全部已注册项目（1..N） |
 | `/new <序号>` / `/new <完整路径>` | 用默认专家在该项目建空会话，建完把粘性目标切过去 |
+| `/push [on\|off]` | 查看或切换 `push_always`（客户端在线时也推送到钉钉 / 飞书 / 微信 / Webhook）：不带参数只报当前状态，`on` / `off` 写入配置并落盘；其它参数回用法说明。不需要目标会话 |
 | `/help` | 回一份命令说明（命令词、参数形状、`@短ID` 与 `@序号` 的用法、默认会话的来源与粘性规则）。**不需要目标会话**，因此是唯一在「还没选过会话」时也能用的命令 |
 | `@{短ID} 文本` 的序号写法 `@N 文本` | 编号取自最近一次 `/ls` 列表；**只发 `@N`（后面空白也算）时只把当前会话切到第 N 个并回一句确认**，不发空消息 |
 | 其它文本 | 发往当前会话 |

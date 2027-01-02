@@ -3575,6 +3575,7 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
         String executionId = intent.getStringExtra("execution_id");
         String eventType = intent.getStringExtra("event_type");
         String projectPath = intent.getStringExtra("project_path");
+        String workflowNodeExtra = intent.getStringExtra("workflow_node");
         AppLog.i(TAG, "MainActivity: handleNotificationIntent - sessionId=" + sessionId
                 + ", taskId=" + taskId + ", executionId=" + executionId
                 + ", eventType=" + eventType + ", projectPath=" + projectPath);
@@ -3721,6 +3722,17 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
                 org.json.JSONObject detail = new org.json.JSONObject();
                 detail.put("sessionId", sessionId);
                 if (projectPath != null) detail.put("projectPath", projectPath);
+                // A card raised by a workflow node names that node: the Web
+                // shell lands on the node's view instead of the run overview
+                // (same payload the browser push click builds). Kept as the
+                // camelCase object handleOpenSession reads.
+                if (workflowNodeExtra != null && !workflowNodeExtra.isEmpty()) {
+                    try {
+                        detail.put("workflowNode", new org.json.JSONObject(workflowNodeExtra));
+                    } catch (Exception e) {
+                        AppLog.w(TAG, "MainActivity: ignoring malformed workflow_node extra", e);
+                    }
+                }
                 // Store as pending navigation for cold-start fallback (getPendingNavigation bridge)
                 pendingNavigation = detail;
                 AppLog.i(TAG, "MainActivity: stored pendingNavigation=" + detail.toString());
@@ -3745,6 +3757,7 @@ public class MainActivity extends AppCompatActivity implements BrowserHost {
             intent.removeExtra("session_id");
             intent.removeExtra("project_path");
             intent.removeExtra("event_type");
+            intent.removeExtra("workflow_node");
             AppLog.i(TAG, "MainActivity: cleared intent extras to prevent re-dispatch");
         } else {
             AppLog.i(TAG, "MainActivity: handleNotificationIntent - no session_id or task_id in intent extras");

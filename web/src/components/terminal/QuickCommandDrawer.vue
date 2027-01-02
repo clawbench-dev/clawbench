@@ -55,8 +55,19 @@
       </div>
 
       <template v-if="activeTab === 'saved'">
-        <ItemListShell v-if="commands.length > 0" v-model:items="localCommands" @end="onDragEnd">
-            <div v-for="cmd in localCommands" :key="cmd.id" class="item-list-shell__item">
+        <div v-if="commands.length > 0" class="qc-scope-filter">
+          <FilterSelect
+            data-role="quick-command-filter-scope"
+            :model-value="scopeFilter"
+            :options="scopeOptions"
+            :caption="t('common.scopeFilterLabel')"
+            :all-label="t('terminal.filterAll')"
+            all-value=""
+            @update:model-value="(v) => (scopeFilter = String(v) as '' | 'project' | 'global')"
+          />
+        </div>
+        <ItemListShell v-if="filteredCommands.length > 0" :items="filteredCommands" @update:items="onItemsReorder" @end="onDragEnd">
+            <div v-for="cmd in filteredCommands" :key="cmd.id" class="item-list-shell__item">
               <div class="item-list-shell__row" :class="{ 'qc-hidden': cmd.hidden }">
                 <span class="drag-handle">≡</span>
                 <span class="item-list-shell__label">
@@ -80,6 +91,10 @@
               </div>
             </div>
         </ItemListShell>
+        <div v-else-if="commands.length > 0" class="item-list-shell__empty">
+          <ZapIcon class="qc-empty-icon empty-state__icon" />
+          <span>{{ t('terminal.filterEmptyScope') }}</span>
+        </div>
         <div v-else class="item-list-shell__empty">
           <ZapIcon class="qc-empty-icon empty-state__icon" />
           <span>{{ t('terminal.quickCommandsEmpty') }}</span>
@@ -140,6 +155,7 @@ import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import SegmentedTabs from '@/components/common/SegmentedTabs.vue'
+import FilterSelect from '@/components/common/FilterSelect.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import ItemListShell from '@/components/common/ItemListShell.vue'
 import QuickCommandEditModal from './QuickCommandEditModal.vue'
@@ -189,6 +205,17 @@ const activeTab = ref<'saved' | 'recent'>('saved')
 // shell's history files behind the user's back either.
 const historyEnabled = computed(() => localConfig.terminalHistoryEnabled !== false)
 const localCommands = ref<QuickCommand[]>([...commands.value])
+/** 作用域筛选：'' = 不限，project / global。 */
+const scopeFilter = ref<'' | 'project' | 'global'>('')
+const scopeOptions = computed(() => [
+  { value: 'project', label: t('common.scopeProject') },
+  { value: 'global', label: t('common.scopeGlobal') },
+])
+const filteredCommands = computed(() =>
+  scopeFilter.value
+    ? localCommands.value.filter((c) => (c.project_only ? 'project' : 'global') === scopeFilter.value)
+    : localCommands.value,
+)
 const deleteConfirmId = ref<number | null>(null)
 const editOpen = ref(false)
 const editingCommand = ref<QuickCommand | null>(null)
@@ -319,7 +346,7 @@ const importer = createJsonImporter({
       : reason === 'kindMismatch'
         ? 'terminal.importKindMismatch'
         : 'terminal.importInvalidFile'
-    toast.show(t(key), { icon: 'warning', type: 'error' })
+    toast.show(t(key), { type: 'warning' })
   },
   onSummary: ({ imported, skipped }) => {
     toast.show(t('terminal.importSuccess', { imported, skipped }), { icon: 'success', type: 'success' })
@@ -344,7 +371,14 @@ async function doDelete(id: number) {
   }
 }
 
+// 拖拽排序只在「不筛作用域」时生效：筛出来的只是子集，拿它整体重排会把没显示的条目位置弄乱。
+function onItemsReorder(items: unknown) {
+  if (scopeFilter.value) return
+  localCommands.value = items as QuickCommand[]
+}
+
 async function onDragEnd() {
+  if (scopeFilter.value) return
   const ids = localCommands.value.map(c => c.id)
   const ok = await reorderCommands(ids)
   if (!ok) {

@@ -12,6 +12,7 @@
       :workflow-id="snapshotWorkflowId"
       :snapshot-run-id="snapshotRunId"
       @back="closeSnapshot"
+      @open-exec="openExecution"
     />
     <WorkflowCanvas
       v-else
@@ -34,23 +35,18 @@
  * "back from the canvas" and "a template was just created" both land on the
  * same, single piece of state; neither child needs to know the other exists.
  */
-import { inject, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import { useDataRefresh } from '@/composables/useDataRevision'
 import { useSessionIdentity } from '@/composables/useSessionIdentity'
 import { usePanelBack } from '@/composables/useBackHandler'
-import { useNavigationContext } from '@/composables/useNavigationContext'
-import type { BackReason } from '@/composables/useNavigationStateMachine'
 import WorkflowList from '@/components/workflow/WorkflowList.vue'
 import WorkflowCanvas from '@/components/workflow/WorkflowCanvas.vue'
-import { openSnapshotRequest, openWorkflowRequest } from './newRequest'
+import { openWorkflowRequest } from './newRequest'
+import { requestOpenWorkflowNode } from './nodeRequest'
 
 const props = defineProps<{ active: boolean }>()
 
 const sessionIdentity = useSessionIdentity()
-// 从运行会话点「查看快照」进来时记着跳转来源；返回先回那一栏（不是画布）。
-const navigation = useNavigationContext()
-const navigateBack = inject<(reason: BackReason) => Promise<boolean>>('navigateBack', async () => false)
-
 const emit = defineEmits<{
   /** A manual run was created: the host should open its session. */
   'run-started': [sessionId: string]
@@ -82,7 +78,7 @@ function closeEditor() {
 }
 
 /**
- * 打开某次运行的只读快照页（从运行详情或画布的快照面板进来）。
+ * 打开某次运行的只读快照页（从画布头部的「历史快照」侧边面板进来）。
  *
  * 进快照页会卸载编辑画布（两个分支 v-else-if / v-else），所以先过它的未保存
  * 守卫：有未保存修改就弹「保存 / 放弃 / 取消」，取消就留在原地不动。
@@ -95,31 +91,41 @@ async function openSnapshot(payload: { runId: string; workflowId: string }) {
   }
   snapshotWorkflowId.value = payload.workflowId || editing.value || ''
   snapshotRunId.value = payload.runId
-  // 只有本来就在这张流程的画布上（历史快照面板）才留着 editing：返回时回到画布。
-  // 从运行会话进来时 editing 留空——返回是回会话（跳转来源），不是回画布。
 }
 
-/** 快照页返回：有跳转来源（从运行会话的「查看快照」进来）就交给统一的返回
- *  状态机回那一栏，跟内滑 / 安卓返回键同一条路；没有来源（从画布的历史快照
- *  面板进来）就回流程画布，没流程 id 时回列表。 */
-async function closeSnapshot() {
+/** 快照页返回：回流程画布（没流程 id 时回列表）。 */
+function closeSnapshot() {
   snapshotRunId.value = null
-  if (navigation.hasOrigin.value && await navigateBack('header')) return
   if (!snapshotWorkflowId.value) editing.value = null
 }
 
-// 内滑 / 安卓返回键走的是状态机的「回跳转来源」那一步，不经过 closeSnapshot：
-// 来源被消费掉时把快照页一起收掉，否则窄屏切回会话后再点工作流页签，还会停在
-// 刚才那张只读快照上（宽屏左栏同理）。
-watch(
-  () => navigation.hasOrigin.value,
-  (has, had) => {
-    if (had && !has && snapshotRunId.value) snapshotRunId.value = null
-  },
-)
-
 function onCreated(id: string) {
   editing.value = id
+}
+
+/**
+ * 快照页的节点配置面板里点了某一次执行：切到那条运行会话并请聊天面板进那次
+ * 执行的节点视图（带 execId，同一步多轮是不同会话）。
+ */
+async function openExecution(payload: { sessionId: string; nodeId: string; name: string; execId: string }) {
+  if (!payload?.sessionId || !payload?.nodeId) return
+  requestOpenWorkflowNode({
+    sessionId: payload.sessionId,
+    nodeId: payload.nodeId,
+    name: payload.name || payload.nodeId,
+    execId: payload.execId || '',
+  })
+  try {
+    if (sessionIdentity.currentSessionId.value !== payload.sessionId) {
+      // 这条运行可能是归档的（或定时触发的隐藏运行会话）：不带 includeArchived
+      // 时 GET /api/ai/chat 会 404，被当成「会话没了」甩到别的会话去。跟
+      // App.vue 里从任务执行跳会话同一个写法。
+      await sessionIdentity.switchSession(payload.sessionId, undefined, { includeArchived: true })
+    }
+    sessionIdentity.openChatPanel()
+  } catch {
+    // 切换失败也不阻断：会话与节点视图的请求都还在，用户可以从会话列表点进去。
+  }
 }
 
 /**
@@ -160,23 +166,12 @@ watch(
   { immediate: true },
 )
 
-// 运行详情点了「查看快照」：直接进只读快照页（页签是懒挂载的，可能先到）。
 // 页签开着时一轮 AI 结束可能改了工作流（AI 用工具新建/修改流程）：重取列表。
 // 只在列表页（没进画布、没在快照页）时拉，画布里的未保存修改不受影响。
 useDataRefresh(['project'], () => {
   if (!props.active || editing.value || snapshotRunId.value) return
   void listRef.value?.reload?.()
 })
-
-watch(
-  openSnapshotRequest,
-  (req) => {
-    if (!req) return
-    openSnapshotRequest.value = null
-    void openSnapshot(req)
-  },
-  { immediate: true },
-)
 </script>
 
 <style scoped>

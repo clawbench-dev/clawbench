@@ -39,7 +39,7 @@ async function clear(): Promise<void> {
     await apiDelete('/api/notifications')
     toast.show(t('settings.items.notificationsCleared'), { icon: 'success', type: 'success' })
   } catch {
-    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error' })
+    toast.show(t('settings.saveFailed'), { type: 'warning' })
   } finally {
     clearing.value = false
   }

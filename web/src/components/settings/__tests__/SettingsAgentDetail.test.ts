@@ -1508,7 +1508,7 @@ describe('SettingsAgentDetail', () => {
     )
     expect(mockToastShow).toHaveBeenCalledWith(
       'openai 提供商不能用于只读 anthropic 协议的后端（冲突专家：A、B）',
-      expect.objectContaining({ type: 'error' }),
+      expect.objectContaining({ type: 'warning' }),
     )
   })
 
@@ -1518,7 +1518,7 @@ describe('SettingsAgentDetail', () => {
 
     await bindProvider(wrapper, 6)
 
-    expect(mockToastShow).toHaveBeenCalledWith('Save failed', expect.objectContaining({ type: 'error' }))
+    expect(mockToastShow).toHaveBeenCalledWith('Save failed', expect.objectContaining({ type: 'warning' }))
   })
 
   const tokenProvider = { id: 7, name: 'CodeBuddy Token', protocol: 'private', baseUrl: '', hasKey: true }

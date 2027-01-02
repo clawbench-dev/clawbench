@@ -30,7 +30,8 @@ type FanOutArgs struct {
 	Mode string
 	// Title is used for logs only (WeChat sends the body alone).
 	Title string
-	// Clients suppresses the broadcast while a UI is connected.
+	// Clients suppresses the broadcast while a UI is connected, unless
+	// push_always is on (see PushAlways).
 	Clients ConnectedClients
 	// Subscribers is the recipient list.
 	Subscribers SubscriptionSource
@@ -64,7 +65,7 @@ func FanOut(ctx context.Context, args FanOutArgs) bool {
 		return false
 	}
 
-	if args.Clients != nil && args.Clients.HasConnectedClients() {
+	if args.Clients != nil && args.Clients.HasConnectedClients() && !PushAlways() {
 		slog.Info(args.Channel+": push skipped", "reason", "client-online", "title", args.Title)
 		return false
 	}

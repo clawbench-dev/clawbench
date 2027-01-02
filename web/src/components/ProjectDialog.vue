@@ -25,7 +25,7 @@
              "" already means the filesystem top level. Home must not be
              repurposed as "project root", nor a filesystem-root crumb added. -->
         <DirBreadcrumb :path="browsePath === '/' ? '' : browsePath" :project-scoped="false" @navigate="onBreadcrumbNavigate" />
-        <button class="dir-jump-btn jump-btn" @click="jumpOpen = true" :title="t('jump.button')">
+        <button class="icon-btn dir-jump-btn jump-btn" @click="jumpOpen = true" :title="t('jump.button')">
           <CornerUpRight :size="14" />
         </button>
       </div>
@@ -47,10 +47,10 @@
         <FileIcon :path="item.name" :is-dir="true" :size="28" class="item-icon" />
         <span class="item-name">{{ item.name }}</span>
         <template v-if="!isRootLevel">
-          <button class="item-action-btn" @click.stop="doRename(item)" :title="t('common.rename')">
+          <button class="icon-btn icon-btn--lg" @click.stop="doRename(item)" :title="t('common.rename')">
             <Pencil :size="14" />
           </button>
-          <button class="item-action-btn danger" @click.stop="doDelete(item)" :title="t('common.delete')">
+          <button class="icon-btn icon-btn--lg icon-btn--danger" @click.stop="doDelete(item)" :title="t('common.delete')">
             <Trash2 :size="14" />
           </button>
         </template>
@@ -221,7 +221,7 @@ async function loadBrowse() {
         browseItems.value = (data.items || []).filter(i => i.type === 'dir')
     } catch {
         browseItems.value = []
-        if (toast) toast.show(t('projectDialog.loadFailed'), { icon: 'warning', type: 'error', duration: 5000 })
+        if (toast) toast.show(t('projectDialog.loadFailed'), { type: 'warning', duration: 5000 })
     } finally {
         loading.value = false
     }
@@ -383,25 +383,10 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
+/* Geometry and hover come from the shared `.icon-btn`; only the trailing pin
+   is local (see FileManagerContent's breadcrumb row). */
 .dir-jump-btn {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--toolbar-btn-size, calc(24 * var(--dp)));
-  height: var(--toolbar-btn-size, calc(24 * var(--dp)));
   margin-left: auto;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-sm, 6px);
-  background: transparent;
-  color: var(--text-secondary, #666);
-  cursor: pointer;
-}
-
-.dir-jump-btn:hover {
-  background: var(--bg-secondary, #eee);
-  color: var(--text-primary);
 }
 
 /* Content */
@@ -433,36 +418,14 @@ onBeforeUnmount(() => {
 .item-icon { flex-shrink: 0; width: 28px; height: 28px; }
 .item-name { flex: 1; font-size: var(--font-size-md); font-weight: var(--font-weight-medium); color: var(--text-primary, #1a1a1a); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* Item action buttons */
-.item-action-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(28 * var(--dp));
-  height: calc(28 * var(--dp));
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-muted, #999);
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background var(--duration-base), color var(--duration-base);
-}
-@media (hover: hover) {
-  .item-action-btn:hover {
-    background: var(--bg-tertiary, #f0f0f0);
-    color: var(--text-primary, #1a1a1a);
-  }
-  .item-action-btn.danger:hover {
-    color: #dc2626;
-  }
-}
-.dialog-item.selected .item-action-btn {
+/* Item action buttons: shape, hover and the danger tint come from the shared
+   `.icon-btn` / `.icon-btn--danger`; only the "on the selected (accent) row the
+   glyph must go white" override is local. */
+.dialog-item.selected .icon-btn {
   color: rgba(255,255,255,0.7);
 }
 @media (hover: hover) {
-  .dialog-item.selected .item-action-btn:hover {
+  .dialog-item.selected .icon-btn:hover {
     background: rgba(255,255,255,0.15);
     color: #fff;
   }

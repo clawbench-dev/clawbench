@@ -31,7 +31,8 @@ const i18n = createI18n({
           skillsAgentNoProjectHint: 'select a project',
           skillsAgentAppOverwriteHint: 'overwritten on upgrade',
           capFilterAll: 'All',
-          capFilterBuiltin: 'ClawBench built-in',
+          capFilterBuiltin: 'Built-in',
+          capFilterSelfImprove: 'Self-improvement',
           capFilterApp: 'App',
           capFilterMyDir: 'My directories',
           capFilterGit: 'Git repos',
@@ -46,8 +47,8 @@ const i18n = createI18n({
           skillsSourceGit: 'Repo {name}',
           skillsSourceOther: 'Agent {agent}',
           skillsSourceApp: 'App · {name}',
-          skillsSourceShipped: 'Shipped with ClawBench',
-          skillsSourceBuiltin: 'ClawBench built-in',
+          skillsSourceShipped: 'Built-in',
+          skillsSourceSelfImprove: 'Self-improvement',
           skillsSourceShared: 'Generic',
         },
       },
@@ -149,9 +150,20 @@ describe('AgentSkillsDrawer', () => {
       others: [row({ name: 'factory', source_kind: 'shipped', source_label: 'shipped', selected: true })],
       selectedCount: 1,
     })
-    expect(wrapper.text()).toContain('Shipped with ClawBench')
+    expect(wrapper.text()).toContain('Built-in')
     await wrapper.find('.cap-chips__chip[data-filter="builtin"]').trigger('click')
     expect(wrapper.text()).toContain('factory')
+  })
+
+  it('gives self-improvement skills their own label and filter chip', async () => {
+    const wrapper = mountDrawer({
+      others: [row({ name: 'tidy', source_kind: 'user', source_label: 'self-improve', selected: true })],
+      selectedCount: 1,
+    })
+    expect(wrapper.text()).toContain('Self-improvement')
+    expect(wrapper.find('.cap-chips__chip[data-filter="builtin"]').exists()).toBe(false)
+    await wrapper.find('.cap-chips__chip[data-filter="selfimprove"]').trigger('click')
+    expect(wrapper.text()).toContain('tidy')
   })
 
   it('shows the app-overwrite hint only for app agents', () => {

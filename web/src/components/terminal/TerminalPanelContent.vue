@@ -1104,7 +1104,7 @@ async function pasteIntoTerminal(term: TerminalType) {
   } catch {
     // Includes the desktop shell refusing an untrusted sender, a WebView without
     // clipboard permission, and a page that is not a secure context.
-    toast.show(t('terminal.clipboardReadFailed'), { icon: 'warning', type: 'error' })
+    toast.show(t('terminal.clipboardReadFailed'), { type: 'warning' })
     return
   }
   if (!text) {
@@ -1161,7 +1161,7 @@ const tabManager = useTerminalTabs(getWsUrl, {
         updateSelectionFromTerm(term)
         toast.show(t('terminal.copied'), { icon: 'success', type: 'success' })
       }, () => {
-        toast.show(t('terminal.copyFailed'), { icon: 'warning', type: 'error' })
+        toast.show(t('terminal.copyFailed'), { type: 'warning' })
       })
       return false
     })
@@ -1780,7 +1780,7 @@ async function openConnectedSessionTab(
     // would leave an orphan shell nobody can reach (idle_timeout defaults to
     // 0 = never). Close it explicitly before telling the user.
     fetch(`/api/terminal/close?session=${encodeURIComponent(sessionId)}`, { method: 'POST' }).catch(() => {})
-    toast.show(t('terminal.tabLimitReached'), { icon: 'warning', type: 'error', duration: 2500 })
+    toast.show(t('terminal.tabLimitReached'), { type: 'warning', duration: 2500 })
     return
   }
   const tab = tabManager.createTab('', {
@@ -1854,7 +1854,7 @@ async function connectRecent(r: RecentConnection) {
     })
     await openConnectedSessionTab(r.kind, res.sessionId, res.title)
   } catch (e) {
-    toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(e instanceof Error ? e.message : String(e), { type: 'warning', duration: 3000 })
   } finally {
     recentBusyId.value = ''
   }
@@ -2114,7 +2114,7 @@ async function runPendingCommand() {
     // that process instead of a shell prompt. A new tab also guarantees the
     // shell starts at its prompt.
     if (!canCreateMore.value) {
-      toast.show(t('terminal.tabLimitReached'), { icon: 'warning', type: 'error', duration: 2500 })
+      toast.show(t('terminal.tabLimitReached'), { type: 'warning', duration: 2500 })
       return
     }
     const tab = tabManager.createTab()
@@ -2160,7 +2160,7 @@ async function openPendingSerial() {
     rememberRecent(recent)
     await openConnectedSessionTab('serial', res.sessionId, res.title)
   } catch (e) {
-    toast.show(e instanceof Error ? e.message : t('terminal.serialRefused'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(e instanceof Error ? e.message : t('terminal.serialRefused'), { type: 'warning', duration: 3000 })
   } finally {
     runningPendingSerial = false
     emit('serial-handled')

@@ -148,7 +148,7 @@
 | `recommend_enabled` | `false` | 每条回复后生成「下一步建议」 |
 | `recommend_context_messages` | `10` | 生成建议时参考最近几条消息 |
 | `fork_context_budget` | `100000` | 分叉 / 回溯时最多带多少字的历史过去，超出的省略 |
-| `auto_continue_enabled` | `false` | 回合异常中断（崩溃、空回复、后端报错）时自动发一句「继续」。手动取消的不会续 |
+| `auto_continue_enabled` | `false` | 回合异常中断（崩溃、空回复、后端报错）时自动发一句「继续」。手动取消的不会续；服务重启打断的会话、定时任务、工作流运行也在启动后自动续上 |
 | `auto_continue_max_retries` | `3` | 自动续接最多几次。`-1`＝不限（服务端仍有内部上限），`0`＝不重试 |
 | `restart_resume_window_minutes` | `60` | 重启后，多久以内被中断的回合才自动续上。`0`＝不看时间，一律续 |
 | `auto_rename_enabled` | `true` | 会话第一次有标题时，用 AI 摘要生成名字。没配通用辅助模型时自动退回本地标题，所以默认是开的 |
@@ -415,6 +415,7 @@
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | `push_mode` | `native` | 往手机和 IM 发消息走哪条：`native`（原生推送）/ `dingtalk` / `feishu` / `wechat` / `webhook` / `disabled`（全关） |
+| `push_always` | `false` | 开启后，即使 ClawBench 客户端正开着，通知也照常推送到钉钉 / 飞书 / 微信 / Webhook（会和应用内提醒重复）；关闭时只在客户端没打开时推。设置页「移动端通知」里有开关，也可以在 IM 里发 `/push on` / `/push off` 切换，`/push` 看当前状态 |
 | `dingtalk.app_key` / `app_secret` / `agent_id` | 空 | 钉钉企业应用的凭据 |
 | `dingtalk.users` | 空 | 单聊推送的 userId 列表 |
 | `feishu.app_id` / `app_secret` | 空 | 飞书企业应用凭据 |
@@ -651,6 +652,8 @@ AI 通过内置 MCP 的 `browser_*` 工具驱动它，用户能在页签里看�
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | `enabled` | `true` | 总开关。**缺键默认开**（`config.yaml` 里没写过这个键的老安装保持开着）。写 `false` 才是关掉：页签从功能编排里消失，`/api/todos*` 一律 409，到期提醒 worker 停下；已存待办保留 |
+| `retention_enabled` | `false` | 是否自动清理**已完成**的待办。默认关，因为删待办不可逆 |
+| `retention_days` | `30` | 已完成待办保留几天（1–3650），超过后自动删除。未完成的永远不删；没有完成时间的老数据也不删；全局待办同样不删（与「清空已完成」一致） |
 
 > 界面入口：设置 → 功能编排。左侧栏的「待办」页签。
 
@@ -692,7 +695,7 @@ MCP 服务、技能、应用三个配置页里「从市场添加」用到的源�
 | `markets.apps.sources.url` | `index.json` 的地址 |
 | `markets.apps.sources.token` | 私有市场令牌，只写不回显 |
 
-> 界面入口：三个配置页顶部的「市场源」条。一般不用手改，从这里加、改、删最省事。
+> 界面入口：三个配置页底部的「从市场添加」按钮打开市场弹层，已接的源、添加、改名、换令牌、停用与删除都在弹层的源管理里。一般不用手改，从界面加、改、删最省事。
 
 ### 智能体进程环境 `shell_env`
 

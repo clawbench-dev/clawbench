@@ -56,6 +56,7 @@ const i18n = createI18n({
           mcpToolNeedsConfirm: 'Needs confirmation',
           mcpToolGroup: {
             history: 'Conversation history',
+            session: 'Sessions',
             kb: 'Knowledge base',
             usage: 'Usage & cost',
             task: 'Scheduled tasks',

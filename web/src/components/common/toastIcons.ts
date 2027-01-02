@@ -83,6 +83,7 @@ const TOAST_ICONS: Record<ToastIconKey, unknown> = {
  */
 const DEFAULT_BY_TYPE: Record<ToastType, ToastIconKey> = {
     success: 'success',
+    warning: 'warning',
     error: 'error',
     info: 'info',
     loading: 'info',

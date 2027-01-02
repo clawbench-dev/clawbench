@@ -126,7 +126,7 @@ async function quoteToChat(): Promise<void> {
     quoteQuestion.openComposer({ quote, label: quote.filePath })
   } catch (e) {
     appLog.w('MailListItem', 'quote failed', e)
-    toast.show(t('common.operationFailed'), { type: 'error', icon: 'warning' })
+    toast.show(t('common.operationFailed'), { type: 'warning' })
   } finally {
     quoting.value = false
   }

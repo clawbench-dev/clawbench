@@ -288,8 +288,8 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 
 	var row *RunNode
 	if d.row != nil {
-		// 同一次执行的延续：复用那一条节点记录，不另起一行、不再写「第 N 步」
-		// 分隔行（那条在首次启动时已经写过了）。
+		// 同一次执行的延续：复用那一条节点记录，不另起一行（运行会话里也不写
+		// 「第 N 步」分隔行——主会话是壳，一条聊天记录都不写）。
 		ok, rerr := resumeRunNode(d.row.ID, d.row.ExecSeq)
 		if rerr == nil && ok {
 			row = d.row
@@ -303,7 +303,6 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 		}
 	}
 	if row == nil {
-		e.streamStepStart(run, n)
 		var err error
 		row, err = e.startNodeRow(n, iter, state)
 		if err != nil {
@@ -556,13 +555,13 @@ func (e *engine) takeEdges(run *Run, state *runState, n Node, row *RunNode, out 
 	sig := edgeSignal{routes: out.Routes}
 	taken, gerr := evaluateEdges(e.idx, n.ID, sig)
 	if gerr != nil {
-		e.markNoEdgeHit(run, state, n, row, gerr)
+		e.markNoEdgeHit(run, state, n, row)
 		return false, runResult{}
 	}
 
 	// 走了的边：计数、判定留痕、激活下游。
 	for _, edge := range taken {
-		if err := e.takeEdge(run, state, n, edge); err != nil {
+		if err := e.takeEdge(state, edge); err != nil {
 			reason := err.Error()
 			var ge *GraphError
 			if errors.As(err, &ge) && ge.Reason != "" {
@@ -576,7 +575,7 @@ func (e *engine) takeEdges(run *Run, state *runState, n Node, row *RunNode, out 
 
 // markNoEdgeHit 处理「一个出边都没命中」：节点落 paused，原因写「交出的走向
 // 没有命中任何连线」，出边记为没走（下游不会被判跳过：paused 的上游不算已结束）。
-func (e *engine) markNoEdgeHit(run *Run, state *runState, n Node, row *RunNode, gerr *GraphError) {
+func (e *engine) markNoEdgeHit(run *Run, state *runState, n Node, row *RunNode) {
 	state.NodeStatuses[n.ID] = NodePaused
 	// row 为 nil 时（SubmitHandoff 从等待态直接判边）没有可改写的记录行。
 	if row != nil {
@@ -587,13 +586,12 @@ func (e *engine) markNoEdgeHit(run *Run, state *runState, n Node, row *RunNode, 
 			slog.Warn("workflow: annotate node error failed", "err", err)
 		}
 	}
-	e.sys(run, gerr.Msg)
 	e.markNoEdgeTaken(state, n.ID)
 	e.persistProgress(run, state)
 }
 
 // takeEdge 记录一条走了的边，可能激活下游或被循环上限拦下。
-func (e *engine) takeEdge(run *Run, state *runState, from Node, edge *Edge) error {
+func (e *engine) takeEdge(state *runState, edge *Edge) error {
 	if state.Verdicts == nil {
 		state.ensure()
 	}
@@ -607,7 +605,6 @@ func (e *engine) takeEdge(run *Run, state *runState, from Node, edge *Edge) erro
 		limit := e.idx.graph.effectiveMaxLoops(*edge)
 		if state.EdgeCounts[edge.ID] > limit {
 			msg := fmt.Sprintf("边 %s 超过循环上限 %d 次", edge.ID, limit)
-			e.sys(run, msg)
 			return &GraphError{Status: 0, Msg: msg, Reason: withDetail(reasonLoopLimit, edge.ID), Issues: []Issue{{EdgeID: edge.ID, Message: msg}}}
 		}
 	}
@@ -628,13 +625,6 @@ func (e *engine) takeEdge(run *Run, state *runState, from Node, edge *Edge) erro
 		state.NodeStatuses[edge.To] = NodePending
 	}
 
-	to, ok := e.nodeByID[edge.To]
-	if ok {
-		e.streamEdgeTaken(run, from, edge, to)
-		if reentered {
-			e.streamReentered(run, to)
-		}
-	}
 	return nil
 }
 
@@ -680,7 +670,6 @@ func (e *engine) markSkippable(state *runState) bool {
 			skip := e.shouldSkip(state, view, id)
 			if skip {
 				e.skipNode(state, id)
-				e.streamSkippedNode(id)
 				changed = true
 				skippedAny = true
 			}
@@ -812,15 +801,6 @@ func canActivateIn(idx *graphIndex, id string, state *runState) bool {
 		}
 	}
 	return false
-}
-
-// streamSkippedNode 写跳过消息。
-func (e *engine) streamSkippedNode(id string) {
-	n, ok := e.nodeByID[id]
-	if !ok {
-		return
-	}
-	e.streamSkipped(&Run{SessionID: e.runSessionID}, n)
 }
 
 // skipNode 把节点标 skipped（跳过仍可被后续回边重新激活）。
@@ -1301,8 +1281,6 @@ func (e *engine) applyCommand(run *Run, state *runState, cmd runCommand) error {
 		row, _ := latestNodeWithSession(run.ID, cmd.nodeID)
 		if row != nil && row.SessionID != "" {
 			emitNodeUser(runProjectPath(run), run.SessionID, row.SessionID, cmd.answer)
-		} else {
-			emitUser(runProjectPath(run), run.SessionID, cmd.answer)
 		}
 		// 节点这一轮交出过交接卡 → 用户是在对交接内容提意见（"chat"）；否则是回答提问。
 		reason := resumeReasonAnswer

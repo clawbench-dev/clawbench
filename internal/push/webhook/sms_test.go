@@ -92,7 +92,7 @@ func TestSMSOnlyOnRequestedCompletions(t *testing.T) {
 	if err := TestSend(context.Background(), model.ConfigInstance.Webhook); err != nil || <-received == "" {
 		t.Fatal("test preview", err)
 	}
-	setClientOnline(t, true)
+	setClientOnline(t)
 	if PushSessionEvent("s", "completed", "session", longReply, "/proj", "", "") || len(received) != 0 {
 		t.Fatal("online send")
 	}

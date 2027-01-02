@@ -148,7 +148,7 @@ async function joinRunning(token: string): Promise<void> {
   const bridge = getNative()
   if (bridge?.openShareLink) {
     const ok = await bridge.openShareLink(link)
-    if (!ok) toast.show(t('liveShare.joinInvalid'), { type: 'error', icon: 'warning' })
+    if (!ok) toast.show(t('liveShare.joinInvalid'), { type: 'warning' })
     return
   }
   window.open(link, '_blank', 'noopener')

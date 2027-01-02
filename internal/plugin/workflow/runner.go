@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"strings"
 	"time"
 
@@ -119,6 +118,15 @@ const (
 	reasonStuck          = "stuck"
 )
 
+// cancelReasonForTurn 把「这一轮被取消」的原因翻成节点暂停原因：服务正在
+// 关闭时算重启打断（reasonRestart），其余是用户点了终止（reasonStoppedByUser）。
+func cancelReasonForTurn() string {
+	if service.IsShuttingDown() {
+		return reasonRestart
+	}
+	return reasonStoppedByUser
+}
+
 // reasonFromTurnErr 把一轮 RunTurn 的 Err 归成暂停原因：超时归 timeout，
 // 其余带原文当细节（原文可能来自后端，仅作说明）。
 func reasonFromTurnErr(errMsg string) string {
@@ -152,56 +160,6 @@ func handoffParseReason(detail string) string {
 // noAgentReason 拼「专家不存在」的原因（带 id）。
 func noAgentReason(agentID string) string {
 	return withDetail(reasonNoAgent, agentID)
-}
-
-// pauseReasonMessage 把原因代码翻成中文短句：只给写进会话的系统消息用
-// （界面上的暂停原因由前端按当前语言翻译）。
-func pauseReasonMessage(reason string) string { //nolint:gocyclo // 原因代码到中文短句的穷举映射，拆开反而看不出全貌
-	code, detail := splitReason(reason)
-	switch code {
-	case reasonStoppedByUser:
-		return "已暂停（你点的）"
-	case reasonTimeout:
-		return "超时"
-	case reasonProcessExit:
-		return "进程异常退出"
-	case reasonRestart:
-		return "服务重启打断"
-	case reasonAsked:
-		return "等你回答"
-	case reasonHandoffConfirm:
-		return "等你确认交接"
-	case reasonNoHandoff:
-		return "还没写出交接卡"
-	case reasonHandoffParse:
-		return "交接卡格式不对：" + handoffParseDetailText(detail)
-	case reasonNoEdge:
-		return "交出的走向没有命中任何连线"
-	case reasonNoAgent:
-		return "专家不存在：" + detail + "（改图或补专家）"
-	case reasonCancelled:
-		return "已取消"
-	case reasonWaitTimeout:
-		return "等待超时，无人应答"
-	case reasonRunTimeout:
-		return "运行超时"
-	case reasonLoopLimit:
-		return "超过循环上限：" + detail
-	case reasonStuck:
-		return "调度卡住：没有任何节点可以推进"
-	case reasonNodeBusy:
-		return "节点会话正忙，拒绝并发执行"
-	case reasonSessionCreate:
-		return "创建节点会话失败：" + detail
-	case reasonRecordFailed:
-		return "写节点记录失败：" + detail
-	case reasonPromptVar:
-		return "提示词引用了不存在的节点：" + detail
-	case reasonBackendFailed:
-		return "智能体出错：" + detail
-	default:
-		return reason
-	}
 }
 
 // runAgentNode 执行智能体节点。
@@ -344,8 +302,9 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome { /
 		return e.retryAfterAskDisallowed(turnCtx, st, nodeSess, res.MsgID)
 	}
 	if res.CancelReason != "" {
-		// 用户点了终止（或运行被暂停）：单节点暂停，原因「已暂停（你点的）」。
-		return nodeOutcome{Status: NodePaused, Error: reasonStoppedByUser, MsgID: res.MsgID}
+		// 用户点了终止（或运行被暂停）：单节点暂停，原因「已暂停（你点的）」；
+		// 服务正在关闭（重启打断）时原因写「服务重启中断」。
+		return nodeOutcome{Status: NodePaused, Error: cancelReasonForTurn(), MsgID: res.MsgID}
 	}
 	if turnCtx.Err() == context.DeadlineExceeded {
 		return nodeOutcome{Status: NodePaused, Error: reasonTimeout, MsgID: res.MsgID}
@@ -379,7 +338,7 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome { /
 	if h == nil {
 		return nodeOutcome{Status: NodePaused, Output: out, Error: reasonNoHandoff, MsgID: res.MsgID}
 	}
-	// 无人值守下走向一条都没命中（又没有默认边）：催它重选，不直接暂停。
+	// 无人值守下走向一条都没命中（又没有无条件边）：催它重选，不直接暂停。
 	if st.Unattended && e.routeMissed(st.Node.ID, h.Routes) {
 		return e.nudgeHandoff(turnCtx, st, nodeSess, res.MsgID, nil, true)
 	}
@@ -405,8 +364,8 @@ const maxHandoffNudges = 10
 // nudgeHandoff 在无人值守下模型没写交接卡时，同一节点会话里发一条系统消息告诉它
 // 怎么出这张卡，再跑一轮；最多 maxHandoffNudges 次，到顶仍没有就留「已暂停」。
 // pf 非空表示上一轮是「写了但解析失败」，催卡说明带上具体原因。
-// routeMiss 表示上一轮交出了卡但 routes 一条都没命中（又没有默认边），催它重选走向。
-func (e *engine) nudgeHandoff(ctx context.Context, st nodeStart, nodeSess string, lastMsgID int64, pf *handoffParseFailure, routeMiss bool) nodeOutcome { //nolint:gocyclo // 催卡是一轮接一轮的线性流程，分支多但顺序固定
+// routeMiss 表示上一轮交出了卡但 routes 一条都没命中（又没有无条件边），催它重选走向。
+func (e *engine) nudgeHandoff(ctx context.Context, st nodeStart, nodeSess string, lastMsgID int64, pf *handoffParseFailure, routeMiss bool) nodeOutcome {
 	fileDir := service.ResolveFileDir(st.ProjectPath)
 	nudgeReason := ""
 	lastParse := pf
@@ -416,15 +375,7 @@ func (e *engine) nudgeHandoff(ctx context.Context, st nodeStart, nodeSess string
 	spec := e.routeLabels(st.Node.ID)
 	var lastHandoff *handoffInfo
 	for range maxHandoffNudges {
-		var nudge string
-		switch {
-		case routeMiss:
-			nudge = handoffRouteNudgeText(spec)
-		case nudgeReason != "":
-			nudge = handoffRepairNudgeText(nudgeReason)
-		default:
-			nudge = handoffNudgeText()
-		}
+		nudge := handoffNudgeFor(spec, routeMiss, nudgeReason)
 		promptMsgID := emitNodeUser(st.ProjectPath, st.RunSessionID, nodeSess, nudge)
 		// 与节点轮同一条规则：用户在节点会话里改过的模型 / 思考深度 / 模式优先。
 		modelID, effort, modeID := nodeTurnConfig(nodeSess, st.Node)
@@ -453,7 +404,7 @@ func (e *engine) nudgeHandoff(ctx context.Context, st nodeStart, nodeSess string
 		emitNodeFinalize(st.RunSessionID, res.MsgID)
 		e.recordNodeMessage(st.RunNodeID, st.ExecSeq, res.MsgID)
 		if res.CancelReason != "" {
-			return nodeOutcome{Status: NodePaused, Error: reasonStoppedByUser, MsgID: res.MsgID}
+			return nodeOutcome{Status: NodePaused, Error: cancelReasonForTurn(), MsgID: res.MsgID}
 		}
 		if res.Err != "" {
 			return nodeOutcome{Status: NodePaused, Error: reasonFromTurnErr(res.Err), MsgID: res.MsgID}
@@ -464,7 +415,7 @@ func (e *engine) nudgeHandoff(ctx context.Context, st nodeStart, nodeSess string
 		h, npf := handoffFromMessageDetailed(nodeSess, res.MsgID)
 		if h != nil {
 			if e.routeMissed(st.Node.ID, h.Routes) {
-				// 走向一条都没命中（又没有默认边）：不直接暂停，催它重选一条。
+				// 走向一条都没命中（又没有无条件边）：不直接暂停，催它重选一条。
 				routeMiss = true
 				nudgeReason = ""
 				lastParse = nil
@@ -484,28 +435,36 @@ func (e *engine) nudgeHandoff(ctx context.Context, st nodeStart, nodeSess string
 		lastMsgID = res.MsgID
 	}
 	// 催到上限仍不写交接卡 / 一直写坏 / 走向始终没命中：留「已暂停」并写原因（由
-	// 定时运行的等待超时兜底收尾），并在会话里留一条系统说明。走向没命中时把最后
-	// 那张卡照常交回去，由引擎按「交出的走向未命中任何连线」落暂停。
-	msg := "模型没有写出交接卡（已催促 " + strconv.Itoa(maxHandoffNudges) + " 次）"
+	// 定时运行的等待超时兜底收尾）。走向没命中时把最后那张卡照常交回去，由引擎
+	// 按「交出的走向未命中任何连线」落暂停。
 	pauseReason := reasonNoHandoff
 	if routeMiss {
-		msg = "交出的走向没有命中任何连线（已催促 " + strconv.Itoa(maxHandoffNudges) + " 次）"
-		emitSystem(st.ProjectPath, st.RunSessionID, msg)
 		if lastHandoff != nil {
 			return nodeOutcome{Status: NodeSucceeded, Output: lastHandoff.Content, MsgID: lastMsgID, Handoff: lastHandoff}
 		}
 		return nodeOutcome{Status: NodePaused, Error: reasonNoEdge, MsgID: lastMsgID}
 	}
 	if lastParse != nil {
-		msg = "交接卡格式不对（已催促 " + strconv.Itoa(maxHandoffNudges) + " 次）：" + lastParse.Reason
 		pauseReason = handoffParseReason(lastParse.Code)
 	}
-	emitSystem(st.ProjectPath, st.RunSessionID, msg)
 	return nodeOutcome{Status: NodePaused, Error: pauseReason, MsgID: lastMsgID}
 }
 
+// handoffNudgeFor 选这一轮催卡要说的话：走向没命中 → 让它重选；上一轮写了
+// 但解析失败 → 带上原因让它修；否则就是「写一张交接卡」的常规说明。
+func handoffNudgeFor(spec routeSpec, routeMiss bool, nudgeReason string) string {
+	switch {
+	case routeMiss:
+		return handoffRouteNudgeText(spec)
+	case nudgeReason != "":
+		return handoffRepairNudgeText(nudgeReason)
+	default:
+		return handoffNudgeText()
+	}
+}
+
 // routeMissed 报告这张交接卡的 routes 在本节点的出边里一条都没命中（又没有
-// 默认边 / 无条件边兜底）：引擎会把它落成「已暂停 · 交出的走向未命中任何连线」。
+// 无条件边兜底）：引擎会把它落成「已暂停 · 交出的走向未命中任何连线」。
 func (e *engine) routeMissed(nodeID string, routes []string) bool {
 	_, gerr := evaluateEdges(e.idx, nodeID, edgeSignal{routes: filterHandoffRoutes(e.routeLabels(nodeID), routes)})
 	return gerr != nil
@@ -580,7 +539,7 @@ func (e *engine) retryAfterAskDisallowed(ctx context.Context, st nodeStart, node
 		emitNodeFinalize(st.RunSessionID, res.MsgID)
 		e.recordNodeMessage(st.RunNodeID, st.ExecSeq, res.MsgID)
 		if res.CancelReason != "" {
-			return nodeOutcome{Status: NodePaused, Error: reasonStoppedByUser, MsgID: res.MsgID}
+			return nodeOutcome{Status: NodePaused, Error: cancelReasonForTurn(), MsgID: res.MsgID}
 		}
 		if res.Err != "" {
 			return nodeOutcome{Status: NodePaused, Error: reasonFromTurnErr(res.Err), MsgID: res.MsgID}
@@ -604,7 +563,7 @@ func (e *engine) retryAfterAskDisallowed(ctx context.Context, st nodeStart, node
 func (e *engine) outcomeFromMessage(ctx context.Context, st nodeStart, nodeSess string, msgID int64) nodeOutcome {
 	h, pf := handoffFromMessageDetailed(nodeSess, msgID)
 	if h != nil {
-		// 无人值守下走向一条都没命中（又没有默认边）：催它重选，不直接暂停。
+		// 无人值守下走向一条都没命中（又没有无条件边）：催它重选，不直接暂停。
 		if st.Unattended && e.routeMissed(st.Node.ID, h.Routes) {
 			return e.nudgeHandoff(ctx, st, nodeSess, msgID, nil, true)
 		}

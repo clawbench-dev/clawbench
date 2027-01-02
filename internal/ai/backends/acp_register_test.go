@@ -355,4 +355,8 @@ func TestCriticalSpecWiring(t *testing.T) {
 			t.Errorf("%s must keep its _session/steering mid-turn policy", id)
 		}
 	}
+	// agy steers through a second session/prompt instead.
+	if p := mustLookup(t, "antigravity"); p.MidTurn == nil {
+		t.Error("antigravity must keep its follow-up prompt mid-turn policy")
+	}
 }

@@ -955,7 +955,7 @@ export function useChatSession(options: UseChatSessionOptions) {
       // request DID reach the server, so the failure is actionable.
       const _msg = err instanceof Error ? err.message : ''
       if (!isTransportError(err)) {
-        toast.show(_msg ? gt('chat.session.loadHistoryFailedDetail', { error: _msg }) : gt('chat.session.loadHistoryFailed'), { icon: 'warning', type: 'error' })
+        toast.show(_msg ? gt('chat.session.loadHistoryFailedDetail', { error: _msg }) : gt('chat.session.loadHistoryFailed'), { type: 'warning' })
       }
       loadHistoryInProgress = false
       if (pendingReload) {
@@ -1203,6 +1203,17 @@ export function useChatSession(options: UseChatSessionOptions) {
 
   async function switchSession(sessionId: string, projectPath?: string, opts?: { includeArchived?: boolean }) {
     jankMark('switchSession', sessionId)
+    // Switching to the session that is ALREADY open (a notification click on
+    // the finished session, the Android foreground return, the refresh button)
+    // is still a full teardown + rebuild below: onDisconnectStream() sends a
+    // REAL unsubscribe, while watch(currentSessionId) never fires for a value
+    // that did not change — so without an explicit re-subscribe the server
+    // keeps zero subscribers for this session and drops every event
+    // (user_message / stream_start / done) with reason=no_subscribers. The
+    // card-answer flow hit exactly that: the answer message never rendered
+    // until the user switched away and back. Remember the fact here, before
+    // clearSessionIdentity writes the same id back.
+    const reopeningSameSession = sessionId === currentSessionId.value
     // 「读归档会话」的标记：只读壳打开归档会话时由调用方传 includeArchived，
     // 首次加载历史就用它拼 include_archived=1（此时 currentSessionArchived 还没
     // 从响应写回来）。
@@ -1271,6 +1282,17 @@ export function useChatSession(options: UseChatSessionOptions) {
     )
     await loadHistory(!stillHasMemory, true, false, true)
 
+    // A same-id switch tore the subscription down and watch(currentSessionId)
+    // did not re-subscribe (the id never changed), so re-establish it here.
+    // resubscribe() re-sends subscribe unconditionally: the server re-runs
+    // OnSubscribe, re-emits a running turn's stream state, and from then on
+    // delivers live events again. Guarded on the id still matching: if the
+    // user switched away during the load, that switch owns its subscription
+    // and re-subscribing here would flip it back onto this session.
+    if (reopeningSameSession && currentSessionId.value === sessionId) {
+      onResubscribeStream?.(sessionId)
+    }
+
     // Mark the session as read. Loading history (loadHistory → GET /api/ai/chat)
     // no longer marks a session read on the backend — only an explicit user
     // action of opening the session should clear its unread badge. Automatic
@@ -1325,11 +1347,9 @@ export function useChatSession(options: UseChatSessionOptions) {
    * convention, and it is why this also marks the session read and refreshes
    * the session list.
    *
-   * A same-id switch does NOT re-establish the WS subscription:
-   * clearSessionIdentity writes currentSessionId only once, at the end, so
-   * assigning the same value is a no-op for watch(currentSessionId) — the
-   * subscription was already torn down by switchSession's onDisconnectStream().
-   * The explicit resubscribe repairs it: the backend does not dedupe subscribe
+   * A same-id switch tears the subscription down (onDisconnectStream) without
+   * retriggering watch(currentSessionId), so switchSession itself re-subscribes
+   * after the reload. The backend does not dedupe subscribe
    * (events.go handleSubscribe re-runs OnSubscribe unconditionally), so a repeat
    * subscribe re-emits the running stream's state (stream_start) exactly like
    * switching away and back.
@@ -1342,17 +1362,10 @@ export function useChatSession(options: UseChatSessionOptions) {
     // the old list is still mounted. It also arms the restore, so the refetched
     // history returns the reader to where they were instead of the top.
     onBeforeRebuild?.()
+    // switchSession sees the same id and re-subscribes the stream itself (the
+    // teardown inside it unsubscribes and the id watcher does not fire) — the
+    // stale-session guard lives there too, so nothing to re-do here.
     await switchSession(sid)
-    // The user may have switched sessions while the reload was in flight.
-    // resubscribe() sends a real unsubscribe for whatever is currently
-    // subscribed, so applying it here would flip their NEW session's
-    // subscription onto the OLD one. Drop the stale result — the new session's
-    // own open already ran its own switchSession.
-    if (currentSessionId.value !== sid) {
-      appLog.i(TAG, `reopen: session changed during reload (${sid} -> ${currentSessionId.value}), skipping resubscribe`)
-      return
-    }
-    onResubscribeStream?.(sid)
   }
 
   /**
@@ -1382,7 +1395,7 @@ export function useChatSession(options: UseChatSessionOptions) {
     // when we already know creation will fail.
     const maxCount = store.state.sessionMaxCount
     if (maxCount > 0 && store.state.sessionCount >= maxCount) {
-      toast.show(gt('chat.session.sessionLimitReached'), { icon: 'warning', type: 'error' })
+      toast.show(gt('chat.session.sessionLimitReached'), { type: 'warning' })
       return
     }
     // Immediately clear identity and show switching overlay so the user
@@ -1475,10 +1488,10 @@ export function useChatSession(options: UseChatSessionOptions) {
           who
             ? gt('chat.session.createSessionNeedsLogin', { agent: getAgentName(who) })
             : gt('chat.session.createSessionNeedsLoginGeneric'),
-          { icon: 'warning', type: 'error', duration: 6000 },
+          { type: 'warning', duration: 6000 },
         )
       } else {
-        toast.show(_msg ? gt('chat.session.createSessionFailedDetail', { error: _msg }) : gt('chat.session.createSessionFailed'), { icon: 'warning', type: 'error' })
+        toast.show(_msg ? gt('chat.session.createSessionFailedDetail', { error: _msg }) : gt('chat.session.createSessionFailed'), { type: 'warning' })
       }
       // Reset switching/input state on failure — switchSession won't run so
       // its finally block won't fire. On success, switchSession's finally
@@ -1581,11 +1594,11 @@ export function useChatSession(options: UseChatSessionOptions) {
           toast.show(gt('chat.session.archived', { count: data.sessionCount ?? '', max: maxCount }), { icon: 'archive', type: 'success', duration: 2000 })
         }
       } else {
-        toast.show(gt('chat.session.archiveFailed'), { icon: 'warning', type: 'error' })
+        toast.show(gt('chat.session.archiveFailed'), { type: 'warning' })
       }
     } catch (err: unknown) {
       appLog.e(TAG, 'Failed to archive session:', err)
-      toast.show(gt('chat.session.archiveFailed'), { icon: 'warning', type: 'error' })
+      toast.show(gt('chat.session.archiveFailed'), { type: 'warning' })
     } finally {
       pendingSessionOps.value.delete(sessionId)
     }
@@ -1624,11 +1637,11 @@ export function useChatSession(options: UseChatSessionOptions) {
         if (typeof data.sessionCount === 'number') store.state.sessionCount = data.sessionCount
         toast.show(gt('chat.session.destroyed'), { icon: 'delete', type: 'success', duration: 2000 })
       } else {
-        toast.show(gt('chat.session.destroyFailed'), { icon: 'warning', type: 'error' })
+        toast.show(gt('chat.session.destroyFailed'), { type: 'warning' })
       }
     } catch (err: unknown) {
       appLog.e(TAG, 'Failed to destroy session:', err)
-      toast.show(gt('chat.session.destroyFailed'), { icon: 'warning', type: 'error' })
+      toast.show(gt('chat.session.destroyFailed'), { type: 'warning' })
     } finally {
       pendingSessionOps.value.delete(sessionId)
     }
@@ -1703,7 +1716,7 @@ export function useChatSession(options: UseChatSessionOptions) {
         // surviving card block still reads as answered and cannot be clicked
         // again until the page is reloaded. Scoped to the rewound session, so
         // it is safe to run even when another session is on screen.
-        clearSessionCardLiveStates(sid)
+        if (sid) clearSessionCardLiveStates(sid)
       }
       if (data.status === 'rewound' && sid === currentSessionId.value) {
         clearPlanState()
@@ -1714,7 +1727,7 @@ export function useChatSession(options: UseChatSessionOptions) {
         // entries whose rows are gone — and since the next loadHistory rebuilds
         // the store from the authoritative snapshot, this is only about the
         // window before that refresh.
-        clearQueue(sid)
+        if (sid) clearQueue(sid)
       }
       // Safety net: if the session completed/cancelled but loading is still true,
       // it means the chat_stream 'done'/'cancelled' event was missed or its
@@ -2044,15 +2057,15 @@ export function useChatSession(options: UseChatSessionOptions) {
           const errData = await resp.json().catch(() => ({}))
           const msgKey = errData.msgKey || ''
           if (resp.status === 409 || msgKey === 'SessionLimitReached') {
-            toast.show(gt('chat.session.sessionLimitReached'), { icon: 'warning', type: 'error' })
+            toast.show(gt('chat.session.sessionLimitReached'), { type: 'warning' })
           } else {
-            toast.show(errData.error || gt('chat.session.continueFailed'), { icon: 'warning', type: 'error' })
+            toast.show(errData.error || gt('chat.session.continueFailed'), { type: 'warning' })
           }
           return false
         }
         const data = await resp.json()
         if (!data.ok || !data.sessionId) {
-          toast.show(gt('chat.session.continueFailed'), { icon: 'warning', type: 'error' })
+          toast.show(gt('chat.session.continueFailed'), { type: 'warning' })
           return false
         }
         sessionId = data.sessionId
@@ -2076,7 +2089,7 @@ export function useChatSession(options: UseChatSessionOptions) {
       return true
     } catch (err: unknown) {
       appLog.e(TAG, 'Failed to continue from execution:', err)
-      toast.show(gt('chat.session.continueFailed'), { icon: 'warning', type: 'error' })
+      toast.show(gt('chat.session.continueFailed'), { type: 'warning' })
       return false
     }
   }
@@ -2121,15 +2134,15 @@ export function useChatSession(options: UseChatSessionOptions) {
         const errData = await resp.json().catch(() => ({}))
         const msgKey = errData.msgKey || ''
         if (resp.status === 409 || msgKey === 'SessionLimitReached') {
-          toast.show(gt('chat.session.sessionLimitReached'), { icon: 'warning', type: 'error' })
+          toast.show(gt('chat.session.sessionLimitReached'), { type: 'warning' })
         } else {
-          toast.show(errData.error || gt('chat.session.forkFailed'), { icon: 'warning', type: 'error' })
+          toast.show(errData.error || gt('chat.session.forkFailed'), { type: 'warning' })
         }
         return false
       }
       const data = await resp.json()
       if (!data.ok || !data.sessionId) {
-        toast.show(gt('chat.session.forkFailed'), { icon: 'warning', type: 'error' })
+        toast.show(gt('chat.session.forkFailed'), { type: 'warning' })
         return false
       }
       const maxCount = store.state.sessionMaxCount
@@ -2158,7 +2171,7 @@ export function useChatSession(options: UseChatSessionOptions) {
       return true
     } catch (err: unknown) {
       appLog.e(TAG, 'Failed to fork session:', err)
-      toast.show(gt('chat.session.forkFailed'), { icon: 'warning', type: 'error' })
+      toast.show(gt('chat.session.forkFailed'), { type: 'warning' })
       return false
     }
   }
@@ -2184,13 +2197,13 @@ export function useChatSession(options: UseChatSessionOptions) {
         if (resp.status === 400 && msgKey === 'NothingToRewind') {
           toast.show(gt('chat.session.nothingToRewind'), { icon: 'info', type: 'info' })
         } else {
-          toast.show(errData.error || gt('chat.session.rewindFailed'), { icon: 'warning', type: 'error' })
+          toast.show(errData.error || gt('chat.session.rewindFailed'), { type: 'warning' })
         }
         return ''
       }
       const data = await resp.json()
       if (!data.ok) {
-        toast.show(gt('chat.session.rewindFailed'), { icon: 'warning', type: 'error' })
+        toast.show(gt('chat.session.rewindFailed'), { type: 'warning' })
         return ''
       }
       // Plan progress is NOT persisted: it lives only on the ACP connection
@@ -2221,7 +2234,7 @@ export function useChatSession(options: UseChatSessionOptions) {
       return data.restoredText || ''
     } catch (err: unknown) {
       appLog.e(TAG, 'Failed to rewind session:', err)
-      toast.show(gt('chat.session.rewindFailed'), { icon: 'warning', type: 'error' })
+      toast.show(gt('chat.session.rewindFailed'), { type: 'warning' })
       return ''
     }
   }

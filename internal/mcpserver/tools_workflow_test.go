@@ -20,7 +20,7 @@ func TestToolsWorkflowRegistered(t *testing.T) {
 	}
 	for _, want := range []string{
 		"list_workflows", "get_workflow", "check_workflow",
-		"create_workflow", "update_workflow", "delete_workflow",
+		"create_workflow", "update_workflow", "delete_workflow", "start_workflow",
 	} {
 		require.True(t, names[want], "缺少工具 %s", want)
 	}

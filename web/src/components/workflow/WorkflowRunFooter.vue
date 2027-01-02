@@ -1,19 +1,19 @@
 <template>
-  <!-- 运行概览的底部条：只剩三样——最左侧是会话列表入口（概览页没有输入栏，
-       入口补在这里，跟聊天输入栏那枚是同一个 SessionListPill 组件，样式与动效
-       一致）；紧挨着它放「查看快照」；最右侧是这次运行的「交互式 / 无人值守」
-       模式 chip。
-       对整条运行下达的命令（继续 / 暂停 / 取消运行）在头部 WorkflowStageHeader
-       的命令组里；待开始的输入在时间轴顶部卡片里。
-       进节点会话后整条不渲染（节点视图有自己的输入栏）。终态没有模式可切（chip
-       禁用）仍保留；宽屏侧栏已展开时会话列表入口自身隐藏，整条也没有别的可隐藏
-       就照常渲染（快照与模式 chip 还在）。 -->
+  <!-- 运行概览的底部条：最左侧是会话列表入口（概览页没有输入栏，入口补在这里，
+       跟聊天输入栏那枚是同一个 SessionListPill 组件，样式与动效一致）；右侧是
+       整条运行的命令（继续 / 暂停 / 全部暂停 / 中止，常用的靠左、破坏性的靠右），
+       放不下时靠右的收进「更多」弹出菜单；命令组最右端是无人值守开关（胶囊
+       换成了底栏按钮样式，只管这一次运行）。
+       进节点会话后整条不渲染（节点视图有自己的输入栏，本步的命令在头部）。
+       终态没有命令仍保留；宽屏侧栏已展开时会话列表入口自身隐藏，整条也没有别的
+       可隐藏就照常渲染（无人值守还在）。 -->
   <div
     v-if="showFooter"
+    ref="rootRef"
     class="wf-run-footer"
     data-role="workflow-run-footer"
   >
-    <div class="wf-run-footer-left">
+    <div ref="leftRef" class="wf-run-footer-left">
       <!-- 底栏空间够：触摸屏上也照桌面端保留文字标签（`show-label`）。 -->
       <SessionListPill
         :chat-unread-count="chatUnreadCount"
@@ -22,55 +22,100 @@
         size="lg"
         @open="emit('open-session-list')"
       />
+    </div>
+    <div
+      v-if="commands.length || hasModeChip"
+      ref="cmdsRef"
+      class="wf-run-footer-cmds"
+      data-role="workflow-run-commands"
+    >
       <button
-        v-if="showSnapshot"
+        v-for="(cmd, i) in commands"
+        v-show="i < visibleCount"
+        :key="cmd.key"
         type="button"
         class="fbtn fbtn--lg"
-        data-action="workflow-view-snapshot"
-        @click="emit('open-snapshot', { runId: props.run!.id, workflowId: props.run!.workflowId })"
+        :class="cmd.cls"
+        :data-action="cmd.action"
+        :data-cmd="cmd.key"
+        :disabled="ctlBusy"
+        @click="cmd.run()"
+      >{{ cmd.label }}</button>
+      <button
+        v-show="hiddenCount > 0"
+        ref="moreBtnRef"
+        type="button"
+        class="fbtn fbtn--lg wf-run-footer-more"
+        data-action="workflow-run-more"
+        :title="t('nav.more')"
+        :aria-label="t('nav.more')"
+        @click="menuOpen = !menuOpen"
       >
-        <Eye :size="12" />
-        {{ t('workflow.run.viewSnapshot') }}
+        <MoreHorizontal :size="14" />
+      </button>
+      <!-- 只在打开时挂载：PopupMenu teleport 到 body，常驻会让测试之间互相干扰。 -->
+      <PopupMenu
+        v-if="menuOpen && hiddenCount > 0"
+        v-model:show="menuOpen"
+        :target-element="moreBtnRef"
+        :menu-items-count="hiddenCount + 4"
+        anchor="right"
+      >
+        <button
+          v-for="cmd in hiddenCommands"
+          :key="cmd.key"
+          class="ab-menu-item"
+          :data-menu-action="cmd.action"
+          :disabled="ctlBusy"
+          @click.stop="runHidden(cmd)"
+        >
+          <span class="ab-menu-text">{{ cmd.label }}</span>
+        </button>
+      </PopupMenu>
+      <!-- 无人值守开关：跟命令同排、在最右端；底栏按钮样式（.fbtn--lg），
+           开着用警示色，终态禁用，悬停 v-tip 说明切换后果。 -->
+      <button
+        v-if="hasModeChip"
+        type="button"
+        class="fbtn fbtn--lg wf-run-footer-mode"
+        :class="{ 'is-on': unattended }"
+        data-action="workflow-unattended"
+        :aria-pressed="unattended"
+        :disabled="modeBusy || !canToggleMode"
+        :title="modeTitle"
+        :aria-label="unattended ? t('workflow.run.unattended') : t('workflow.run.interactive')"
+        @click="toggleUnattended"
+      >
+        <Bot :size="14" />
+        {{ unattended ? t('workflow.run.unattended') : t('workflow.run.interactive') }}
       </button>
     </div>
-    <button
-      v-if="props.run"
-      type="button"
-      class="fbtn fbtn--lg wf-run-footer-mode"
-      :class="{ 'is-on': unattended }"
-      data-action="workflow-unattended"
-      :aria-pressed="unattended"
-      :disabled="modeBusy || !canToggleMode"
-      :title="modeTitle"
-      :aria-label="unattended ? t('workflow.run.unattended') : t('workflow.run.interactive')"
-      @click="toggleUnattended"
-    >
-      <Bot :size="12" />
-      {{ unattended ? t('workflow.run.unattended') : t('workflow.run.interactive') }}
-    </button>
   </div>
 </template>
 
 <script setup lang="ts">
 /**
- * 工作流运行概览的底部条：会话列表 + 查看快照（左）+ 交互式 / 无人值守（右）。
+ * 工作流运行概览的底部条：会话列表（左）+ 整条运行的命令（右）+ 无人值守开关
+ * （命令组最右端）。流程快照入口在头部 WorkflowStageHeader。
  *
  * 挂载位置：ChatPanelContent 在 ChatInputBar **之后**（整块面板的最底部）。
- * 运行详情由 WorkflowRunPanel 经 `run-change` 交给宿主、再作为 prop 传进来；
+ * 运行详情由 ChatPanelContent 统一持有（useRunPolling）并作为 prop 传进来；
  * 操作成功后 emit `refresh` 让面板与历史立刻重拉。
  *
- * 整条运行的命令（继续 / 暂停 / 取消运行）不在这里，在头部
- * WorkflowStageHeader 的命令组里（两种视图共用）。
+ * 命令顺序：继续 / 暂停（或全部暂停）在前，中止在最后（破坏性、折进「更多」
+ * 时先收它）。宽度不够时靠右的命令收进「更多」弹出菜单，不横向滚动。
  */
-import { computed, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Bot, Eye } from 'lucide-vue-next'
+import { Bot, MoreHorizontal } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 import { appLog } from '@/utils/appLog'
+import { useToast } from '@/composables/useToast'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
 import { useSessionSidebar } from '@/composables/useSessionSidebar'
+import PopupMenu from '@/components/common/PopupMenu.vue'
 import SessionListPill from '@/components/chat/SessionListPill.vue'
-import { setRunUnattended, type WorkflowRun } from './api'
+import { cancelRun, pauseRun, resumeRun, runPhase, setRunUnattended, type WorkflowRun } from './api'
 
 const props = defineProps<{
   /** 当前运行详情（null = 还没拉到 / 没有运行）。 */
@@ -88,35 +133,38 @@ const emit = defineEmits<{
   refresh: []
   /** 点了最左侧的会话列表胶囊：宿主打开会话抽屉。 */
   'open-session-list': []
-  /** 点了「查看快照」：宿主切到工作流页签的只读快照页。 */
-  'open-snapshot': [payload: { runId: string; workflowId: string }]
 }>()
 
 const { t } = useI18n()
+const toast = useToast()
 const TAG = 'WorkflowRunFooter'
 
+// ── 无人值守开关（整条运行级，只管这一次运行；概览视图才有底栏） ──
+const unattended = computed(() => props.run?.unattended === true)
 /** 已结束、不能再继续（只有 succeeded）。已取消还能继续，不算终态。 */
 function isTerminalStatus(s: string | undefined): boolean {
   return s === 'succeeded'
 }
-
-/** 「查看快照」：运行有冻结的图才给（老数据没有 graph 时没有可看的快照）。 */
-const showSnapshot = computed(() => !!props.run?.graph)
-
-// ── 模式 chip：交互式 / 无人值守（整条运行级，只管这一次运行） ──
-const unattended = computed(() => props.run?.unattended === true)
 const canToggleMode = computed(() => !!props.run && !isTerminalStatus(props.run.status))
 const modeBusy = ref(false)
 const modeTitle = computed(() => {
   if (!canToggleMode.value) return t('workflow.run.modeLockedHint')
   return unattended.value ? t('workflow.run.switchToInteractiveHint') : t('workflow.run.switchToUnattendedHint')
 })
+/** 没有运行详情时不给这颗开关（还没拉到 / 没有运行）。 */
+const hasModeChip = computed(() => !!props.run)
 async function toggleUnattended() {
   const r = props.run
   if (!r || modeBusy.value || !canToggleMode.value) return
   modeBusy.value = true
+  const next = !unattended.value
   try {
-    await setRunUnattended(r.id, !unattended.value)
+    await setRunUnattended(r.id, next)
+    toast.show(t(next ? 'workflow.run.unattendedOnToast' : 'workflow.run.unattendedOffToast'), {
+      icon: 'success',
+      type: 'success',
+      duration: 2000,
+    })
     emit('refresh')
   } catch (err) {
     appLog.w(TAG, 'toggle unattended failed', err)
@@ -125,18 +173,170 @@ async function toggleUnattended() {
   }
 }
 
+// ── 整条运行的命令（继续 / 暂停 / 中止） ──
+interface RunCommand {
+  key: string
+  label: string
+  cls: string
+  action: string
+  run: () => void
+}
+
+const ctlBusy = ref(false)
+async function runControl(fn: (runId: string) => Promise<void>, tag: string) {
+  const r = props.run
+  if (!r || ctlBusy.value) return
+  ctlBusy.value = true
+  try {
+    await fn(r.id)
+    emit('refresh')
+  } catch (err) {
+    appLog.w(TAG, tag, err)
+  } finally {
+    ctlBusy.value = false
+  }
+}
+
+const phase = computed(() => runPhase(props.run))
+/** 部分暂停（还在跑）时这颗按钮写「全部暂停」：它会把在跑的分支也停掉。 */
+const pauseLabel = computed(() => (phase.value === 'waiting' ? t('workflow.run.pauseAll') : t('workflow.run.pause')))
+
+/** 常用的靠前，破坏性的（中止）靠后——放不下时先收它。 */
+const commands = computed<RunCommand[]>(() => {
+  const r = props.run
+  if (!r) return []
+  const out: RunCommand[] = []
+  if (r.status === 'paused' || r.status === 'cancelled') {
+    out.push({
+      key: 'resume',
+      label: t('workflow.run.resume'),
+      cls: 'fbtn-primary',
+      action: 'workflow-run-resume',
+      run: () => runControl(resumeRun, 'resume run failed'),
+    })
+  }
+  if (r.status === 'running') {
+    out.push({
+      key: 'pause',
+      label: pauseLabel.value,
+      cls: 'fbtn-warn',
+      action: 'workflow-run-pause',
+      run: () => runControl(pauseRun, 'pause run failed'),
+    })
+  }
+  if (r.status === 'running' || r.status === 'paused') {
+    out.push({
+      key: 'cancel',
+      label: t('workflow.run.cancel'),
+      cls: 'fbtn-danger',
+      action: 'workflow-run-cancel',
+      run: () => runControl(cancelRun, 'cancel run failed'),
+    })
+  }
+  return out
+})
+
+// ── 放不下就收进「更多」：按宽度决定留几颗在外面 ──
+const rootRef = ref<HTMLElement | null>(null)
+const leftRef = ref<HTMLElement | null>(null)
+const cmdsRef = ref<HTMLElement | null>(null)
+const moreBtnRef = ref<HTMLElement | null>(null)
+const menuOpen = ref(false)
+/** 留在外面的命令数（其余收进「更多」）。 */
+const visibleCount = ref(99)
+
+const hiddenCount = computed(() => Math.max(0, commands.value.length - visibleCount.value))
+const hiddenCommands = computed(() => commands.value.slice(visibleCount.value))
+
+function runHidden(cmd: RunCommand) {
+  menuOpen.value = false
+  cmd.run()
+}
+
+function gapPx(el: HTMLElement): number {
+  return parseFloat(getComputedStyle(el).columnGap) || 0
+}
+
+let frame = 0
+function schedule() {
+  if (frame) return
+  frame = requestAnimationFrame(() => {
+    frame = 0
+    measure()
+  })
+}
+
+function measure() {
+  const root = rootRef.value
+  const cmds = cmdsRef.value
+  if (!root || !cmds) return
+  const buttons = Array.from(cmds.querySelectorAll<HTMLElement>('[data-cmd]'))
+  if (buttons.length === 0) {
+    visibleCount.value = 0
+    return
+  }
+  const cs = getComputedStyle(root)
+  const inner = root.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0)
+  if (inner <= 0) {
+    // 还没布局（隐藏的面板 / jsdom）：全留外面。
+    visibleCount.value = buttons.length
+    return
+  }
+  buttons.forEach((b) => { b.style.display = '' })
+  const widths = buttons.map((b) => b.getBoundingClientRect().width)
+  const left = leftRef.value?.getBoundingClientRect().width ?? 0
+  // 「更多」按钮此刻可能还藏着（v-show），量出来是 0：按图标 14 + 左右 padding 兜底。
+  const more = moreBtnRef.value?.getBoundingClientRect().width || 34
+  const gap = gapPx(cmds)
+  const available = inner - left - gapPx(root)
+  const total = widths.reduce((a, b) => a + b, 0) + gap * Math.max(0, buttons.length - 1)
+  if (total <= available) {
+    visibleCount.value = buttons.length
+    return
+  }
+  // 放不下：给「更多」留位置，从左边开始数能留几颗。
+  let used = 0
+  let count = 0
+  for (let i = 0; i < buttons.length; i++) {
+    const add = widths[i] + (i > 0 ? gap : 0)
+    const needMore = i < buttons.length - 1
+    const cap = available - (needMore ? more + gap : 0)
+    if (used + add > cap) break
+    used += add
+    count++
+  }
+  visibleCount.value = count
+}
+
+let observer: ResizeObserver | null = null
+defineExpose({ measure })
+onMounted(() => {
+  void nextTick(measure)
+  if (typeof ResizeObserver !== 'undefined' && rootRef.value) {
+    observer = new ResizeObserver(() => schedule())
+    observer.observe(rootRef.value)
+  }
+})
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  observer = null
+  if (frame) cancelAnimationFrame(frame)
+})
+watch(() => commands.value.map((c) => c.key).join(','), () => { void nextTick(measure) })
+
 // 宽屏且会话侧栏已展开时，会话列表胶囊自己会隐藏（列表已在屏幕上）；这时
-// 若也没有快照 / 模式 chip，整条底栏就没有东西了，干脆不渲染。
+// 若也没有无人值守 / 命令，整条底栏就没有东西了，干脆不渲染。
 const { isWideScreen } = useWideScreenLayout()
 const sessionSidebar = useSessionSidebar()
 const sessionListPinned = computed(() => isWideScreen.value && sessionSidebar.open.value)
-const hasContent = computed(() => showSnapshot.value || !!props.run)
+const hasContent = computed(() => hasModeChip.value || commands.value.length > 0)
 /** 概览视图才渲染底栏：节点视图有自己的输入栏。 */
 const showFooter = computed(() => !props.nodeChat && (hasContent.value || !sessionListPinned.value))
 </script>
 
 <style scoped>
-/* 底部条：左边会话列表胶囊 + 查看快照，右边模式 chip。窄屏横向滚动而不是换行。 */
+/* 底部条：左边会话列表胶囊，右边整条运行的命令 + 无人值守开关。不换行、不滚动
+   （放不下的命令收进「更多」菜单）。 */
 .wf-run-footer {
   display: flex;
   flex-wrap: nowrap;
@@ -147,16 +347,10 @@ const showFooter = computed(() => !props.nodeChat && (hasContent.value || !sessi
   padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--border-color);
   background: var(--bg-primary, #ffffff);
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
+  overflow: hidden;
 }
 
-.wf-run-footer::-webkit-scrollbar {
-  display: none;
-}
-
-/* 左侧一组：会话列表胶囊 + 「查看快照」次按钮（等高）。 */
+/* 左侧一组：会话列表胶囊。 */
 .wf-run-footer-left {
   display: inline-flex;
   align-items: center;
@@ -165,16 +359,35 @@ const showFooter = computed(() => !props.nodeChat && (hasContent.value || !sessi
   min-width: 0;
 }
 
-/* 开着无人值守时模式 chip 点亮成警示色（与单聊那颗 chip 同一套语义）。 */
-.wf-run-footer .fbtn.is-on {
-  border-color: var(--color-warning, #e08a00);
-  color: var(--color-warning, #e08a00);
-}
-
-/* 模式 chip 靠右。 */
-.wf-run-footer-mode {
-  margin-left: auto;
+/* 右侧一组：整条运行的命令（继续 / 暂停 / 中止）。 */
+.wf-run-footer-cmds {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
   flex: none;
+  margin-left: auto;
 }
 
+/* 「更多」按钮：跟命令按钮同高，方形只放图标。 */
+.wf-run-footer-more {
+  padding: 0 var(--space-4);
+}
+
+/* 无人值守开关：底栏按钮样式（.fbtn--lg），开着用警示色。 */
+.wf-run-footer-mode.is-on {
+  background: color-mix(in srgb, #ca8a04 15%, var(--bg-tertiary, #f1f3f5));
+  border-color: color-mix(in srgb, #ca8a04 55%, #b45309);
+  color: #a16207;
+}
+.wf-run-footer-mode.is-on:hover:not(:disabled) {
+  background: color-mix(in srgb, #ca8a04 30%, var(--bg-tertiary, #f1f3f5));
+  border-color: #ca8a04;
+  color: #a16207;
+}
+[data-theme-base="dark"] .wf-run-footer-mode.is-on {
+  color: #fbbf24;
+}
+[data-theme-base="dark"] .wf-run-footer-mode.is-on:hover:not(:disabled) {
+  color: #fde68a;
+}
 </style>

@@ -220,19 +220,20 @@ describe('GlobalSessionList', () => {
     const rowEl = wrapper.find('[data-session-id="w1"]')
     expect(rowEl.classes()).toContain('running')
     expect(rowEl.find('.session-running-band').exists()).toBe(true)
-    const nodes = rowEl.findAll('.session-wf-child')
+    const nodes = rowEl.findAll('.wf-node-chip')
     // 已暂停的排在执行中的前面。
-    expect(nodes.map(n => n.find('.session-wf-child-name').text())).toEqual(['起草', '评审'])
+    expect(nodes.map(n => n.find('.wf-node-chip-name').text())).toEqual(['起草', '评审'])
     expect(nodes[0].classes()).toContain('is-waiting')
-    expect(nodes[0].text()).toContain('workflow.status.paused')
-    expect(nodes[0].text()).not.toContain('workflow.pauseReason.no_handoff')
+    expect(nodes[0].find('.wf-node-chip-reason').text()).toBe('workflow.pauseReason.no_handoff')
     expect(nodes[0].attributes('title')).toContain('workflow.pauseReason.no_handoff')
     expect(nodes[1].classes()).toContain('is-running')
-    // 有子行时行上只留轮次，不再重复写整体状态。
-    const meta = rowEl.find('.session-item-workflow-meta')
-    expect(meta.exists()).toBe(true)
-    expect(meta.text()).toContain('workflow.run.round')
-    expect(meta.text()).not.toContain('workflow.status.running')
+    // 节点胶囊挂在元信息行里；有胶囊时轮次让位（轮次在状态胶囊的悬停提示里）。
+    expect(rowEl.find('.session-item-meta .wf-chips').exists()).toBe(true)
+    expect(rowEl.find('.session-item-meta .wf-round').exists()).toBe(false)
+    // 状态胶囊在标题行，写整体状态，悬停带轮次。
+    const pill = rowEl.find('.session-item-header .wf-pill')
+    expect(pill.text()).toContain('workflow.status.running')
+    expect(pill.attributes('title')).toContain('workflow.run.round')
     wrapper.unmount()
   })
 
@@ -247,11 +248,11 @@ describe('GlobalSessionList', () => {
     const rowEl = wrapper.find('[data-session-id="w1"]')
     expect(rowEl.classes()).toContain('running')
     expect(rowEl.find('.session-running-line').classes()).toContain('is-blocked')
-    expect(rowEl.find('.session-item-workflow-meta').text()).toContain('workflow.status.paused')
+    expect(rowEl.find('.session-item-header .wf-pill').text()).toContain('workflow.status.paused')
     wrapper.unmount()
   })
 
-  it('leaves a finished run row still (no comet, status text shown)', () => {
+  it('leaves a finished run row still, with no status pill (same as a plain row)', () => {
     const wrapper = mountList({
       sessions: [row({
         id: 'w1',
@@ -262,7 +263,8 @@ describe('GlobalSessionList', () => {
     const rowEl = wrapper.find('[data-session-id="w1"]')
     expect(rowEl.classes()).not.toContain('running')
     expect(rowEl.find('.session-running-line').exists()).toBe(false)
-    expect(rowEl.find('.session-item-workflow-meta').text()).toContain('workflow.status.succeeded')
+    expect(rowEl.find('.session-item-header .wf-pill').exists()).toBe(false)
+    expect(rowEl.attributes('data-tone')).toBeUndefined()
     wrapper.unmount()
   })
 

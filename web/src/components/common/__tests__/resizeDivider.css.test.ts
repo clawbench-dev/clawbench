@@ -96,9 +96,10 @@ function expectIdenticalDecls(...selectors: string[]): string {
 describe('resize-divider.css — resting line', () => {
   it('fills its host so the line thickness is the host width', () => {
     // Centring a 1px line inside a wider host leaves an uneven gap either side
-    // that reads as stray padding. Both consumers now use a 1px host (3px for
-    // SplitDivider under `pointer: coarse`); TocDock used to be 6px, which
-    // painted a 6x-too-thick grey bar. The thin axis is an explicit `100%` (not
+    // that reads as stray padding. Both consumers use a 1px host on every
+    // pointer type (touch only widens the invisible grab band); TocDock used to
+    // be 6px, which painted a 6x-too-thick grey bar. The thin axis is an
+    // explicit `100%` (not
     // `inset: 0`) so it can take part in the release transition — `auto` is not
     // interpolatable, which is what produced the release flash.
     const base = declsOf('.resize-divider__line')
@@ -123,14 +124,11 @@ describe('resize-divider.css — resting line', () => {
     // proportionally thick separator. TocDock shipped at 6px and read as a
     // 6px-thick bar next to the 1px `--border-color` separators everywhere else
     // (FileHeader, dock header, SplitDivider). Guard the number at the source:
-    // widening either host is the regression, not a styling detail.
-    const tocdock = readFromRepo('src/components/file/TocDock.vue')
-    const scoped = tocdock.slice(tocdock.indexOf('<style scoped>'))
-    const rule = scoped.match(/\.toc-dock-divider\s*\{([^}]*)\}/)
-    expect(rule, '.toc-dock-divider rule must exist').not.toBeNull()
-    expect(rule![1], 'TocDock host must be 1px at rest').toMatch(/(width):\s*(?:calc\(\s*1\s*\*\s*var\(--dp\)\s*\)|1px)/)
-    expect(rule![1], 'TocDock host must not be widened back').not.toMatch(/width:\s*[2-9]\d*px/)
-
+    // widening the host is the regression, not a styling detail.
+    //
+    // TocDock no longer has a host of its own — it renders the shared
+    // SplitDivider (see the single-source-of-truth block below), so the 1px
+    // gutter token is the only place the resting width is declared.
     const split = readFromRepo('src/components/common/SplitDivider.vue')
     const splitStyle = split.slice(split.indexOf('<style scoped>'))
     expect(splitStyle, 'SplitDivider keeps the shared 1px gutter token')
@@ -207,34 +205,56 @@ describe('resize-divider.css — hover is gated on a real pointer', () => {
 })
 
 describe('resize-divider.css — single source of truth', () => {
-  const CONSUMERS = ['src/components/common/SplitDivider.vue', 'src/components/file/TocDock.vue']
-
-  it('is imported by both divider components', () => {
-    for (const rel of CONSUMERS) {
-      expect(readFromRepo(rel), `${rel} must import the shared stylesheet`)
-        .toContain("@import '@/assets/resize-divider.css'")
-    }
+  it('is imported by SplitDivider, the only consumer of the shared stylesheet', () => {
+    const src = readFromRepo('src/components/common/SplitDivider.vue')
+    expect(src, 'SplitDivider must import the shared stylesheet')
+      .toContain("@import '@/assets/resize-divider.css'")
   })
 
-  it('is not re-declared inside either component', () => {
-    // Re-adding line rules to a component is how the two copies drifted apart
-    // in the first place — the shared file must stay the only definition.
-    for (const rel of CONSUMERS) {
-      const src = readFromRepo(rel)
-      const start = src.indexOf('<style scoped>')
-      const scoped = src.slice(start, src.indexOf('</style>', start))
-      expect(scoped, `${rel} must not re-declare the shared line rules`)
-        .not.toContain('resize-divider__line')
-    }
+  it('is not re-declared inside SplitDivider', () => {
+    // Re-adding line rules to a component is how copies drift apart in the
+    // first place — the shared file must stay the only definition.
+    const src = readFromRepo('src/components/common/SplitDivider.vue')
+    const start = src.indexOf('<style scoped>')
+    const scoped = src.slice(start, src.indexOf('</style>', start))
+    expect(scoped, 'SplitDivider must not re-declare the shared line rules')
+      .not.toContain('resize-divider__line')
+  })
+
+  it('TocDock reuses SplitDivider instead of re-implementing the divider', () => {
+    // TocDock used to carry its own host geometry (1px absolute box, its own
+    // `::before` grab band, its own highlight rules, z-index: 5). It now renders
+    // the shared control, so the resting width, hover/drag highlight, touch
+    // grab band and z-index are identical to every other divider by construction.
+    const src = readFromRepo('src/components/file/TocDock.vue')
+    expect(src, 'TocDock must import the shared SplitDivider')
+      .toContain("import SplitDivider from '@/components/common/SplitDivider.vue'")
+    expect(src, 'TocDock must render SplitDivider')
+      .toMatch(/<SplitDivider[\s\S]*?class="toc-dock-divider"[\s\S]*?@dragmove="onDragMove"/)
+    expect(src, 'TocDock must not re-implement the divider drag or its line')
+      .not.toContain('setPointerCapture')
+    expect(src, 'TocDock must not re-import the shared stylesheet')
+      .not.toContain("@import '@/assets/resize-divider.css'")
+    // Only the placement on the dock's edge is TocDock's own — no width, no
+    // cursor, no z-index, no highlight rules, no grab band.
+    const start = src.indexOf('<style scoped>')
+    const scoped = src.slice(start, src.indexOf('</style>', start))
+    const rule = scoped.match(/\.toc-dock-divider\s*\{([^}]*)\}/)
+    expect(rule, '.toc-dock-divider placement rule must exist').not.toBeNull()
+    expect(rule![1], 'TocDock must not override the shared resting width')
+      .not.toMatch(/\bwidth\s*:/)
+    expect(rule![1], 'TocDock must not override the shared z-index')
+      .not.toMatch(/z-index\s*:/)
+    expect(scoped, 'TocDock must not restate the grab band or the highlight')
+      .not.toMatch(/\.toc-dock-divider(:active|:hover|\.resize-divider--expanded|::before)/)
   })
 
   /**
-   * The HOST geometry can't be shared: SplitDivider grows symmetrically around a
-   * 1px flex item with `margin: 0 -0.5px`, TocDock shifts one side of a 1px
-   * absolute box. What CAN be enforced is that each host declares it ONCE for
-   * all three triggers — `:active`, `--expanded` and `:hover`. Declaring it
-   * separately per trigger is exactly how the line rules drifted, and the next
-   * drift would look the same.
+   * The HOST geometry can't be shared: SplitDivider grows symmetrically around
+   * a 1px flex item with `margin: 0 -0.5px`. What CAN be enforced is that the
+   * host declares it ONCE for all three triggers — `:active`, `--expanded` and
+   * `:hover`. Declaring it separately per trigger is exactly how the line rules
+   * drifted, and the next drift would look the same.
    */
   function geometryOf(block: string): string {
     return norm(
@@ -263,7 +283,6 @@ describe('resize-divider.css — single source of truth', () => {
   it.each([
     ['src/components/common/SplitDivider.vue', 'split-view__divider--horizontal'],
     ['src/components/common/SplitDivider.vue', 'split-view__divider--vertical'],
-    ['src/components/file/TocDock.vue', 'toc-dock-divider'],
   ])('%s: %s declares its highlight geometry once per trigger', (rel, cls) => {
     const src = readFromRepo(rel)
     const isTrigger = (s: string) =>
@@ -306,7 +325,6 @@ describe('resize-divider.css — single source of truth', () => {
 
   it.each([
     ['src/components/common/SplitDivider.vue', 'split-view__divider'],
-    ['src/components/file/TocDock.vue', 'toc-dock-divider'],
   ])('%s: %s paints no tinted band on the host', (rel, cls) => {
     // Regression: the highlight used to be a 12px tinted band behind a 2px
     // centre stripe. The band straddles the divider's edge and lapped over the

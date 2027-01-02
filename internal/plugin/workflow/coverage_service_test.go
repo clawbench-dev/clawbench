@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -75,8 +74,6 @@ func useWorkflowRunDB(t *testing.T) {
 func quietStreamsAll(t *testing.T) {
 	t.Helper()
 	old := streamHooks
-	streamHooks.system = func(_, _, _ string) {}
-	streamHooks.user = func(_, _, _ string) {}
 	streamHooks.nodeUser = func(_, _, _, _ string) int64 { return 0 }
 	streamHooks.nodeUserFiles = func(_, _, _, _ string, _ []model.FileEntry) int64 { return 0 }
 	streamHooks.nodePrompt = func(_, _, _, _ string) int64 { return 0 }
@@ -143,7 +140,7 @@ func TestService_CreateRunAndExecuteAgentWorkflow(t *testing.T) {
 	run, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: "wf_flow", Input: "跑一下"})
 	require.NoError(t, err)
 	require.Equal(t, TriggerManual, run.Trigger)
-	require.Equal(t, RunPending, run.Status)
+	require.Equal(t, RunRunning, run.Status)
 	require.NotEmpty(t, run.SessionID)
 	require.Equal(t, 2, run.TotalNodes)
 	require.Equal(t, "专家流", titleForSession(t, run.SessionID))
@@ -174,11 +171,15 @@ func TestService_CreateRunAndExecuteAgentWorkflow(t *testing.T) {
 		require.Equal(t, NodeSucceeded, n.Status)
 	}
 
-	// 标题就是流程名；同项目里重名时才加序号（取已占用最大序号 + 1）——
-	// 上面已经建了三条同名运行会话，下一条是「专家流 3」。
+	// 带输入的运行会被用户填的输入起名（上面两条已经是「跑一下」「无人值守」），
+	// 所以「专家流」这个名字空出来了；不带输入的运行仍用流程名。
 	run2, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: "wf_flow"})
 	require.NoError(t, err)
-	require.Equal(t, "专家流 3", titleForSession(t, run2.SessionID))
+	require.Equal(t, "专家流", titleForSession(t, run2.SessionID))
+	// 再建一条不带输入的才撞名，加序号。
+	run3, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: "wf_flow"})
+	require.NoError(t, err)
+	require.Equal(t, "专家流 2", titleForSession(t, run3.SessionID))
 }
 
 func titleForSession(t *testing.T, sessionID string) string {
@@ -186,6 +187,14 @@ func titleForSession(t *testing.T, sessionID string) string {
 	var title string
 	require.NoError(t, store.ReadDB().QueryRow(`SELECT title FROM chat_sessions WHERE id = ?`, sessionID).Scan(&title))
 	return title
+}
+
+// countChatRows 数一条会话自己名下的 chat_history 行数。
+func countChatRows(t *testing.T, sessionID string) int {
+	t.Helper()
+	var n int
+	require.NoError(t, store.ReadDB().QueryRow(`SELECT COUNT(*) FROM chat_history WHERE session_id = ?`, sessionID).Scan(&n))
+	return n
 }
 
 func TestService_CreateRun_Errors(t *testing.T) {
@@ -248,61 +257,22 @@ func TestService_StartRun_Guards(t *testing.T) {
 	engineRegistry.Unlock()
 	still, err := getRun(run.ID)
 	require.NoError(t, err)
-	require.Equal(t, RunPending, still.Status)
+	require.Equal(t, RunRunning, still.Status)
 
-	// 空输入：写一条「运行开始」。
-	var mu sync.Mutex
-	var systems []string
-	streamHooks.system = func(_, _, text string) {
-		mu.Lock()
-		systems = append(systems, text)
-		mu.Unlock()
-	}
+	// 运行会话是壳：一条聊天记录都不写（对话都在节点会话里）。
 	StartRun(run)
 	got := waitRunSettled(t, run.ID)
 	require.Equal(t, RunSucceeded, got.Status)
-	mu.Lock()
-	require.Contains(t, systems, "运行开始")
-	mu.Unlock()
+	require.Equal(t, 0, countChatRows(t, run.SessionID), "运行会话不该有聊天记录")
 
-	// 有输入：写「运行开始 · 输入「…」」并广播用户消息；InputEmitted 已写过的
-	// 运行重新调度时不再重复写这两条。
+	// 有输入的运行：输入只存 workflow_runs.input，不写进运行会话；标题按输入起名。
 	run2, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: "wf_g", Input: "跑起来"})
 	require.NoError(t, err)
 	StartRun(run2)
 	got = waitRunSettled(t, run2.ID)
 	require.Equal(t, RunSucceeded, got.Status)
-	mu.Lock()
-	found := false
-	for _, s := range systems {
-		if strings.Contains(s, "运行开始 · 输入「跑起来」") {
-			found = true
-		}
-	}
-	require.True(t, found)
-	mu.Unlock()
-
-	// InputEmitted 已写过的运行：StartRun 不再写输入/开始消息。
-	mu.Lock()
-	startsBefore := 0
-	for _, s := range systems {
-		if strings.HasPrefix(s, "运行开始") {
-			startsBefore++
-		}
-	}
-	mu.Unlock()
-	StartRun(run2)
-	got = waitRunSettled(t, run2.ID)
-	require.Equal(t, RunSucceeded, got.Status)
-	mu.Lock()
-	startsAfter := 0
-	for _, s := range systems {
-		if strings.HasPrefix(s, "运行开始") {
-			startsAfter++
-		}
-	}
-	require.Equal(t, startsBefore, startsAfter)
-	mu.Unlock()
+	require.Equal(t, 0, countChatRows(t, run2.SessionID), "带输入的运行也不往运行会话写消息")
+	require.Equal(t, "跑起来", titleForSession(t, run2.SessionID))
 }
 
 // StartRun 起协程前要先抢状态：从「决定启动」到「协程真的起来」之间，用户
@@ -629,7 +599,7 @@ func TestService_AnswerQuestion_Paths(t *testing.T) {
 	done := waitRunSettled(t, run.ID)
 	require.Equal(t, RunSucceeded, done.Status, "error=%s", done.Error)
 
-	// 没有节点会话行：回答走 emitUser。
+	// 没有节点会话行：回答只记进人工补充，不往运行会话写消息。
 	run2 := &Run{
 		ID: "r_ans2", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunPaused,
 		ProjectID: projectID, SessionID: "sess_ans2", TotalNodes: 1,
@@ -810,7 +780,7 @@ func TestService_HelperFunctions(t *testing.T) {
 	notifyTaskSettled(&Run{ID: "x", Trigger: TriggerCron}, runResult{status: RunSucceeded})
 
 	// cancelRunsForWorkflow 取消该流程未结束的运行。
-	active := &Run{ID: "r_active", WorkflowID: "wf_del", Snapshot: agentGraph("a"), Status: RunPending, ProjectID: projectID}
+	active := &Run{ID: "r_active", WorkflowID: "wf_del", Snapshot: agentGraph("a"), Status: RunRunning, ProjectID: projectID}
 	require.NoError(t, insertRun(active))
 	cancelRunsForWorkflow("wf_del")
 	got, _ = getRun(active.ID)

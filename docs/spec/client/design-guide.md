@@ -27,7 +27,7 @@
 
 `web/gallery.html` + `web/src/gallery/` 是一个真组件样例页（Vite 第三个入口，和 `index.html` / `share.html` 并列）：左边按「设计 token / 基础控件 / 表单控件 / 弹层浮层 / 数据与外壳」五段导航，页面里渲染的都是 `web/src/components/` 下的**真实组件**，共用同一份全局样式与 36 套主题，右上角可以切主题、拖缩放——改组件后刷新即见，不会出现文档和代码脱节。
 
-- **写新组件 / 改组件前先打开它看一眼**：`./dev-server.sh` 后访问 `/gallery.html`，或构建后直接开 `.clawbench-web/gallery.html`。
+- **写新组件 / 改组件前先打开它看一眼**：`./dev-server.sh` 后访问 `http://<主机>:20003/gallery.html`；或者直接访问正在运行的服务：`https://<主机>:20000/gallery.html`（服务端按磁盘上的 `.clawbench-web/` 现取现发，构建完刷新即最新）。**不要直接双击 `.clawbench-web/gallery.html` 用 file:// 打开**——Vite 产物用绝对路径引用 `/gallery-*.js`，file:// 下解析到文件系统根、脚本全 404，页面是空白。
 - **组件长什么样、有什么变体、两档高度怎么选，一律以样例为准**：手册里只留「用哪个、哪条规矩不能破、守卫在哪」，不再复述视觉规格（以前同一件事在手册里写一遍、代码里写一遍、两边各自漂移）。
 - **公共组件（`components/common/`）全部有可交互样例**；其余 300+ 个业务组件在页面末尾的「全部组件清单」里按目录列出路径（清单由 `import.meta.glob` 在构建期扫出来，永远与磁盘一致）。
 - **新增一个公共组件**：在 `web/src/gallery/liveSamples.ts` 的 `LIVE_COMMON_COMPONENTS` 里加名字，并在 `web/src/gallery/sections/` 某个 section 里加一张 `DemoCard`。漏了会被 `web/src/gallery/__tests__/galleryCoverage.test.ts` 判红。
@@ -219,6 +219,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 - 强调：`--accent-color` / `--accent-hover` / `--brand-color`
 - 状态：`--color-green` / `--color-yellow` / `--color-red` / `--color-purple` / `--color-info` / `--color-orange` / `--color-success`
 - 用户气泡：`--user-msg-color`
+- 头像堆叠的分隔环：`--avatar-ring`（`AvatarStack` 的 `.avatar-disc` 用，缺省 `--bg-primary`）。环色 = 宿主那层底色（会话列表 / 工作流卡片 / 标题栏是 `--bg-secondary`），读作头像间的一圈空隙，**不是主题色描边**（主题色环会把每个头像圈成药丸，已被去掉）。宿主在容器上覆盖它。
 - 阴影：`--shadow-sm` / `--shadow-md` / `--shadow-lg`（**每套主题都必须定义全三档**，`designTokens.css.test.ts:176` 钉死）
 - 字号以外还有 `--font-ui` / `--font-mono`（用户可在设置里改，运行时覆盖到 `<html>` 内联样式）
 - 空状态图标：`--empty-icon-size`（56 设计 px）/ `--empty-icon-stroke`（1.25）。**全站空状态只用一个字形尺寸**，由全局 `.empty-state__icon`（`css/components.css`）消费——调用方只加这个类，**不得再传 `:size`**（曾经漂到 24/26/30/32/34/36/40/48/56 九个尺寸）。守卫：`components/common/__tests__/emptyStateIcon.test.ts`（含全站空状态清单）。聊天欢迎页里的**专家头像**占的就是这个字形的位置，因此也必须是 56：`AgentIcon` 的 `xxl` 档直接取这个 token（它的 sm/md/lg/xl 是跟着文字排的，别拿 `xl` 凑）。
@@ -424,7 +425,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 - **底栏里的会话列表胶囊也要跟同排按钮同档**：`SessionListPill` 传 `size="lg"`（28dp / 13dp 字，几何逐项照 `.fbtn--lg`），填充仍是它自己的中性款——风格不动、尺寸对齐。聊天输入栏那枚保持默认 `md`（跟同排的 22dp 动作行齐）。
 - **不要新建 `.xxx-btn` 局部类**（`.meeting-btn` 那类历史遗留已删）：页脚里只有 `.fbtn`，正文里的行内小动作才允许更小的局部类。
 - **设置面板的底部动作走设置页的常驻页脚**：`SettingsPage` 的 `<footer class="settings-page__footer">` 是唯一那条（面板经 `useSettingsPanelFooter()` + `Teleport` 落进去，「需要重启」那颗与它们并排）；面板自己不再把保存/操作行放在滚动正文末尾。抽屉里（无页脚槽）传 `inline-footer` 留在卡片内。
-- **页脚动作条**：`display:flex` + `gap: var(--space-3)` + `padding: var(--space-3) var(--space-4)` + `border-top: 1px solid var(--border-color)` + `background: var(--bg-primary)` + `flex-shrink: 0`；放不下时 `flex-wrap: nowrap` + `overflow-x: auto`（右对齐用 `justify-content: safe flex-end`，否则溢出的一侧滚不到）。**正文里的动作行反过来：允许换行（`flex-wrap: wrap`），不许 `flex: 1`**（换行按基础宽度判定，`flex:1` 等于 `flex-basis:0%`，永远挤一行顶出右边）。
+- **页脚动作条**：`display:flex` + `gap: var(--space-3)` + `padding: var(--space-3) var(--space-4)` + `border-top: 1px solid var(--border-color)` + `background: var(--bg-primary)` + `flex-shrink: 0`；放不下时 `flex-wrap: nowrap` + `overflow-x: auto`（右对齐用 `justify-content: safe flex-end`，否则溢出的一侧滚不到）。**单行可拖拽、可滚轮、隐藏区带渐变**：这三样由 `utils/footerBarScroll.ts` 统一接线（`installFooterBarScroll()`，按类名扫描全部页脚条并跟随后续挂载），拖拽滚动用 `utils/dragScroll`、滚轮横向用 `utils/horizontalWheelScroll`、渐变是 `assets/modal-footer-btn.css` 里的 mask（`data-footer-fade`）；**渐变与抓手光标只在真的放不下时出现**（`scrollWidth > clientWidth`），放得下的条什么也不挂。新加一条页脚条：类名登记进 `FOOTER_BAR_CLASSES` 与 `modal-footer-btn.css` 那两份选择器清单。**正文里的动作行反过来：允许换行（`flex-wrap: wrap`），不许 `flex: 1`**（换行按基础宽度判定，`flex:1` 等于 `flex-basis:0%`，永远挤一行顶出右边）。
 - 设置面板内的按钮一律复用 `.fbtn`；行内图标按钮 `.icon-btn`（24dp 见方，破坏性加 `--icon-btn--danger`）。
 - **纯文字动作只有两档，都来自 `components.css`**，不要再自造 `.xxx-text-btn`：
   - **`.link-btn`**——设置行 / 列表行里的内联动作（下划线文字 + 可选图标，如「移除」「添加」）。它是第 4 类「内联动作」，药丸会喊的地方用它。
@@ -433,7 +434,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
   - **24dp（`.icon-btn`）**——行内的动作：列表行尾、设置行、表格行、卡片内的小按钮。
   - **28dp（`.icon-btn--lg`）**——**独立的**图标按钮（不在 ActionBar 里的）：面板页头（返回、改名、邮件回信那一排）、浏览器工具条、端口映射卡片底行、Markdown 编辑器的浮动工具条。与 ActionBar `size="header"` 的按钮同规格，页头和裸工具条看起来是一家人。
   - 在 `ActionBar` 里的按钮**不写类名**：`size="bar"` 给 24dp、`size="header"` 给 28dp，选中态用 `.active`、主操作用 `.is-primary`、破坏性用 `.is-danger`，全部由共享规则给。
-  - 两档之外**刻意保留自己的**（不是图标按钮，别收）：终端虚拟键盘的 32dp 方键（`.toolbar-btn`）、聊天气泡下与输入栏的 22dp 动作行（`.chat-action-btn`）、Markdown 浮动工具条里带文字的 26dp 按钮（`.md-bar-btn`）。
+  - 两档之外**刻意保留自己的**（不是图标按钮，别收）：终端虚拟键盘的 32dp 方键（`.toolbar-btn`）、聊天气泡下与输入栏的 22dp 动作行（`.chat-action-btn`）、Markdown 浮动工具条里带文字的 26dp 按钮（`.md-bar-btn`）、代码预览浮层的 22dp 工具条（`.code-preview-btn`）、灯箱的 40dp 圆形按钮（`.lb-btn`）、标注浮层的 32dp 圆形按钮（`.anno__btn`）、排队条 / 定时条里的 1px padding 小胶囊（`.queued-bar-action` / `.scheduled-bar-action`）。分享页（`share.html` 独立入口）的 `.share-btn` 不共用主应用的样式表，也不收。
 - 守卫：`components/live/__tests__/meetingFooterButtons.test.ts`、`settings/__tests__/settingsButtonLanguage.css.test.ts`。
 
 ### 筛选控件：统一用 FilterSelect
@@ -553,7 +554,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 
 ### Toast
 
-`useToast()`：**图标是内置结构，调用方不传 emoji**（`icon` 传 `ToastIconKey`，不传按 `type` 取默认；`loading` 渲染转环）；悬停暂停倒计时；结束文本选择的 click 不关 toast。样例：弹层浮层 · ToastNotification。
+`useToast()`：**图标是内置结构，调用方不传 emoji**（`icon` 传 `ToastIconKey`，不传按 `type` 取默认；`loading` 渲染转环）；**五种类型只有配色不同**（都是胶囊，没有左竖条；warning 与 error 的区分在「还能继续但要注意」vs「动作失败」，不要用 `type: 'error'` + `icon: 'warning'` 凑）；悬停暂停倒计时；结束文本选择的 click 不关 toast。样例：弹层浮层 · ToastNotification。
 
 ### 角标
 
@@ -907,6 +908,7 @@ background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-secondary));
 | `components/workflow/__tests__/workflowRunningMotion.test.ts` | 运行中行挂 `.wf-running-surface` + `.wf-running-sheen`，其它状态（pending / succeeded / failed）不挂；等待用户操作（等你回答 / 等待确认）的行挂 `.wf-waiting-surface` 呼吸闪烁 |
 | `components/workflow/__tests__/workflowStatusStyles.test.ts` | 「已执行」节点（成功 / 失败 / 跳过）在画布 `.wf-node` 与结构视图 `.wf-structure-row` 两处同形：淡色底配方只在全局 `workflow-status.css` 声明一次（混进 `--bg-secondary`，不铺半透明色）、两处都配对上状态图标（对勾 / 叉）、待执行与运行中不挂完成图标 |
 | `components/workflow/__tests__/workflowConfirmDialogs.test.ts` | 工作流的三个确认（未保存离开 / 删除流程 / 删除节点或连线）走 `useDialog().confirm()` 而不是 `ModalDialog`；三选一靠 `confirmText` + `extraText`，说明行靠 `hint`；全仓「body 摘掉 header/footer 后只剩文案」的 `ModalDialog` 判定为确认框误用 |
+| `utils/__tests__/footerBarScroll.test.ts` | 页脚条「放不下才渐变」的判定（纯函数 `applyFooterFade`：放得下不挂任何标记、左/右/双侧渐变、滚到头消失）、类名与 `modal-footer-btn.css` 的滚动条隐藏清单同步、DOM 里已存在与后挂载的页脚条都接上拖拽/滚轮/渐变 |
 | `components/live/__tests__/meetingFooterButtons.test.ts` | 会议页脚动作条与任务动作条逐声明一致（`padding` / `background` / `border-top` / `flex-shrink`）、页脚里只能用 `.fbtn`（不得回退 `.meeting-btn`）、每个组件自己 import `modal-footer-btn.css` |
 | `components/live/__tests__/meetingFormParity.test.ts` | 创建会议与会中「会议管理」是同一套表单：原语只在 `assets/meeting-form.css` 声明一次（组件不得各写一份）、画面都是 `CaptureSourceGrid`（含「不共享」格子，不得回退屏幕勾选框）、摄像头/麦克风都是 `DeviceChoiceGrid`、分组标题都是 `meeting.create.av`、勾选行都是 `.meeting-check`；会中 tab 页不得给 `.live-panel__body.live-dialog` 设 `max-width`/`width`/`margin`（内容随面板宽度铺满） |
 | `assets/__tests__/modalWidth.css.test.ts` | **宽度只有两档**：`--modal-width-narrow/wide` 各一份且窄 < 宽、`modal-card.css` 只把修饰类映射到 token、全仓组件**不得**自设 `--modal-max-width` 或给弹窗外壳写裸 `max-width` 数字 |
@@ -943,6 +945,7 @@ background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-secondary));
 | `components/settings/__tests__/sliderResetResident.css.test.ts` | 滑块重置按钮常驻 + 灰显（不按当前值出现/消失） |
 | `components/settings/__tests__/settingsControls.css.test.ts` | 设置控件形状全局唯一（开关/滑块/重置）、尺寸对齐 24px、scoped 不得重加几何、按钮复用 `.fbtn` |
 | `components/settings/__tests__/settingsCardInset.css.test.ts` | 每个 `cardBody` 组件都让内容离卡片左右边 16dp（清单从字段表扫出，新增漏掉的组件直接红）；`.settings-card__body` 自己**不**给内边距（两层都写就是 32dp） |
+| `components/settings/__tests__/settingsFillHeight.css.test.ts` | 技能 / MCP 两页列表撑满屏幕剩余高度（分类走 `--fill` 模式、卡片一路 flex 下来、列表去掉 560dp 上限改 `max-height: none` 自己滚动） |
 | `assets/__tests__/formControls.css.test.ts` | 表单原语（`.form-*`）只在 `assets/form-controls.css` 声明一次、组件 scoped 不得重声明；用了 `.form-*` 的组件必须自己 import；两档高度 token（`--form-control-height` 32dp / `--form-control-height-compact` 24dp）各声明一次且共享表确实消费 |
 | `components/common/__tests__/formControls.test.ts` | `SwitchControl`（三件套标记、布尔 emit、`class`/`title` 留 label 其余透传 input、禁用）与 `CheckboxRow`（挂 `.settings-item__choice`、radio 的 name/value） |
 | `components/task/__tests__/taskOverviewCard.css.test.ts` | 任务详情页卡片 chrome 全局唯一（scoped 不得重复）、四个消费组件都必须 import |

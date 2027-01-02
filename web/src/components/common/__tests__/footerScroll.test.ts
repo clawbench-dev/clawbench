@@ -35,10 +35,13 @@ const BARS: Array<[string, string]> = [
   ['web/src/components/common/BottomSheet.vue', '.bs-panel > .bs-footer'],
   ['web/src/components/task/TaskDetailPage.vue', '.detail-actions'],
   ['web/src/components/task/TaskFormPage.vue', '.form-footer'],
-  ['web/src/components/settings/SettingsPage.vue', '.settings-page__footer'],
+  // The settings page's scroll container is the teleport slot, not the bar:
+  // the restart button beside it stays put.
+  ['web/src/components/settings/SettingsPage.vue', '.settings-page__footer-panel'],
   ['web/src/components/common/DialogOverlay.vue', '.dlg-actions'],
   ['web/src/components/proxy/ProxyPanelContent.vue', '.proxy-footer'],
-  ['web/src/components/workflow/WorkflowRunFooter.vue', '.wf-run-footer'],
+  // WorkflowRunFooter is deliberately NOT here: its commands fold into a "more"
+  // popup instead of scrolling (see WorkflowRunFooter.test.ts).
 ]
 
 describe('footer action bars scroll instead of wrapping', () => {

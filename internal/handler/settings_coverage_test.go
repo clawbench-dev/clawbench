@@ -702,3 +702,54 @@ func TestServeConfig_Get_PushMode(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "native", resp.PushMode)
 }
+
+// --- push_always: IM/webhook push while a UI client is connected ---
+
+func TestServeConfigPatch_PushAlwaysRoundTrip(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	defer teardown()
+
+	origCfg := model.ConfigInstance
+	model.ConfigInstance = model.Config{}
+	t.Cleanup(func() { model.ConfigInstance = origCfg })
+
+	body := `{"push_always":true}`
+	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeConfig, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.True(t, model.ConfigInstance.PushAlways,
+		"push_always must be applied to ConfigInstance")
+	assert.NotContains(t, w.Body.String(), `"needs_restart":true`,
+		"push_always is read on every send, so it is hot")
+
+	getReq := newRequest(t, http.MethodGet, "/api/config", nil)
+	getW := callHandler(ServeConfig, getReq)
+	assertOK(t, getW)
+	var result struct {
+		PushAlways bool `json:"push_always"`
+	}
+	require.NoError(t, json.Unmarshal(getW.Body.Bytes(), &result))
+	assert.True(t, result.PushAlways, "GET /api/config must echo push_always")
+}
+
+func TestServeConfigPatch_PushAlwaysNotBool(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	defer teardown()
+
+	origCfg := model.ConfigInstance
+	model.ConfigInstance = model.Config{}
+	t.Cleanup(func() { model.ConfigInstance = origCfg })
+
+	body := `{"push_always":"true"}`
+	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeConfig, req)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "push_always")
+	assert.False(t, model.ConfigInstance.PushAlways)
+}

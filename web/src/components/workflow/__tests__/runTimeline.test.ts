@@ -24,7 +24,7 @@ function exec(over: Partial<RunNode> & { nodeId: string }): RunNode {
   }
 }
 
-// 评审(n2) 条件边回 起草(n1)，默认边去 定稿(n3)。从左到右排开：回边是往左走的那条。
+// 评审(n2) 条件边回 起草(n1)，无条件边去 定稿(n3)。从左到右排开：回边是往左走的那条。
 const loopGraph: WorkflowGraph = {
   version: 1,
   nodes: [
@@ -37,7 +37,7 @@ const loopGraph: WorkflowGraph = {
     { id: 'e1', from: 'n0', to: 'n1', condition: { type: 'none' } },
     { id: 'e2', from: 'n1', to: 'n2', condition: { type: 'none' } },
     { id: 'e3', from: 'n2', to: 'n1', condition: { type: 'prompt', prompt: '不通过' }, label: '不通过，重写' },
-    { id: 'e4', from: 'n2', to: 'n3', condition: { type: 'none' }, default: true, label: '通过' },
+    { id: 'e4', from: 'n2', to: 'n3', condition: { type: 'none' }, label: '通过' },
   ],
 }
 
@@ -80,7 +80,7 @@ describe('run timeline links', () => {
     expect(timeline[1].link).toMatchObject({ kind: 'edge', tone: 'ok', edgeId: 'e1' })
     // 评审 → 起草：回边
     expect(timeline[3].link).toMatchObject({ kind: 'loop', tone: 'warning', edgeId: 'e3', label: '不通过，重写' })
-    // 评审 → 定稿：普通默认边
+    // 评审 → 定稿：普通无条件边
     expect(timeline[5].link).toMatchObject({ kind: 'edge', tone: 'ok', edgeId: 'e4', label: '通过' })
   })
 

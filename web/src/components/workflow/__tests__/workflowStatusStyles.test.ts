@@ -81,12 +81,9 @@ describe('executed node status styling', () => {
     const style = structureSfc.match(/<style[^>]*>[\s\S]*<\/style>/)?.[0] ?? ''
     const rowError = style.match(/\.wf-structure-row-error\s*\{[^}]*\}/)?.[0] ?? ''
     expect(rowError).toContain('color: var(--text-secondary)')
-    const banner = style.match(/\.wf-structure-error\s*\{[^}]*\}/)?.[0] ?? ''
-    expect(banner).toContain('color: var(--text-secondary)')
-    // 顶部错误横幅的淡红底 + 淡红描边在全局表里声明一次，不再有左侧红竖条
-    expect(css).toMatch(/\.wf-structure-error\.wf-structure-error\s*\{[\s\S]*?background:\s*color-mix\(in srgb, var\(--color-danger/)
-    expect(css).toMatch(/\.wf-structure-error\.wf-structure-error\s*\{[\s\S]*?border:\s*1px solid color-mix\(in srgb, var\(--color-danger/)
-    expect(banner).not.toContain('border-left')
+    // 顶部红色错误横幅已删：运行级原因并进头部提示横幅，结构视图不再有它。
+    expect(structureSfc).not.toContain('wf-structure-error')
+    expect(css).not.toContain('wf-structure-error')
   })
 
   it('imports the shared sheet in both components and never re-declares the tint', () => {

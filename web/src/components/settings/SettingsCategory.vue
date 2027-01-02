@@ -71,7 +71,7 @@
     />
   </div>
   <!-- Standard settings category with mixed items + panels -->
-  <div v-else class="settings-category">
+  <div v-else class="settings-category" :class="{ 'settings-category--fill': fillsHeight }">
     <!-- Opened from a settings search: say which rows are left and how to get
          the whole page back. -->
     <SettingsSearchFilter v-if="searchActive" :query="searchQuery!" @clear="$emit('clearSearch')" />
@@ -87,6 +87,7 @@
       <SettingsCard
         v-if="card.type === 'group'"
         :title="card.title"
+        :class="{ 'settings-card--fill': fillsHeight }"
       >
         <!-- A card whose body is not a list of rows (token table, account
              list, status card…) declares it on the item that opens the card.
@@ -440,7 +441,7 @@ async function refreshCustomFonts() {
   if (result.ok) {
     customFontTick.value++
   } else {
-    toast.show(t('settings.items.fontDirScanError'), { icon: 'warning', type: 'error', duration: 4000 })
+    toast.show(t('settings.items.fontDirScanError'), { type: 'warning', duration: 4000 })
   }
 }
 watch(() => props.categoryId, (id) => {
@@ -792,6 +793,13 @@ const renderList = computed(() => {
 
 const basicGroupTitle = computed(() => t('settings.categories.basic'))
 
+/* 技能 / MCP 两页只有一张卡片，卡片里的列表要吃掉整屏剩下的高度：
+   根节点变成撑满高度的弹性列，卡片和卡片体一路 flex 下去，列表自己滚动
+   （max-height 在各自组件里放开）。其它分类保持原来的整页滚动。 */
+const fillsHeight = computed(() =>
+  props.categoryId === 'skills' || props.categoryId === 'mcp',
+)
+
 // ── Card bodies (declared by the field tables) ──
 
 /** A resolved `cardBody`: stable component identity plus translated props. */
@@ -1059,10 +1067,10 @@ async function handleUpdate(item: ItemSpec, value: unknown) {
     // to act (retry the disable, or unbind manually).
     for (const w of result.warnings ?? []) {
       appLog.w('SettingsCategory', `${item.key} saved with warning: ${w}`)
-      toast.show(w, { icon: 'warning', type: 'error', duration: 8000 })
+      toast.show(w, { type: 'warning', duration: 8000 })
     }
   } catch {
-    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -1123,7 +1131,7 @@ function handleClick(item: ItemSpec) {
     copyText(
       'clawbench service install',
       () => toast.show(t('settings.items.registerServiceCopied'), { icon: 'success', type: 'success', duration: 3000 }),
-      () => toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 }),
+      () => toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 }),
     )
   }
   if (item.key === 'uiScaleAutoFit') {
@@ -1183,6 +1191,33 @@ function handleDiscard() {
   padding: var(--space-4);
   /* Shared page surface (see --panel-page-bg). */
   background: var(--panel-page-bg);
+}
+
+.settings-category--fill {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.settings-category--fill > :deep(.settings-card--fill) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-bottom: 0;
+}
+.settings-category--fill > :deep(.settings-card--fill .settings-card__body) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.settings-category--fill > :deep(.settings-card--fill .settings-card__header) {
+  flex-shrink: 0;
+}
+.settings-category--fill > :deep(.settings-card--fill .settings-card__body > :not(.settings-card__header)) {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .settings-drawer-panel {

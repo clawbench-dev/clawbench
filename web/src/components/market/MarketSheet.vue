@@ -15,6 +15,12 @@
     @close="closeSheet"
     @back="handleBack"
   >
+    <template #header>
+      <span class="bs-header-icon">
+        <component :is="sheetIcon" :size="16" />
+      </span>
+      <span class="bs-header-title">{{ sheetTitle }}</span>
+    </template>
     <div class="market-sheet__body" data-market-sheet>
       <!-- ── Browse ── -->
       <template v-if="view === 'browse'">
@@ -488,10 +494,13 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  Boxes,
   CircleAlert,
   CircleCheck,
   Download,
   Layers,
+  PlugZap,
+  Sparkles,
   LoaderCircle,
   Pencil,
   Search,
@@ -624,6 +633,12 @@ const sheetTitle = computed(() => {
     : props.kind === 'skills'
       ? t('settings.items.marketSkillsTitle')
       : t('settings.items.marketAppsTitle')
+})
+
+/** 弹层标题栏的图标：来源管理用滑杆，其余按市场类型区分。 */
+const sheetIcon = computed(() => {
+  if (view.value === 'sources') return SlidersHorizontal
+  return props.kind === 'mcp' ? PlugZap : props.kind === 'skills' ? Sparkles : Boxes
 })
 
 function sourceName(id: string): string {
@@ -1255,9 +1270,8 @@ watch(() => props.open, (open) => {
   gap: var(--space-2);
   overflow-x: auto;
   scrollbar-width: none;
-  /* Bleed to the panel edge so the cut chip is cut by the panel, not by the
-     list's own padding. */
-  margin: 0 calc(-1 * var(--space-5));
+  /* 胶囊条自己留左右内边距（面板本体没有内边距）：负外边距会把胶囊顶到
+     贴边，所以不再向外出血。 */
   padding: var(--space-3) var(--space-5) 0;
   background: var(--bg-secondary);
 }
@@ -1306,7 +1320,6 @@ watch(() => props.open, (open) => {
   gap: var(--space-2);
   overflow-x: auto;
   scrollbar-width: none;
-  margin: 0 calc(-1 * var(--space-5));
   padding: 0 var(--space-5) var(--space-2);
   background: var(--bg-secondary);
 }
@@ -1598,10 +1611,14 @@ watch(() => props.open, (open) => {
 .market-detail__footer {
   flex: none;
   display: flex;
+  flex-wrap: nowrap;
   justify-content: flex-end;
+  justify-content: safe flex-end;
   gap: var(--space-4);
   padding: var(--space-4) var(--space-6);
   border-top: 1px solid var(--border-color);
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 /* ── Sources ── */

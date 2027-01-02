@@ -88,6 +88,31 @@ test('server navigation is validated and notification identifiers are separated 
     model.notificationIdentity('https://one.example', 'session:42'));
 });
 
+test('a workflow card carries its node into the launch so the tap opens the node view', () => {
+  const card = event('session_update', 'card_pending', 'evt_1_4', {
+    session_id: 'run-1',
+    workflow_node: { run_session_id: 'run-1', node_id: 'n_1', node_name: '审稿', exec_id: 'e9', session_id: 'ns-1' }
+  });
+  const nav = model.navigationForEvent(card);
+  assert.deepEqual(nav.workflowNode, {
+    runSessionId: 'run-1', nodeId: 'n_1', nodeName: '审稿', execId: 'e9', sessionId: 'ns-1'
+  });
+  assert.equal(model.navigationEventName(nav), 'clawbench-open-session');
+  assert.equal(model.isAllowedNotificationLaunch({ origin: 'https://one.example', navigation: nav },
+    ['https://one.example']), true);
+  // A node name with control chars is bounded away; an incomplete or tampered node is dropped.
+  const noisy = model.navigationForEvent(event('session_update', 'card_pending', 'evt_1_5', {
+    workflow_node: { run_session_id: 'run-1', node_id: 'n_1', node_name: 'a\nb' }
+  }));
+  assert.equal(noisy.workflowNode.nodeName, 'a b');
+  assert.equal(model.navigationForEvent(event('session_update', 'card_pending', 'evt_1_6', {
+    workflow_node: { run_session_id: 'run-1' }
+  })).workflowNode, undefined);
+  assert.equal(model.isAllowedNotificationLaunch({ origin: 'https://one.example',
+    navigation: { sessionId: 'run-1', workflowNode: { runSessionId: 'run-1', nodeId: 'javascript:alert(1)' } } },
+  ['https://one.example']), false);
+});
+
 test('meeting and usage navigation plus plain text are bounded and malformed events are ignored', () => {
   const meeting = event('live_event', '', 'evt_1_3', { token: 'meeting-token', title: 'Title', body: 'Body' });
   assert.equal(model.navigationEventName(model.navigationForEvent(meeting)), 'clawbench-open-meeting');

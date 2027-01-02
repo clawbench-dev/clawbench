@@ -34,6 +34,12 @@ export interface SkillRow {
    * The server also omits `agent_id` for these.
    */
   shared?: boolean
+  /**
+   * Whether this copy can be removed from the settings page: true for market
+   * installs and user directories, false for git checkouts, project, agent,
+   * app, built-in and managed skills (they have their own places).
+   */
+  deletable?: boolean
 }
 
 /**
@@ -146,6 +152,7 @@ export function canonicalSkillName(name: string): string {
  * keep two copies and disagreed: a self-improvement-managed skill
  * (`user` + label `self-improve`, see internal/skill/registry.go) showed as
  * "ClawBench built-in" in the drawer and "user directory" on the global page.
+ * (The drawer's bucket for it is now 「自我提升」.)
  * The drawer was right — it is ClawBench's own, not a file the user wrote.
  */
 export function skillSourceLabel(
@@ -160,7 +167,7 @@ export function skillSourceLabel(
       return t('settings.items.skillsSourceProject')
     case 'user':
       return s.source_label === 'self-improve'
-        ? t('settings.items.skillsSourceBuiltin')
+        ? t('settings.items.skillsSourceSelfImprove')
         : t('settings.items.skillsSourceUser')
     case 'git':
       return t('settings.items.skillsSourceGit', { name: s.source_label })
@@ -310,6 +317,26 @@ export async function saveProjectDirs(next: string[]): Promise<boolean> {
   } finally {
     projectDirsSaving.value = false
   }
+}
+
+/**
+ * Delete one discovered skill by its SKILL.md path, then reload the list.
+ *
+ * The server removes the directory (and its market ledger row), rescans and
+ * returns the deleted skill's name; a refusal (read-only source, unknown path)
+ * comes back as a message that names the reason, so it is thrown verbatim.
+ */
+export async function deleteSkill(path: string): Promise<void> {
+  const res = await fetch('/api/skills/delete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path }),
+  })
+  if (!res.ok) {
+    const body = await res.json().catch(() => null)
+    throw new Error(body?.error || `HTTP ${res.status}`)
+  }
+  await loadSkills()
 }
 
 /**

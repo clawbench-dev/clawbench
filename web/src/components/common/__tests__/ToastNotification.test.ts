@@ -35,6 +35,12 @@ describe('ToastNotification', () => {
     expect(wrapper.find('.toast').classes()).toContain('toast-error')
   })
 
+  it('applies the warning class and its default glyph', () => {
+    const wrapper = mountToast(makeToast({ type: ref('warning'), icon: ref('') }))
+    expect(wrapper.find('.toast').classes()).toContain('toast-warning')
+    expect(wrapper.find('.toast-icon').exists()).toBe(true)
+  })
+
   // The icon is part of the toast's built-in structure: it renders for every
   // toast, including one that names no icon, falling back to the type default.
   it('renders an icon even when the caller names none', () => {
@@ -137,5 +143,34 @@ describe('ToastNotification', () => {
     expect(base, '--radius-lg is the rounded-rect that was replaced').not.toMatch(
       /border-radius:\s*var\(--radius-lg\)/,
     )
+  })
+
+  // Each context gets its own colour, but every type keeps the same capsule
+  // shape — no rounded-rect, no left bar. Pinned at source level because jsdom
+  // resolves neither var() nor layout.
+  it('colours warning and error without changing the capsule shape', () => {
+    const source = readWebFile('src/components/common/ToastNotification.vue')
+    for (const cls of ['toast-warning', 'toast-error']) {
+      const rule = source.match(new RegExp(`\\.${cls}\\s*\\{([\\s\\S]*?)\\n\\s*\\}`))
+      expect(rule, `.${cls} rule should exist`).not.toBeNull()
+      expect(rule![1]).not.toMatch(/border-radius:/)
+      expect(source, `.${cls} must not draw a left bar`).not.toMatch(
+        new RegExp(`\\.${cls}::before`),
+      )
+    }
+    // warning is the amber recipe; error the solid red one.
+    const warning = source.match(/\.toast-warning\s*\{([\s\S]*?)\n\s*\}/)![1]
+    expect(warning).toMatch(/--color-yellow/)
+    const error = source.match(/\.toast-error\s*\{([\s\S]*?)\n\s*\}/)![1]
+    expect(error).toMatch(/--color-red/)
+    expect(error).toMatch(/color:\s*#fff/)
+  })
+
+  it('colours the success and info capsules from their own status tokens', () => {
+    const source = readWebFile('src/components/common/ToastNotification.vue')
+    const success = source.match(/\.toast-success\s*\{([\s\S]*?)\n\s*\}/)![1]
+    expect(success).toMatch(/--color-success/)
+    const infoIcon = source.match(/\.toast-info\s+\.toast-icon\s*\{([\s\S]*?)\n\s*\}/)![1]
+    expect(infoIcon).toMatch(/--color-info/)
   })
 })

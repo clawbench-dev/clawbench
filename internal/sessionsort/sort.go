@@ -77,7 +77,11 @@ func NormalizeSessionSortMode(mode string) string {
 // every way a session can get content (send, group speech, fork copy, task
 // continue, workflow node turn) writes chat_history, so the predicate cannot
 // drift from what the user sees. It probes idx_history_session_id.
-const SessionEmptyExpr = "(NOT EXISTS (SELECT 1 FROM chat_history eh WHERE eh.session_id = s.id))"
+//
+// 工作流运行会话（workflow / workflow_cron）是**壳**：它自己一条 chat_history
+// 都不写（对话都在节点会话里），所以不能按「有没有消息」判空——否则一开
+// 「隐藏空会话」整条运行就从列表里消失了。它永远不算空。
+const SessionEmptyExpr = "(s.session_type NOT IN ('workflow', 'workflow_cron') AND NOT EXISTS (SELECT 1 FROM chat_history eh WHERE eh.session_id = s.id))"
 
 // SessionHideEmptyFilter is the WHERE fragment applied when spec.HideEmpty is
 // set: the complement of SessionEmptyExpr (sessions with at least one message).

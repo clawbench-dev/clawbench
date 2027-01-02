@@ -308,6 +308,47 @@ func TestServeRAGSessionExport_ArchivedSessionStillExports(t *testing.T) {
 	require.Contains(t, string(data), "先查日志")
 }
 
+// 工作流运行会话（主会话）是壳：它自己没有聊天记录，导出时必须把各节点会话的
+// 消息按时间合起来，否则导出的是一个空壳。
+func TestServeRAGSessionExport_WorkflowRunAggregatesNodeSessions(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	runSid, err := service.CreateSession(env.ProjectDir, "workflow", "运行", "", "", "workflow", "workflow")
+	require.NoError(t, err)
+	nodeSid, err := service.CreateSession(env.ProjectDir, "claude", "运行 · 步骤", "claude", "", "workflow", "workflow_node")
+	require.NoError(t, err)
+	_, err = store.WriteExec(dbschema.WorkflowRunsDDL)
+	require.NoError(t, err)
+	_, err = store.WriteExec(dbschema.WorkflowRunNodesDDL)
+	require.NoError(t, err)
+	_, err = store.WriteExec(
+		`INSERT INTO workflow_runs (id, workflow_id, snapshot_json, status, session_id) VALUES (?, ?, ?, ?, ?)`,
+		"run-x", "wf-x", "{}", "succeeded", runSid)
+	require.NoError(t, err)
+	_, err = store.WriteExec(
+		`INSERT INTO workflow_run_nodes (id, run_id, node_id, node_name, status, session_id) VALUES (?, ?, ?, ?, ?, ?)`,
+		"exec-x", "run-x", "n1", "步骤", "succeeded", nodeSid)
+	require.NoError(t, err)
+	_, err = service.AddChatMessageWithAgent(env.ProjectDir, "claude", nodeSid, "assistant", "节点产出正文", nil, false, "", nodeSid)
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodPost, "/api/rag/session-export", map[string]any{"session_id": runSid})
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandlerWithAuth(ServeRAGSessionExport, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var result struct {
+		Path         string `json:"path"`
+		MessageCount int    `json:"message_count"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	require.Equal(t, 1, result.MessageCount, "主会话自己的聊天记录为空，导出的是节点会话的聚合")
+	data, err := os.ReadFile(result.Path)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "节点产出正文")
+}
+
 func TestServeRAGSessionExport_OverwritesSameSessionFile(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()

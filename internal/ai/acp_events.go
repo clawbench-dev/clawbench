@@ -1229,6 +1229,11 @@ func setACPToolOutput(tool *ToolCall, rawOutput any, content []acp.ToolCallConte
 	if raw, ok := rawOutput.(json.RawMessage); ok {
 		rawOutput = rawJSONValue(raw)
 	}
+	// An empty object says nothing, and it must not hide the content blocks
+	// (agy sends one with every successful edit).
+	if m, ok := rawOutput.(map[string]any); ok && len(m) == 0 {
+		rawOutput = nil
+	}
 	if rawOutput != nil {
 		tool.Output = truncateToolOutput(extractACPToolOutput(rawOutput))
 	} else if len(content) > 0 {

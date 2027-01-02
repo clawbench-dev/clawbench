@@ -67,7 +67,7 @@
                 <span class="mc-variant-main">
                   <span class="mc-variant-text">{{ drillCluster.representative }}</span>
                 </span>
-                <button class="mc-btn add" @click="addVariantToQuickSend(drillCluster.representative)">
+                <button class="fbtn mc-btn add" @click="addVariantToQuickSend(drillCluster.representative)">
                   <PlusIcon :size="12" />
                   {{ t('chat.messageClusters.add') }}
                 </button>
@@ -89,7 +89,7 @@
                 <span class="mc-variant-main">
                   <span class="mc-variant-text">{{ v }}</span>
                 </span>
-                <button class="mc-btn add" @click="addVariantToQuickSend(v)">
+                <button class="fbtn mc-btn add" @click="addVariantToQuickSend(v)">
                   <PlusIcon :size="12" />
                   {{ t('chat.messageClusters.add') }}
                 </button>
@@ -116,7 +116,7 @@
         <div v-else-if="progress.status === 'error'" class="mc-error">
           <span class="mc-error-icon"><CircleAlert :size="18" /></span>
           <span class="mc-error-text">{{ t('chat.messageClusters.error') }}</span>
-          <button class="mc-btn" @click="handleStartCompute">{{ t('chat.messageClusters.retry') }}</button>
+          <button class="fbtn mc-btn" @click="handleStartCompute">{{ t('chat.messageClusters.retry') }}</button>
         </div>
 
         <!-- Loading -->
@@ -127,7 +127,7 @@
           <SparklesIcon class="empty-state__icon" />
           <span class="mc-empty-title">{{ t('chat.messageClusters.noCache') }}</span>
           <span class="mc-empty-hint">{{ t('chat.messageClusters.noCacheHint') }}</span>
-          <button class="mc-btn primary" @click="handleStartCompute"><PlayIcon :size="14" />{{ t('chat.messageClusters.firstAnalyze') }}</button>
+          <button class="fbtn fbtn-primary mc-btn primary" @click="handleStartCompute"><PlayIcon :size="14" />{{ t('chat.messageClusters.firstAnalyze') }}</button>
         </div>
 
         <!-- Results -->
@@ -982,57 +982,10 @@ defineExpose({ open, openDrill, closeDrill, drillCluster, representativeShare })
   overflow-wrap: break-word;
 }
 
-/* ── Buttons ── */
-.mc-btn {
-  padding: var(--space-2) var(--space-5);
-  border: 1px solid color-mix(in srgb, var(--text-primary) 22%, transparent);
-  border-radius: var(--radius-xs);
-  font-size: var(--font-size-sm);
-  cursor: pointer;
-  background: none;
-  color: var(--text-primary);
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  transition: background var(--duration-fast) ease, border-color var(--duration-fast) ease;
-}
-
-@media (hover: hover) {
-  .mc-btn:hover {
-    background: color-mix(in srgb, var(--text-primary) 7%, transparent);
-  }
-}
-
-.mc-btn.primary {
-  background: var(--accent-color, #0066cc);
-  color: #fff;
-  border-color: var(--accent-color, #0066cc);
-  font-weight: var(--font-weight-medium);
-}
-
-@media (hover: hover) {
-  .mc-btn.primary:hover {
-    opacity: var(--opacity-hover);
-  }
-}
-
-/* Compact add action: a small outlined control, so a dozen rows do not read as
-   a wall of buttons. */
-.mc-btn.add {
-  color: var(--accent-color, #0066cc);
-  border-color: color-mix(in srgb, var(--accent-color) 45%, transparent);
-  padding: calc(2 * var(--dp)) var(--space-4);
-  font-size: var(--font-size-xs);
-  gap: var(--space-1);
-}
-
-@media (hover: hover) {
-  .mc-btn.add:hover {
-    background: color-mix(in srgb, var(--accent-color) 12%, transparent);
-    border-color: var(--accent-color);
-  }
-}
+/* ── Buttons ──
+   Shape, colours and hover come from the shared `.fbtn` / `.fbtn-primary`
+   (this sheet loads the shared footer-button sheet through BottomSheet); the
+   local class stays as the call-site / test hook. */
 
 /* ── Header action ── */
 .bs-header-actions {

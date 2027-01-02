@@ -132,6 +132,21 @@ describe('useToast', () => {
     expect(toast.visible.value).toBe(true)
   })
 
+  // 'warning' is the middle tier: needs a look but did not fail outright.
+  it('warning() sets the warning type and keeps options', () => {
+    const toast = useToast()
+    toast.warning('Connection unstable', { duration: 0 })
+    expect(toast.type.value).toBe('warning')
+    expect(toast.message.value).toBe('Connection unstable')
+    expect(toast.icon.value).toBe('')
+  })
+
+  it('show() with warning type', () => {
+    const toast = useToast()
+    toast.show('Needs attention', { type: 'warning', duration: 0 })
+    expect(toast.type.value).toBe('warning')
+  })
+
   it('a result toast replaces a sticky loading toast', () => {
     const toast = useToast()
     toast.show('Forking session… 5s', { type: 'loading', duration: 0 })

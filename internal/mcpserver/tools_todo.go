@@ -23,6 +23,7 @@ type todoView struct {
 	Detail    string `json:"detail,omitempty" jsonschema:"说明（Markdown）"`
 	Status    string `json:"status" jsonschema:"状态：open（未完成）/ done（已完成）"`
 	DueDate   string `json:"dueDate,omitempty" jsonschema:"截止日期 YYYY-MM-DD；空表示没设"`
+	CreatedBy string `json:"createdBy,omitempty" jsonschema:"创建类型：manual（用户手动）/ ai_auto（AI 主动）/ ai_assisted（AI 协助）"`
 	Scope     string `json:"scope,omitempty" jsonschema:"作用域：project（当前项目）/ global（所有项目可见）"`
 	Project   string `json:"project,omitempty" jsonschema:"所属项目路径（all=true 时才填）"`
 	CreatedAt string `json:"createdAt,omitempty" jsonschema:"创建时间"`
@@ -37,6 +38,7 @@ type rawTodo struct {
 	Detail      string `json:"detail"`
 	Status      string `json:"status"`
 	DueDate     string `json:"dueDate"`
+	CreatedBy   string `json:"createdBy"`
 	CreatedAt   string `json:"createdAt"`
 	DoneAt      string `json:"doneAt"`
 }
@@ -44,7 +46,7 @@ type rawTodo struct {
 func toTodoView(t rawTodo, withProject bool) todoView {
 	v := todoView{
 		ID: t.ID, Title: t.Title, Detail: t.Detail, Status: t.Status,
-		DueDate: t.DueDate, Scope: t.Scope, CreatedAt: t.CreatedAt, DoneAt: t.DoneAt,
+		DueDate: t.DueDate, CreatedBy: t.CreatedBy, Scope: t.Scope, CreatedAt: t.CreatedAt, DoneAt: t.DoneAt,
 	}
 	if withProject {
 		v.Project = t.ProjectPath
@@ -59,9 +61,12 @@ func todoIDPath(id int64) string {
 // ---------- list_todos ----------
 
 type listTodosArgs struct {
-	Status string `json:"status,omitempty" jsonschema:"筛选状态：open / done / all；缺省 all"`
-	Query  string `json:"query,omitempty" jsonschema:"搜索词，匹配标题或说明（不区分大小写）；传了就不按状态筛"`
-	All    bool   `json:"all,omitempty" jsonschema:"true 时列出所有项目的待办（缺省只看当前项目）"`
+	Status    string `json:"status,omitempty" jsonschema:"筛选状态：open / done / all；缺省 all"`
+	Query     string `json:"query,omitempty" jsonschema:"搜索词，匹配标题或说明（不区分大小写）；传了就不按状态筛"`
+	All       bool   `json:"all,omitempty" jsonschema:"true 时列出所有项目的待办（缺省只看当前项目）"`
+	Scope     string `json:"scope,omitempty" jsonschema:"筛选作用域：project / global；缺省不筛"`
+	CreatedBy string `json:"created_by,omitempty" jsonschema:"筛选创建类型：manual / ai_auto / ai_assisted；缺省不筛"`
+	Sort      string `json:"sort,omitempty" jsonschema:"排序：created_desc（创建时间新→旧，缺省）/ due_asc（截止日期近→远，没设的排最后）"`
 }
 
 type listTodosResult struct {
@@ -82,6 +87,15 @@ func registerListTodos(srv *mcp.Server, gw *Gateway) {
 		}
 		if args.Query != "" {
 			q.Set("q", args.Query)
+		}
+		if args.Scope != "" {
+			q.Set("scope", args.Scope)
+		}
+		if args.CreatedBy != "" {
+			q.Set("createdBy", args.CreatedBy)
+		}
+		if args.Sort != "" {
+			q.Set("sort", args.Sort)
 		}
 		// GET 的项目范围是显式 query 参数（缺省 = 全部项目），不靠 cookie；
 		// 所以默认把网关的当前项目带上，all=true 才留空看全部。
@@ -113,9 +127,10 @@ func registerListTodos(srv *mcp.Server, gw *Gateway) {
 // ---------- add_todo ----------
 
 type addTodoArgs struct {
-	Title   string `json:"title" jsonschema:"要做的事（必填，一句话说清）"`
-	Detail  string `json:"detail,omitempty" jsonschema:"补充说明（可选，可写 Markdown）"`
-	DueDate string `json:"due_date,omitempty" jsonschema:"截止日期 YYYY-MM-DD（可选）"`
+	Title     string `json:"title" jsonschema:"要做的事（必填，一句话说清）"`
+	Detail    string `json:"detail,omitempty" jsonschema:"补充说明（可选，可写 Markdown）"`
+	DueDate   string `json:"due_date,omitempty" jsonschema:"截止日期 YYYY-MM-DD（可选）"`
+	CreatedBy string `json:"created_by" jsonschema:"创建类型（必填，只能是 ai_auto 或 ai_assisted）：ai_auto = 你自己判断该记下来；ai_assisted = 用户明确要求你建。不能传 manual，漏传或传 manual 会被拒绝"`
 }
 
 type todoWriteResult struct {
@@ -127,7 +142,8 @@ func registerAddTodo(srv *mcp.Server, gw *Gateway) {
 	addTool(srv, &mcp.Tool{
 		Name: "add_todo",
 		Description: "新建一条待办（记在当前项目下）。内容多、要分步、以后才处理的用它记，" +
-			"不要压进记忆。due_date 只到日（YYYY-MM-DD），到期会有通知提醒。",
+			"不要压进记忆。due_date 只到日（YYYY-MM-DD），到期会有通知提醒。" +
+			"必须传 created_by：你自己判断该记下来用 ai_auto；用户明确要求你建（如「帮我记个待办」）用 ai_assisted。",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args addTodoArgs) (*mcp.CallToolResult, any, error) {
 		body := map[string]any{"title": args.Title}
 		if args.Detail != "" {
@@ -135,6 +151,9 @@ func registerAddTodo(srv *mcp.Server, gw *Gateway) {
 		}
 		if args.DueDate != "" {
 			body["dueDate"] = args.DueDate
+		}
+		if args.CreatedBy != "" {
+			body["createdBy"] = args.CreatedBy
 		}
 		var resp struct {
 			OK   bool    `json:"ok"`

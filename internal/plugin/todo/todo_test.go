@@ -10,6 +10,7 @@ import (
 
 	"clawbench/internal/dbschema"
 	"clawbench/internal/handlertest"
+	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/plugins"
 	"clawbench/internal/service"
@@ -528,4 +529,112 @@ func jsonInt(id int64) string {
 
 func urlEncode(s string) string {
 	return strings.ReplaceAll(s, " ", "%20")
+}
+
+// 创建类型：浏览器新建一律记 manual（请求体传什么都忽略）；AI 带合法 MCP
+// 令牌新建必须显式传 createdBy 且只能是 ai_auto / ai_assisted，漏传或传
+// manual 都拒绝。
+func TestCreateByOrigin(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	w := doReq(t, http.MethodPost, "/api/todos", map[string]any{"title": "手动", "createdBy": "ai_auto"}, env.ProjectDir)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, "manual", decodeTodo(t, w).CreatedBy, "浏览器新建忽略请求体里的 createdBy")
+
+	middleware.SetMCPToken("todo-test-token")
+	t.Cleanup(func() { middleware.SetMCPToken("") })
+
+	mcpCreate := func(body map[string]any) *httptest.ResponseRecorder {
+		req := handlertest.NewRequest(t, http.MethodPost, "/api/todos", body)
+		req = handlertest.WithProjectCookie(req, env.ProjectDir)
+		req.RemoteAddr = "127.0.0.1:1234"
+		req.Header.Set(middleware.MCPTokenHeader, "todo-test-token")
+		return handlertest.Call(ServeTodos, req)
+	}
+
+	w = mcpCreate(map[string]any{"title": "AI 主动", "createdBy": "ai_auto"})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, "ai_auto", decodeTodo(t, w).CreatedBy)
+
+	w = mcpCreate(map[string]any{"title": "AI 协助", "createdBy": "ai_assisted"})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, "ai_assisted", decodeTodo(t, w).CreatedBy)
+
+	for _, body := range []map[string]any{
+		{"title": "漏传"},
+		{"title": "冒充手动", "createdBy": "manual"},
+		{"title": "乱写", "createdBy": "robot"},
+	} {
+		w = mcpCreate(body)
+		require.Equal(t, http.StatusBadRequest, w.Code, "AI 新建 %v 应被拒", body)
+	}
+
+	// PATCH 不接受 createdBy：改标题不会顺带改创建类型。
+	w = doReq(t, http.MethodPatch, "/api/todos/1", map[string]any{"createdBy": "ai_auto"}, env.ProjectDir)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Equal(t, "manual", decodeTodo(t, w).CreatedBy)
+}
+
+// 列表筛选：createdBy / scope，以及 sort=due_asc 的排序口径。
+func TestListFiltersCreatedByScopeAndSort(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	middleware.SetMCPToken("todo-test-token")
+	t.Cleanup(func() { middleware.SetMCPToken("") })
+	mcpCreate := func(body map[string]any) {
+		req := handlertest.NewRequest(t, http.MethodPost, "/api/todos", body)
+		req = handlertest.WithProjectCookie(req, env.ProjectDir)
+		req.RemoteAddr = "127.0.0.1:1234"
+		req.Header.Set(middleware.MCPTokenHeader, "todo-test-token")
+		w := handlertest.Call(ServeTodos, req)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	}
+
+	doReq(t, http.MethodPost, "/api/todos", map[string]any{"title": "手动项目", "dueDate": "2026-12-30"}, env.ProjectDir)
+	mcpCreate(map[string]any{"title": "AI 主动项目", "createdBy": "ai_auto", "dueDate": "2026-12-28"})
+	mcpCreate(map[string]any{"title": "AI 协助全局", "createdBy": "ai_assisted", "scope": "global", "dueDate": ""})
+
+	type listResp struct {
+		Items []Todo `json:"items"`
+	}
+	get := func(q string) listResp {
+		t.Helper()
+		w := doReq(t, http.MethodGet, "/api/todos?project="+env.ProjectDir+q, nil, "")
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var r listResp
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &r))
+		return r
+	}
+
+	r := get("&createdBy=ai_auto")
+	require.Len(t, r.Items, 1)
+	require.Equal(t, "AI 主动项目", r.Items[0].Title)
+
+	r = get("&createdBy=ai_assisted")
+	require.Len(t, r.Items, 1)
+	require.Equal(t, "AI 协助全局", r.Items[0].Title)
+
+	r = get("&scope=global")
+	require.Len(t, r.Items, 1)
+	require.Equal(t, "AI 协助全局", r.Items[0].Title)
+
+	r = get("&scope=project")
+	require.Len(t, r.Items, 2, "项目级筛选只留本项目自己的")
+	for _, it := range r.Items {
+		require.Equal(t, "project", it.Scope)
+	}
+
+	r = get("&sort=due_asc")
+	require.Len(t, r.Items, 3)
+	require.Equal(t, "AI 主动项目", r.Items[0].Title, "截止日期近的在最前")
+	require.Equal(t, "手动项目", r.Items[1].Title)
+	require.Equal(t, "AI 协助全局", r.Items[2].Title, "没设截止日期的排最后")
+
+	// 非法筛选值 400，不静默当成不筛。
+	for _, q := range []string{"&createdBy=robot", "&scope=team", "&sort=title"} {
+		w := doReq(t, http.MethodGet, "/api/todos?project="+env.ProjectDir+q, nil, "")
+		require.Equal(t, http.StatusBadRequest, w.Code, q)
+	}
 }

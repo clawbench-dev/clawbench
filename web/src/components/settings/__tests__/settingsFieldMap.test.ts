@@ -1142,7 +1142,19 @@ describe('settingsFieldMap', () => {
     expect(cfg.entrySelector!.type).toBe('select')
     expect(cfg.entrySelector!.options!.length).toBe(6)
     expect(cfg.entrySelector!.options!.map(o => o.value)).toEqual(['native', 'dingtalk', 'feishu', 'wechat', 'webhook', 'disabled'])
-    expect(cfg.commonFields.length).toBe(0)
+    // The push_always switch: one common row, hidden unless an IM/webhook
+    // channel is selected (native / disabled have nothing to push while a
+    // client is open).
+    expect(cfg.commonFields.map(f => f.key)).toEqual(['push_always'])
+    const pushAlways = cfg.commonFields[0]
+    expect(pushAlways.type).toBe('switch')
+    expect(pushAlways.source).toBe('server')
+    expect(isDependsOnMet(pushAlways.dependsOn, k => (k === 'push_mode' ? 'dingtalk' : undefined))).toBe(true)
+    expect(isDependsOnMet(pushAlways.dependsOn, k => (k === 'push_mode' ? 'feishu' : undefined))).toBe(true)
+    expect(isDependsOnMet(pushAlways.dependsOn, k => (k === 'push_mode' ? 'wechat' : undefined))).toBe(true)
+    expect(isDependsOnMet(pushAlways.dependsOn, k => (k === 'push_mode' ? 'webhook' : undefined))).toBe(true)
+    expect(isDependsOnMet(pushAlways.dependsOn, k => (k === 'push_mode' ? 'native' : undefined))).toBe(false)
+    expect(isDependsOnMet(pushAlways.dependsOn, k => (k === 'push_mode' ? 'disabled' : undefined))).toBe(false)
 
     const dingtalkSub = cfg.optionSubFields!.find(osf => osf.when === 'dingtalk')
     expect(dingtalkSub).toBeDefined()
@@ -1419,19 +1431,16 @@ describe('placeholder items (section openers)', () => {
   // declares one. Which component fills which card is NOT in SettingsCategory
   // any more — it is declared next to the fields, so adding a card body to a
   // plugin never edits the settings module.
-  it('declares the skills card bodies with no rendered row', () => {
+  it('declares the skills card body with no rendered row', () => {
     const entries = categoryItems['skills'].filter((e) => e.type === 'item')
     const keys = entries.map((e) => (e.type === 'item' ? e.spec.key : ''))
-    // The three remaining cards: directories, repositories, discovered list.
-    // The old cross-agent/master-switch card is gone — injection is per agent.
+    // One card left: the discovered list. Local directories and git repos are
+    // drawers opened from that card's footer, not cards of their own.
     expect(keys).not.toContain('skillsCard')
-    expect(keys).toContain('skillsDiscovered')
-    // Each must declare its body instead of rendering a row.
-    for (const key of ['skillsDirs', 'skillsRepos', 'skillsDiscovered']) {
-      const entry = categoryItems['skills'].find((e) => e.type === 'item' && e.spec.key === key)
-      expect(entry, key).toBeDefined()
-      expect(entry!.type === 'item' && typeof entry!.spec.cardBody?.load, `${key} must declare a cardBody`).toBe('function')
-    }
+    expect(keys).toEqual(['skillsDiscovered'])
+    const entry = categoryItems['skills'].find((e) => e.type === 'item' && e.spec.key === 'skillsDiscovered')
+    expect(entry, 'skillsDiscovered').toBeDefined()
+    expect(entry!.type === 'item' && typeof entry!.spec.cardBody?.load, 'skillsDiscovered must declare a cardBody').toBe('function')
   })
 
   it('the settings renderer knows no card body by name', async () => {

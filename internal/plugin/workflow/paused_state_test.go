@@ -110,8 +110,9 @@ func TestRunDetail_PausedCountField(t *testing.T) {
 	require.Contains(t, w.Body.String(), `"pausedCount":0`)
 }
 
-// 服务重启：running 的节点变 paused（写原因「服务重启打断」）、运行标 paused +
-// wait_reason=restart；原本已 paused 的节点原因不丢。
+// 服务重启：running 的节点变 paused（写原因「服务重启中断」）；这条运行里本来
+// 就有一个节点在等你处理（paused），所以 wait_reason 记 node（等人，不是被打断，
+// 重启后不自动续跑）；原本已 paused 的节点原因不丢。
 func TestRestart_MarksPausedNotInterrupted(t *testing.T) {
 	useFixtureDB(t)
 
@@ -128,7 +129,7 @@ func TestRestart_MarksPausedNotInterrupted(t *testing.T) {
 	got, err := getRun(run.ID)
 	require.NoError(t, err)
 	require.Equal(t, RunPaused, got.Status)
-	require.Equal(t, WaitReasonRestart, got.WaitReason)
+	require.Equal(t, WaitReasonNode, got.WaitReason, "有节点在等你处理：记 node 不是 restart，不自动续跑")
 	require.Equal(t, NodePaused, got.State.NodeStatuses["a"])
 	rowA, err := latestRunNode(run.ID, "a", 0)
 	require.NoError(t, err)
@@ -205,7 +206,7 @@ func TestResumeAndPause_ClearStaleRunError(t *testing.T) {
 
 	// 整条运行暂停（还没起调度）：error 也清空，原因由 wait_reason / 节点行说。
 	pend := &Run{
-		ID: "r_pause_err", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunPending,
+		ID: "r_pause_err", WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunRunning,
 		ProjectID: projectID, SessionID: "sess_pe", TotalNodes: 1, Error: stale,
 	}
 	require.NoError(t, insertRun(pend))

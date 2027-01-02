@@ -197,7 +197,7 @@ async function runDiarize(): Promise<void> {
     await load()
   } catch (e) {
     appLog.e('MeetingDiarize', 'run diarize failed', e)
-    toast.show(t('meeting.detail.diarizeFailed'), { icon: 'warning', type: 'error' })
+    toast.show(t('meeting.detail.diarizeFailed'), { type: 'warning' })
   }
 }
 

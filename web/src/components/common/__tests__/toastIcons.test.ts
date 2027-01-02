@@ -12,6 +12,7 @@ describe('toastIcons', () => {
   // from its type's default. This is what guarantees "every toast has an icon".
   it('falls back to the type default when no key is given', () => {
     expect(resolveToastIcon('', 'success')).toBeTruthy()
+    expect(resolveToastIcon('', 'warning')).toBeTruthy()
     expect(resolveToastIcon('', 'error')).toBeTruthy()
     expect(resolveToastIcon('', 'info')).toBeTruthy()
     expect(resolveToastIcon('', 'loading')).toBeTruthy()
@@ -19,11 +20,15 @@ describe('toastIcons', () => {
 
   it('type defaults are distinct so the type still reads at a glance', () => {
     const success = resolveToastIcon('', 'success')
+    const warning = resolveToastIcon('', 'warning')
     const error = resolveToastIcon('', 'error')
     const info = resolveToastIcon('', 'info')
     expect(success).not.toBe(error)
     expect(success).not.toBe(info)
     expect(error).not.toBe(info)
+    expect(warning).not.toBe(error)
+    expect(warning).not.toBe(info)
+    expect(warning).not.toBe(success)
   })
 
   it('a named key overrides the type default', () => {

@@ -6,7 +6,7 @@
          narrows the page to one row: the banner already says "只显示匹配项",
          and the preset cards are not rows. -->
     <SettingsCard v-if="!searchActive" :title="t('settings.dockPlugins.presetTitle')">
-      <div class="preset-grid">
+      <div class="preset-list">
         <button
           v-for="p in APPLICABLE_DOCK_PRESETS"
           :key="p"
@@ -527,7 +527,7 @@ async function writeFeature(plugin: DockTabDescriptor, value: boolean): Promise<
     markCustom()
   } catch (err) {
     appLog.e(TAG, `failed to write ${key}`, err)
-    toast.show(t('settings.dockPlugins.saveFailed'), { icon: 'warning', type: 'error' })
+    toast.show(t('settings.dockPlugins.saveFailed'), { type: 'warning' })
   } finally {
     const next = new Set(saving.value)
     next.delete(plugin.id)
@@ -605,7 +605,7 @@ async function onPreset(next: Exclude<DockPreset, 'custom'>): Promise<void> {
     }), { icon: 'success', type: 'success' })
   } catch (err) {
     appLog.e(TAG, `failed to apply preset ${next}`, err)
-    toast.show(t('settings.dockPlugins.saveFailed'), { icon: 'warning', type: 'error' })
+    toast.show(t('settings.dockPlugins.saveFailed'), { type: 'warning' })
   } finally {
     presetBusy.value = false
   }
@@ -629,9 +629,9 @@ async function onPreset(next: Exclude<DockPreset, 'custom'>): Promise<void> {
 
 /* ── Presets ── */
 
-.preset-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(calc(140 * var(--dp)), 1fr));
+.preset-list {
+  display: flex;
+  flex-direction: column;
   gap: var(--space-3);
   padding: var(--space-4) var(--space-7) var(--space-3);
 }

@@ -1163,7 +1163,7 @@ async function bindProvider(providerId: number | null): Promise<boolean> {
     // Actionable, localized reason: which agents conflict on the protocol, why
     // the provider is invalid, or that the summary model already uses it.
     const reason = err instanceof Error && err.message ? err.message : t('settings.saveFailed')
-    toast.show(reason, { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(reason, { type: 'warning', duration: 3000 })
     return false
   }
 }
@@ -1188,7 +1188,7 @@ async function setConfigOption(configId: string, value: string) {
   try {
     await patchAgentField(props.agentId, 'preferred_config_options', current)
   } catch {
-    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
   } finally {
     configOptionSaving.value = false
   }
@@ -1201,7 +1201,7 @@ async function handleUpdate(item: AgentItem, value: unknown) {
       try {
         await setDefaultAgent(props.agentId)
       } catch {
-        toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+        toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
       }
     }
     return
@@ -1221,7 +1221,7 @@ async function handleUpdate(item: AgentItem, value: unknown) {
     try {
       await patchAgentField(props.agentId, 'preferred_model', typed.trim())
     } catch {
-      toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+      toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
     }
     return
   }
@@ -1229,7 +1229,7 @@ async function handleUpdate(item: AgentItem, value: unknown) {
   try {
     await patchAgentField(props.agentId, item.patchField, value as string | number | boolean | null)
   } catch {
-    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -1243,7 +1243,7 @@ async function handleAvatarSaved(spec: AvatarSaveSpec) {
     avatarPickerOpen.value = false
     toast.show(t('settings.items.agentAvatarSaved'), { icon: 'success', duration: 2000 })
   } catch {
-    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -1292,7 +1292,7 @@ async function handleCopyConfirmed(newName: string) {
       return
     }
     copying.value = false
-    toast.show(t('settings.items.agentCopyFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.items.agentCopyFailed'), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -1303,7 +1303,7 @@ async function handleToggleDisabled() {
   const a = agent.value
   if (!a) return
   if (a.id === defaultAgentId.value) {
-    toast.show(t('settings.items.agentCannotDisableDefault'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.items.agentCannotDisableDefault'), { type: 'warning', duration: 3000 })
     return
   }
   const next = !a.disabled
@@ -1314,7 +1314,7 @@ async function handleToggleDisabled() {
       { icon: 'success', type: 'success', duration: 3000 },
     )
   } catch {
-    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -1373,7 +1373,7 @@ async function handleDelete() {
   const a = agent.value
   if (!a) return
   if (a.id === defaultAgentId.value) {
-    toast.show(t('settings.items.agentDeleteDefault'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.items.agentDeleteDefault'), { type: 'warning', duration: 3000 })
     return
   }
   // Deletion is always allowed (the only backend refusal is a live turn), so the
@@ -1410,10 +1410,10 @@ async function handleDelete() {
     // lock, so a 409 here means a session started after the local snapshot.
     const msgKey = (err as { msgKey?: string } | null)?.msgKey
     if (msgKey === 'AgentHasRunningSessions') {
-      toast.show(t('settings.items.agentDeleteRunning'), { icon: 'warning', type: 'error', duration: 4000 })
+      toast.show(t('settings.items.agentDeleteRunning'), { type: 'warning', duration: 4000 })
       return
     }
-    toast.show(t('settings.items.agentDeleteFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.items.agentDeleteFailed'), { type: 'warning', duration: 3000 })
   }
 }
 </script>

@@ -505,7 +505,7 @@ function copyAddress(url: string) {
     () => toast.show(t('common.copied'), { icon: 'copy', type: 'success', duration: 1500 }),
     () => {
       appLog.w('ServerSwitchDialog', 'Failed to copy the server address', { url })
-      toast.show(t('serverSwitch.copyFailed'), { icon: 'warning', type: 'error' })
+      toast.show(t('serverSwitch.copyFailed'), { type: 'warning' })
     },
   )
 }

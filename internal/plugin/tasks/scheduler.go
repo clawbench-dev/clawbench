@@ -40,6 +40,13 @@ func ensureWorkflowTarget(projectPath, workflowID string) error {
 	if workflowProjectID != projectID && workflowProjectID != 0 {
 		return fmt.Errorf("workflow belongs to another project")
 	}
+	// 半成品流程（结构 / 配置 / 变量引用还有问题）不允许绑定定时任务：
+	// 到点也跑不起来，不如在绑定时就拦住。
+	if service.WorkflowRunnableHook != nil {
+		if reason := service.WorkflowRunnableHook(workflowID); reason != "" {
+			return fmt.Errorf("workflow is not runnable: %s", reason)
+		}
+	}
 	return nil
 }
 

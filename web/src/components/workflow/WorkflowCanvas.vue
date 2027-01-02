@@ -24,7 +24,7 @@ import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
 import '@vue-flow/minimap/dist/style.css'
-import { ArrowLeft, History, ListChecks, Map as MapIcon, Pencil, Play, Plus, RefreshCw, Save, Settings, SlidersHorizontal, Wand2, X } from 'lucide-vue-next'
+import { AlertTriangle, ArrowLeft, ChevronDown, ChevronUp, History, ListChecks, Map as MapIcon, Pencil, Play, Plus, RefreshCw, Save, Settings, SlidersHorizontal, Wand2, X } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
 import SplitDivider from '@/components/common/SplitDivider.vue'
@@ -41,11 +41,12 @@ import { isSummaryModelConfigured } from '@/utils/aiSummaryModel'
 import WorkflowNodeView from './WorkflowNode.vue'
 import WorkflowEdgeView from './WorkflowEdge.vue'
 import { buildWorkflowRenamePromptOptions } from './renamePrompt'
+import { askWorkflowRunInput } from './startRunDialog'
 import NodeInspector from './NodeInspector.vue'
 import WorkflowAvatarStack from './WorkflowAvatarStack.vue'
 import EdgeInspector from './EdgeInspector.vue'
 import FlowSettingsPanel from './FlowSettingsPanel.vue'
-import IssuePanel from './IssuePanel.vue'
+
 import { registerBackHandler } from '@/composables/useBackHandler'
 import WorkflowSnapshotPanel from './WorkflowSnapshotPanel.vue'
 import {
@@ -71,17 +72,28 @@ import {
   isBackEdge as computeIsBackEdge,
   newEdgeId,
   ancestorsOf,
-  duplicateDirectedEdges,
   type FlowNodeData,
 } from './graphAdapter'
 import { createEditHistory } from './editHistory'
 import { displayNodeStatus } from './runStages'
+import { nodeExecutions, type NodeExecution } from './nodeChat'
 import { useWorkflowRunUpdates } from './runUpdates'
 
 const props = defineProps<{
   workflowId: string
   /** 快照模式：按这次运行冻结的图渲染（只读页），数据来自 GET /api/workflow-runs/{id}。 */
   snapshotRunId?: string
+  /**
+   * 快照模式可选：宿主已经持有的运行详情（聊天栏里的快照视图由 ChatPanelContent
+   * 统一用 useRunPolling 刷新，同一份还喂给运行面板）。传了就用它、不再自己
+   * 拉取也不再自己订阅事件；不传（工作流页签里的快照页）照旧自拉自订。
+   */
+  snapshotRun?: WorkflowRun | null
+  /**
+   * 快照模式可选（配 snapshotRun 用）：宿主拿不到这条运行的详情了
+   * （按会话查运行失败 / 没有运行）。等它的话直接以失败收场，不要停在骨架屏。
+   */
+  snapshotRunError?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -90,6 +102,8 @@ const emit = defineEmits<{
   deleted: []
   /** 快照面板里点了某条快照 / 某次运行：宿主打开只读快照页。 */
   'open-snapshot': [payload: { runId: string; workflowId: string }]
+  /** 快照页的节点配置面板里点了某一次执行：宿主切到运行会话并进那次执行的节点视图。 */
+  'open-exec': [payload: { sessionId: string; nodeId: string; name: string; execId: string }]
 }>()
 
 const { t } = useI18n()
@@ -138,9 +152,14 @@ const inspectorWidth = ref(clampInspectorWidth(readPanelState<number>('workflowI
 function onInspectorDrag(clientX: number) {
   const rect = bodyEl.value?.getBoundingClientRect()
   if (!rect || rect.width <= 0) return
-  const width = clampInspectorWidth(rect.right - clientX)
-  inspectorWidth.value = width
-  if (!writePanelState('workflowInspectorWidth', width)) {
+  const width = rect.right - clientX
+  // 窄屏（浮层）：最宽只到画布宽度的九成，别把画布整个盖住。
+  const max = wide.isWideScreen.value
+    ? WF_INSPECTOR_MAX_WIDTH
+    : Math.max(WF_INSPECTOR_MIN_WIDTH, Math.min(WF_INSPECTOR_MAX_WIDTH, Math.round(rect.width * 0.9)))
+  const clamped = Math.min(max, Math.max(WF_INSPECTOR_MIN_WIDTH, Math.round(width)))
+  inspectorWidth.value = clamped
+  if (!writePanelState('workflowInspectorWidth', clamped)) {
     appLog.w(TAG, 'persist inspector width failed')
   }
 }
@@ -176,10 +195,23 @@ const showFlowSettings = ref(false)
 const scope = ref<WorkflowScope>('project')
 /** 来自应用的工作流只读：能看、能检查、能运行，不能改（要改就复制一份）。 */
 const appOwned = ref(false)
+/** 流程里有没有节点用到 {{input}}（服务端下发）：决定点「运行」要不要弹输入框。 */
+const workflowUsesInput = ref(false)
 /** 快照模式（只读页）：按某次运行冻结的图渲染，任何东西都不能改。 */
 const snapshotMode = computed(() => !!props.snapshotRunId)
 /** 快照页顶部的说明：快照时间（那次运行的开始时间）。 */
 const snapshotRun = ref<{ startedAt: string; workflowName: string } | null>(null)
+/**
+ * 快照页打开的那条运行的完整详情（含 `nodes` 执行记录）。
+ * 「执行记录」列表与节点状态都从它来；跟着 workflow_run_update 一起刷新。
+ */
+const snapshotRunDetail = ref<WorkflowRun | null>(null)
+/**
+ * 快照页的运行详情由宿主喂（聊天栏里的快照视图）：传了 snapshotRun 这个 prop
+ * 就是宿主托管——哪怕暂时是 null（还没拉到），也不自己拉、自己订阅。
+ */
+const hostManaged = computed(() => snapshotMode.value && props.snapshotRun !== undefined)
+const hostSnapshotRun = computed(() => (snapshotMode.value ? (props.snapshotRun ?? null) : null))
 
 /**
  * 快照页的节点状态：来自**打开这次快照的那条运行**（props.snapshotRunId）的
@@ -199,6 +231,31 @@ function applyRunStatuses(run: WorkflowRun | null | undefined) {
   }
 }
 
+/**
+ * 宿主托管的运行详情：还没到时等它到（宿主拿到后会触发 watcher 落状态）。
+ *
+ * 宿主那边可能是「拿不到」而不是「晚点到」（按会话查运行失败 / 没有运行）：
+ * 宿主经 `snapshotRunError` 告知，这时立即以 null 结束等待，别让页面永远停在
+ * 骨架屏上。卸载时也结束等待（返回 null → loadError）。
+ */
+function waitForHostSnapshotRun(): Promise<WorkflowRun | null> {
+  if (hostSnapshotRun.value) return Promise.resolve(hostSnapshotRun.value)
+  if (props.snapshotRunError) return Promise.resolve(null)
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = (run: WorkflowRun | null) => {
+      if (settled) return
+      settled = true
+      stopWatch()
+      stopErr()
+      resolve(run)
+    }
+    const stopWatch = watch(hostSnapshotRun, (run) => { if (run) finish(run) })
+    const stopErr = watch(() => props.snapshotRunError, (err) => { if (err) finish(null) })
+    onBeforeUnmount(() => finish(null))
+  })
+}
+
 /** 重拉这条快照的运行状态（事件触发 / 重连补刷）。 */
 let snapshotRefreshTimer = 0
 let snapshotRefreshSeq = 0
@@ -211,6 +268,7 @@ async function refreshSnapshotRun() {
     // 运行期间用户可能已经切去别的快照页 / 有更新的响应：核对一次再落状态。
     if (seq !== snapshotRefreshSeq) return
     if (!snapshotMode.value || props.snapshotRunId !== run.id) return
+    snapshotRunDetail.value = run
     applyRunStatuses(run)
   } catch (err) {
     appLog.w(TAG, 'refresh snapshot run failed', err)
@@ -221,6 +279,8 @@ async function refreshSnapshotRun() {
 // 一次状态跃迁可能连发几条事件，防抖合并成一次请求。
 const offRunUpdates = useWorkflowRunUpdates((update) => {
   if (!snapshotMode.value || !props.snapshotRunId) return
+  // 宿主已经持有这条运行的详情（聊天栏里的快照视图）：刷新由宿主做，这里不自拉。
+  if (hostManaged.value) return
   if (update && update.run_id && update.run_id !== props.snapshotRunId) return
   clearTimeout(snapshotRefreshTimer)
   snapshotRefreshTimer = window.setTimeout(() => {
@@ -228,6 +288,17 @@ const offRunUpdates = useWorkflowRunUpdates((update) => {
     void refreshSnapshotRun()
   }, 150)
 })
+// 宿主喂进来的运行详情变了（状态事件触发的刷新）：节点状态与执行记录跟着更新。
+watch(
+  hostSnapshotRun,
+  (run) => {
+    if (!snapshotMode.value || !run) return
+    snapshotRunDetail.value = run
+    snapshotRun.value = { startedAt: run.startedAt || '', workflowName: run.workflowName || '' }
+    applyRunStatuses(run)
+  },
+)
+
 /** 编辑相关的锁定：来自应用的流程、以及快照页，都只读。 */
 const locked = computed(() => appOwned.value || snapshotMode.value)
 /** 「历史快照」侧边面板（只在编辑页有）。 */
@@ -238,12 +309,21 @@ let suppressDirty = false
 
 const selectedNodeId = ref<string | null>(null)
 const selectedEdgeId = ref<string | null>(null)
+/** 快照页选中的节点在打开的那条运行里的全部执行记录（编辑页不传）。 */
+const selectedNodeExecutions = computed((): NodeExecution[] | undefined => {
+  if (!snapshotMode.value || !selectedNodeId.value) return undefined
+  return nodeExecutions(snapshotRunDetail.value, selectedNodeId.value)
+})
 /** 没选中任何东西时，用户点边缘把手手动拉出空面板。 */
 const inspectorPinned = ref(false)
 /** 小地图默认收起：按钮在右下角缩放控件那一列的最下面，点一下展开、再点收起。 */
 const showMinimap = ref(false)
 const hasSelection = computed(() => !!(selectedEdgeId.value || selectedNodeId.value))
 const showInspector = computed(() => hasSelection.value || inspectorPinned.value || showFlowSettings.value)
+/** 右侧面板此刻是否露出：宽屏看 showInspector；窄屏（浮层）只有选中或打开流程设置时出现。 */
+const inspectorOpen = computed(() =>
+  wide.isWideScreen.value ? showInspector.value : (hasSelection.value || showFlowSettings.value),
+)
 function closeInspector() {
   inspectorPinned.value = false
   showFlowSettings.value = false
@@ -259,7 +339,9 @@ const flowSettings = computed(() => ({
   defaultMaxLoops: flowDefaultMaxLoops.value,
 }))
 function toggleFlowSettings() {
-  if (locked.value) return
+  // 快照页是只读页，但流程配置仍要能点开看（面板内控件由 locked 锁住）；
+  // 来自应用的只读流程连看配置的入口也不给（它没有可改的流程配置）。
+  if (appOwned.value) return
   showFlowSettings.value = !showFlowSettings.value
   if (showFlowSettings.value) {
     selectedNodeId.value = null
@@ -273,10 +355,7 @@ const nodeErrors = ref<Record<string, string>>({})
 const edgeErrors = ref<Record<string, string>>({})
 
 const issues = ref<CheckIssue[]>([])
-const issuesOpen = ref(false)
-const checkBtn = ref<HTMLElement | null>(null)
-const issuePanelTop = ref(0)
-const issuePanelLeft = ref(0)
+const issuesExpanded = ref(false)
 
 // ── Derived ──
 const selectedNode = computed((): Node<FlowNodeData> | null => nodes.value.find((n) => n.id === selectedNodeId.value) ?? null)
@@ -292,7 +371,6 @@ const selectedEdge = computed((): WorkflowEdge | null => {
   d.from = e.source
   d.to = e.target
   if (!d.condition) d.condition = { type: 'none', prompt: '' }
-  if (d.default === undefined) d.default = false
   if (d.label === undefined) d.label = ''
   if (d.maxLoops === undefined) d.maxLoops = 0
   return d
@@ -327,11 +405,8 @@ function isBackEdge(e: WorkflowEdge): boolean {
   return computeIsBackEdge(g, e)
 }
 
-/**
- * 只算「会拦运行」的问题（structure / config）。hint 只是提醒，不算进去：
- * 有 hint 时「运行」仍可点，检查面板里单独用提醒样式列出。
- */
-const blockingIssues = computed(() => issues.value.filter((it) => (it.kind || 'structure') !== 'hint'))
+/** 会拦运行的问题（structure / config）。 */
+const blockingIssues = computed(() => issues.value)
 const issueCount = computed(() => blockingIssues.value.length)
 
 /** Agent ids the current graph uses (dedupe, node order) — the header stack. */
@@ -350,6 +425,18 @@ const canRun = computed(() => {
 })
 /** Only a blocked run gets a title; a healthy one shows none (an "0 issue(s)" hint is noise). */
 const runBlockedHint = computed(() => (canRun.value ? undefined : t('workflow.canvas.fixFirst', { n: blockingIssues.value.length })))
+
+/**
+ * 点「运行」被拦：弹一个说明框，把待处理的问题逐条列出来（菜单/悬停里只放
+ * 短文案，长说明放在这里）。用户点确定后把横幅展开，方便直接跳过去改。
+ */
+async function showRunBlockedDialog() {
+  const lines = blockingIssues.value.map((it) => `· ${it.message}`).join('\n')
+  await dialog.alert(`${t('workflow.canvas.fixFirst', { n: blockingIssues.value.length })}\n\n${lines}`, {
+    title: t('workflow.canvas.runBlockedTitle'),
+  })
+  issuesExpanded.value = true
+}
 
 /** 把图里的流程级配置搬到画布状态（加载 / 撤销 / 快照页共用一处）。 */
 function applyGraphSettings(g: WorkflowGraph | undefined) {
@@ -373,10 +460,19 @@ async function load() {
     let runStatuses: WorkflowRun | undefined
     if (snapshotMode.value) {
       // 快照页：图的来源就是那次运行冻结的快照（流程后来删了也还能看）。
-      const run = await getRun(props.snapshotRunId || '')
+      // 宿主喂了运行详情就用它（不自拉）；否则按运行 id 拉一次。
+      const run = hostManaged.value
+        ? await waitForHostSnapshotRun()
+        : await getRun(props.snapshotRunId || '')
+      if (!run) {
+        // 宿主托管但运行详情拿不到（或等待期间页面卸载了）：显示加载失败。
+        loadError.value = true
+        return
+      }
       graph = run.graph ?? { version: 1, nodes: [], edges: [] }
       name.value = run.workflowName || t('workflow.snapshot.title')
       snapshotRun.value = { startedAt: run.startedAt || '', workflowName: run.workflowName || '' }
+      snapshotRunDetail.value = run
       applyGraphSettings(graph)
       appOwned.value = false
       // 只认打开这次快照的那条运行的状态（同一张快照被多条运行用过，不混用）。
@@ -389,6 +485,7 @@ async function load() {
       applyGraphSettings(detail.graph)
       scope.value = detail.scope === 'global' ? 'global' : 'project'
       appOwned.value = !!detail.sourceApp
+      workflowUsesInput.value = detail.usesInput === true
     }
     const flow = graphToFlow(graph)
     suppressDirty = true
@@ -596,6 +693,22 @@ function onNodeClick(payload: { node: Node<FlowNodeData> }) {
   showFlowSettings.value = false
 }
 
+/**
+ * 快照页的节点配置面板里点了某一次执行：交给宿主切到那条运行会话并打开
+ * 这次执行的节点视图。必须带上 execId（同一步多轮执行是不同会话）。
+ */
+function onOpenExecution(ex: NodeExecution) {
+  const run = snapshotRunDetail.value
+  const node = selectedNodeData.value
+  if (!run?.sessionId || !node || !ex.execId) return
+  emit('open-exec', {
+    sessionId: run.sessionId,
+    nodeId: node.id,
+    name: node.name || ex.nodeId,
+    execId: ex.execId,
+  })
+}
+
 function onEdgeClick(payload: { edge: Edge }) {
   selectedEdgeId.value = payload.edge.id
   selectedNodeId.value = null
@@ -710,42 +823,9 @@ onBeforeUnmount(() => {
 })
 
 // ── Validation ──
-async function collectIssues(): Promise<CheckIssue[]> {
-  const out: CheckIssue[] = []
-  const graph = currentGraph.value
-  const hasIncoming = new Set(graph.edges.map((e) => e.to))
-  const entries = graph.nodes.filter((n) => !hasIncoming.has(n.id))
-  if (entries.length === 0) {
-    out.push({ message: t('workflow.check.noEntry'), kind: 'structure' })
-  } else if (entries.length > 1) {
-    // 入口节点必须只有一个：多个入口会同时就绪、并行开跑，没有唯一的起点。
-    for (const n of entries) {
-      out.push({
-        nodeId: n.id,
-        message: t('workflow.check.multipleEntry', { name: n.name || n.id, count: entries.length }),
-        kind: 'structure',
-      })
-    }
-  }
-  // 同一对节点同方向只允许一条边：画布挡了拖线，但旧图/导入数据也可能带重复的，
-  // 在本地检查里也报一次，别等到保存被服务端打回才知道。
-  for (const d of duplicateDirectedEdges(graph.edges)) {
-    out.push({
-      nodeId: d.from,
-      edgeId: d.id,
-      message: t('workflow.check.duplicateEdge', { from: nodeName(d.from), to: nodeName(d.to) }),
-      kind: 'structure',
-    })
-  }
-  // Clientside structure checks let the error badges show before saving; the
-  // server re-checks and returns the authoritative list on save/check.
-  for (const n of graph.nodes) {
-    if (!n.agentId) out.push({ nodeId: n.id, message: t('workflow.check.missingAgent', { name: n.name }), kind: 'config' })
-    else if (!n.prompt?.trim()) out.push({ nodeId: n.id, message: t('workflow.check.missingPrompt', { name: n.name }), kind: 'config' })
-  }
-  return out
-}
-
+// 检查只有服务端一份（checkWorkflow）：画布不再自己算一份再合并，避免两边
+// 措辞/条数不一致（多入口曾因此显示成 3 行）。有未保存修改时把当前图 POST
+// 过去查；没改过就查库里保存的那份。
 function applyIssueMarks(list: CheckIssue[]) {
   const nErr: Record<string, string> = {}
   const eErr: Record<string, string> = {}
@@ -766,41 +846,19 @@ function applyIssueMarks(list: CheckIssue[]) {
 }
 
 async function refreshIssues() {
-  let server: CheckIssue[] = []
-  if (!dirty.value) {
-    try {
-      server = await checkWorkflow(props.workflowId)
-    } catch (err) {
-      appLog.w(TAG, 'check failed', err)
-    }
+  let list: CheckIssue[] = []
+  try {
+    list = await checkWorkflow(props.workflowId, dirty.value ? currentGraph.value : undefined)
+  } catch (err) {
+    appLog.w(TAG, 'check failed', err)
   }
-  const local = await collectIssues()
-  // Merge by (nodeId/edgeId + message) so the same gap from both sides is one row.
-  const seen = new Set<string>()
-  const merged: CheckIssue[] = []
-  for (const it of [...local, ...server]) {
-    const key = `${it.nodeId || it.edgeId || ''}|${it.message}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    merged.push(it)
-  }
-  issues.value = merged
-  applyIssueMarks(merged)
-}
-
-function positionIssuePanel() {
-  const el = checkBtn.value
-  if (!el) return
-  const r = el.getBoundingClientRect()
-  issuePanelTop.value = r.bottom + 4
-  issuePanelLeft.value = Math.max(8, Math.min(r.right - 280, window.innerWidth - 288))
+  issues.value = list
+  applyIssueMarks(list)
 }
 
 /**
- * The "check" list floats over the canvas with its own backdrop, so a back
- * press must dismiss it before anything else — the canvas's own back (the
- * leave-confirmation in requestBack) would otherwise fire while the list is
- * still on screen. In the `inFlow` tier: below any drawer, above the page.
+ * 检查清单就展开在画布顶部的横幅里（不另起浮层）：这是画布里的一个可折叠
+ * 区域，所以返回键的语义不变——有展开的清单时先收起它，再按一次才离开画布。
  *
  * Unregistered on unmount: the canvas is remounted per workflow / per snapshot
  * (`:key` in WorkflowTab), and a leaked `inFlow` handler would outrank the
@@ -808,23 +866,27 @@ function positionIssuePanel() {
  */
 const unregisterIssuesBack = registerBackHandler({
   id: 'workflow-issues',
-  canGoBack: () => panelActive.value && issuesOpen.value,
-  goBack: () => { issuesOpen.value = false },
+  canGoBack: () => panelActive.value && issuesExpanded.value,
+  goBack: () => { issuesExpanded.value = false },
   tier: 'inFlow',
 })
 
 async function toggleIssues() {
-  if (issuesOpen.value) {
-    issuesOpen.value = false
+  if (issuesExpanded.value) {
+    issuesExpanded.value = false
     return
   }
   await refreshIssues()
-  positionIssuePanel()
-  issuesOpen.value = true
+  if (issues.value.length === 0) {
+    // 没有问题时横幅根本不渲染（没什么可展开的），给一句 toast 作反馈。
+    toast.show(t('workflow.check.ok'), { type: 'success', icon: 'success', duration: 2000 })
+    return
+  }
+  issuesExpanded.value = true
 }
 
 function locateIssue(issue: CheckIssue) {
-  issuesOpen.value = false
+  issuesExpanded.value = false
   if (issue.nodeId) {
     selectedNodeId.value = issue.nodeId
     selectedEdgeId.value = null
@@ -846,24 +908,27 @@ async function save(): Promise<boolean> {
   }
   saving.value = true
   try {
-    await saveWorkflow(props.workflowId, {
+    const detail = await saveWorkflow(props.workflowId, {
       name: trimmedName,
       description: description.value,
       scope: scope.value,
       graph: currentGraph.value,
     })
+    workflowUsesInput.value = detail?.usesInput === true
     savedGraphSnapshot = saveableSnapshot()
     dirty.value = false
-    await refreshIssues()
+    // 保存成功也可能带着问题（半成品能存）：以服务端返回的权威清单为准，
+    // 有问题就在横幅里展开，一眼看到还要改什么。
+    issues.value = detail?.issues ?? []
+    applyIssueMarks(issues.value)
+    if (issues.value.length > 0) issuesExpanded.value = true
     return true
   } catch (err) {
     const list = issuesFromError(err)
     appLog.w(TAG, 'save rejected', err)
     issues.value = list
     applyIssueMarks(list)
-    issuesOpen.value = true
-    await nextTick()
-    positionIssuePanel()
+    issuesExpanded.value = true
     return false
   } finally {
     saving.value = false
@@ -873,25 +938,31 @@ async function save(): Promise<boolean> {
 const starting = ref(false)
 
 /**
- * 点「运行」：建一条「待开始」的运行并进入它的会话。
+ * 点「运行」：流程里有节点用到 `{{input}}` 时先弹窗填本次输入（留空 = 不填），
+ * 填好带进创建请求直接开跑；没用到 input 的流程不弹窗，直接开始。
  *
- * 初始输入（节点里 `{{input}}` 的来源）不在画布上填——改到运行会话里填，
- * 这样从画布点「运行」和从新建会话里选流程，落到的是同一个输入入口。
- * 运行在用户填完（或明确点「直接开始」）之前不会开跑。
+ * 弹窗在保存之后才弹：保存返回的详情带最新的 usesInput（刚在画布上给节点
+ * 加上的 `{{input}}` 不该被旧标记漏掉）。
  */
 async function startRunNow() {
   if (starting.value) return
   await refreshIssues()
   if (!canRun.value) {
-    issuesOpen.value = true
-    await nextTick()
-    positionIssuePanel()
+    await showRunBlockedDialog()
     return
   }
   if (dirty.value && !(await save())) return
+  // 保存后才拿到权威清单（本地检查漏了悬空边、变量引用这类问题）：
+  // 半成品照样存下来了，但运行前要拦。
+  if (!canRun.value) {
+    await showRunBlockedDialog()
+    return
+  }
+  const input = await askWorkflowRunInput(workflowUsesInput.value)
+  if (input === null) return
   starting.value = true
   try {
-    const { sessionId } = await startRun(props.workflowId, '')
+    const { sessionId } = await startRun(props.workflowId, input)
     dirty.value = false
     emit('run-started', sessionId)
   } catch (err) {
@@ -1072,12 +1143,13 @@ defineExpose({ requestBack, confirmLeave })
           >
             <History :size="14" />
           </button>
+          <!-- 快照页也能看流程配置（只读）：面板里的控件被 locked 锁住，
+               作用域行在快照页隐藏（快照里没有作用域数据）。 -->
           <button
-            v-if="!snapshotMode"
             type="button"
             :class="{ active: showFlowSettings }"
             data-action="workflow-flow-settings"
-            :disabled="locked"
+            :disabled="appOwned"
             :aria-pressed="showFlowSettings"
             :title="t('workflow.settings.title')"
             :aria-label="t('workflow.settings.title')"
@@ -1087,7 +1159,6 @@ defineExpose({ requestBack, confirmLeave })
           </button>
           <template v-if="!appOwned && !snapshotMode">
             <button
-              ref="checkBtn"
               type="button"
               data-action="workflow-check"
               :disabled="saving"
@@ -1112,6 +1183,7 @@ defineExpose({ requestBack, confirmLeave })
               type="button"
               class="is-primary"
               data-action="workflow-run"
+              :data-menu-label="t('workflow.canvas.run')"
               :disabled="saving"
               :title="runBlockedHint || t('workflow.canvas.run')"
               :aria-label="t('workflow.canvas.run')"
@@ -1131,6 +1203,43 @@ defineExpose({ requestBack, confirmLeave })
     </div>
 
     <div v-else class="wf-canvas-body" ref="bodyEl">
+      <!-- 问题横幅：这条流程能保存、但不能运行。点一下在横幅内联展开清单
+           （可收缩），不另起浮层；点某一条跳到对应节点。 -->
+      <div
+        v-if="!snapshotMode && issueCount > 0"
+        class="wf-pending-banner"
+        :class="{ 'is-expanded': issuesExpanded }"
+        data-role="workflow-pending-banner"
+      >
+        <button
+          type="button"
+          class="wf-pending-banner-head"
+          data-action="workflow-pending-banner"
+          :aria-expanded="issuesExpanded"
+          @click="toggleIssues"
+        >
+          <AlertTriangle :size="14" />
+          <span class="wf-pending-banner-text">{{ t('workflow.canvas.pendingBanner', { n: issueCount }) }} · {{ blockingIssues[0]?.message }}</span>
+          <!-- 展开 / 收起用箭头图标（跟运行总览里的折叠箭头同一套），文字只进悬停提示。 -->
+          <span class="wf-pending-banner-toggle" :title="issuesExpanded ? t('workflow.check.collapse') : t('workflow.check.title')" :aria-label="issuesExpanded ? t('workflow.check.collapse') : t('workflow.check.title')">
+            <ChevronUp v-if="issuesExpanded" :size="14" />
+            <ChevronDown v-else :size="14" />
+          </span>
+        </button>
+        <div v-if="issuesExpanded" class="wf-pending-issues" data-role="workflow-issues">
+          <button
+            v-for="(issue, i) in issues"
+            :key="i"
+            type="button"
+            class="wf-issue-item"
+            :data-kind="issue.kind || 'structure'"
+            @click="locateIssue(issue)"
+          >
+            <span class="wf-issue-badge" :data-kind="issue.kind || 'structure'">{{ issue.kind === 'config' ? t('workflow.check.config') : t('workflow.check.structure') }}</span>
+            <span class="wf-issue-msg">{{ issue.message }}</span>
+          </button>
+        </div>
+      </div>
       <WorkflowSnapshotPanel
         v-if="showSnapshots && !snapshotMode"
         :workflow-id="workflowId"
@@ -1197,6 +1306,7 @@ defineExpose({ requestBack, confirmLeave })
         </VueFlow>
       </div>
 
+      <!-- 宽屏：画布与面板之间的分隔条（可拖拽调宽）。 -->
       <SplitDivider
         v-if="wide.isWideScreen.value && showInspector"
         orientation="horizontal"
@@ -1218,13 +1328,23 @@ defineExpose({ requestBack, confirmLeave })
         <SlidersHorizontal :size="14" />
       </button>
 
-      <!-- 宽屏：选中或手动展开时才占一列；窄屏（手机）：只有选中才以覆盖层出现，
-           否则会把画布挤成 0 宽。 -->
+      <!-- 窄屏（浮层）：面板左边同样有一条可拖拽的分隔条，贴着面板实际宽度走。 -->
+      <SplitDivider
+        v-if="!wide.isWideScreen.value && inspectorOpen"
+        class="wf-inspector-divider is-overlay"
+        orientation="horizontal"
+        :title="t('common.dragToResize')"
+        :style="{ right: `min(${inspectorWidth}px, 90%)` }"
+        @dragmove="onInspectorDrag"
+      />
+
+      <!-- 宽屏：选中或手动展开时才占一列；窄屏（手机）：只有选中或打开流程设置时
+           以覆盖层出现，否则会把画布挤成 0 宽。 -->
       <div
-        v-if="wide.isWideScreen.value ? showInspector : (hasSelection || showFlowSettings)"
+        v-if="inspectorOpen"
         class="wf-inspector-slot"
         :class="{ 'is-overlay': !wide.isWideScreen.value }"
-        :style="wide.isWideScreen.value ? { width: `${inspectorWidth}px` } : undefined"
+        :style="{ width: wide.isWideScreen.value ? `${inspectorWidth}px` : `min(${inspectorWidth}px, 90%)` }"
       >
         <button
           v-if="!wide.isWideScreen.value && !showFlowSettings"
@@ -1239,6 +1359,7 @@ defineExpose({ requestBack, confirmLeave })
           :settings="flowSettings"
           :readonly="locked"
           :scope="scope"
+          :hide-scope="snapshotMode"
           @change="markDirty"
           @toggle-scope="toggleScope"
           @close="showFlowSettings = false"
@@ -1261,7 +1382,10 @@ defineExpose({ requestBack, confirmLeave })
           :readonly="locked"
           :run-status="selectedNodeData.runStatus"
           :default-timeout-sec="flowDefaultTimeoutSec"
+          :executions="selectedNodeExecutions"
+          :exec-run="snapshotRunDetail"
           @delete="deleteSelected"
+          @open-exec="onOpenExecution"
         />
         <div v-else class="wf-inspector-empty">
           <p class="wf-inspector-empty-text">{{ t('workflow.canvas.selectHint') }}</p>
@@ -1277,15 +1401,6 @@ defineExpose({ requestBack, confirmLeave })
       </div>
     </div>
 
-    <IssuePanel
-      :visible="issuesOpen"
-      :issues="issues"
-      :panel-top="issuePanelTop"
-      :panel-left="issuePanelLeft"
-      @close="issuesOpen = false"
-      @locate="locateIssue"
-    />
-
   </div>
 </template>
 
@@ -1300,6 +1415,8 @@ defineExpose({ requestBack, confirmLeave })
 /* 和列表页、任务面板同一条 36dp 横条：高度 / 左右内缩 / 底色 / 分隔线一致，
    否则从列表进画布时头部会突然变矮、变透明。 */
 .wf-canvas-header {
+  /* 头部底色是 --bg-primary，头像堆叠的透明分隔环跟着它走。 */
+  --avatar-ring: var(--bg-primary);
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -1487,6 +1604,111 @@ defineExpose({ requestBack, confirmLeave })
   position: relative;
 }
 
+/* 问题横幅：贴在画布顶部居中，浮在画布之上，不挤占画布宽度。
+   收起时是一颗胶囊（只写「还不能运行 · N 个问题待处理 · 第一条」）；
+   点一下就地展开完整清单，再点收起——不另起浮层。 */
+.wf-pending-banner {
+  position: absolute;
+  top: var(--space-2);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  max-width: calc(100% - 2 * var(--space-4));
+  border: 1px solid color-mix(in srgb, var(--color-warning, #e08a00) 45%, var(--border-color));
+  border-radius: var(--radius-full, 999px);
+  background: color-mix(in srgb, var(--color-warning, #e08a00) 12%, var(--bg-secondary));
+  color: var(--text-primary);
+  font-size: var(--font-size-xs);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+.wf-pending-banner.is-expanded {
+  border-radius: var(--radius-md);
+}
+
+.wf-pending-banner-head {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--dp));
+  min-width: 0;
+  padding: calc(5 * var(--dp)) var(--space-3);
+  border: none;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  cursor: pointer;
+}
+
+.wf-pending-banner-head > svg {
+  flex: none;
+  color: var(--color-warning, #e08a00);
+}
+
+.wf-pending-banner-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wf-pending-banner-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-warning, #e08a00);
+}
+
+/* 展开的清单：横幅自己的下半截，行内滚动，最多占半屏高。 */
+.wf-pending-issues {
+  max-height: 40vh;
+  overflow-y: auto;
+  border-top: 1px solid color-mix(in srgb, var(--color-warning, #e08a00) 25%, var(--border-color));
+  padding: var(--space-1) 0;
+  background: var(--bg-secondary);
+}
+
+.wf-issue-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  width: 100%;
+  border: none;
+  background: none;
+  text-align: left;
+  padding: var(--space-1) var(--space-3);
+  cursor: pointer;
+  color: var(--text-primary);
+  font-size: var(--font-size-xs);
+}
+
+.wf-issue-item:hover {
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+
+.wf-issue-badge {
+  flex: none;
+  font-size: calc(9 * var(--dp));
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  color: var(--text-muted);
+}
+
+.wf-issue-item[data-kind='structure'] .wf-issue-badge {
+  color: var(--color-danger, #d33);
+}
+
+.wf-issue-item[data-kind='config'] .wf-issue-badge {
+  color: var(--color-warning, #e08a00);
+}
+
+.wf-issue-msg {
+  line-height: 1.4;
+}
+
 .wf-vueflow-host {
   flex: 1;
   min-width: 0;
@@ -1551,9 +1773,19 @@ defineExpose({ requestBack, confirmLeave })
   top: 0;
   right: 0;
   bottom: 0;
-  width: min(calc(320 * var(--dp)), 86%);
+  /* 宽度由内联样式给出（min(拖出来的宽度, 90%)），这里不再写死。 */
   z-index: 6;
   box-shadow: -8px 0 24px rgba(0, 0, 0, 0.22);
+}
+
+/* 窄屏浮层的拖拽条：绝对定位贴在面板左边缘（right 由内联样式给出）。
+   宽度、悬停/拖拽的 2px 高亮全部沿用 SplitDivider 自己
+   的几何（跟别处一模一样），这里只负责定位和层级——浮层要压住面板（6）。 */
+.wf-inspector-divider.is-overlay {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 7;
 }
 
 /* 右边缘的小把手：没选中节点/连线、面板收起来时贴在画布右边缘，点一下拉出空面板。 */

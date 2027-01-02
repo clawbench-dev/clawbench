@@ -60,13 +60,19 @@ type workflowSummary struct {
 	Agents      []string      `json:"agents"`
 	Preview     *graphPreview `json:"preview,omitempty"`
 	LastRun     *runBrief     `json:"lastRun,omitempty"`
+	// UsesInput 报告流程里有没有节点用到 {{input}}：前端据此决定点「运行」
+	// 时要不要弹初始输入框（没有就用不到输入，直接开跑）。
+	UsesInput bool `json:"usesInput"`
 	// SourceApp 非空表示来自托管应用（只读，卸载应用时收回）。
 	SourceApp string `json:"sourceApp,omitempty"`
 	SourceKey string `json:"sourceKey,omitempty"`
 	// Scope 是作用域：project（只属于当前项目，默认）或 global（所有项目可见）。
-	Scope     string `json:"scope"`
-	CreatedAt string `json:"createdAt"`
-	UpdatedAt string `json:"updatedAt"`
+	Scope string `json:"scope"`
+	// Issues 是「这条流程还不能运行」的完整清单（结构 + 配置 + 变量引用）。
+	// 空数组 = 能跑；半成品流程能保存，但带着非空的 issues。
+	Issues    []Issue `json:"issues"`
+	CreatedAt string  `json:"createdAt"`
+	UpdatedAt string  `json:"updatedAt"`
 }
 
 // graphPreview 是列表卡片的形状图：按「第几层」把节点压成一组小方块，
@@ -126,13 +132,17 @@ type workflowDetail struct {
 	Graph       Graph    `json:"graph"`
 	NodeCount   int      `json:"nodeCount"`
 	Agents      []string `json:"agents"`
+	// UsesInput 同列表行：流程里有没有节点用到 {{input}}。
+	UsesInput bool `json:"usesInput"`
 	// SourceApp 非空表示来自托管应用（只读，卸载应用时收回）。
 	SourceApp string `json:"sourceApp,omitempty"`
 	SourceKey string `json:"sourceKey,omitempty"`
 	// Scope 是作用域：project（只属于当前项目，默认）或 global（所有项目可见）。
-	Scope     string `json:"scope"`
-	CreatedAt string `json:"createdAt"`
-	UpdatedAt string `json:"updatedAt"`
+	Scope string `json:"scope"`
+	// Issues 同列表行：非空表示这条流程还不能运行。
+	Issues    []Issue `json:"issues"`
+	CreatedAt string  `json:"createdAt"`
+	UpdatedAt string  `json:"updatedAt"`
 }
 
 // runSummary 是运行列表行。
@@ -234,8 +244,10 @@ func listWorkflowSummaries(w http.ResponseWriter, r *http.Request, project strin
 			ID: wf.ID, Name: wf.Name, Description: wf.Description,
 			NodeCount: len(wf.Graph.Nodes), EdgeCount: len(wf.Graph.Edges),
 			Agents: graphAgents(wf.Graph), Preview: previewOf(wf.Graph),
+			UsesInput: graphUsesInput(wf.Graph),
 			SourceApp: wf.SourceApp, SourceKey: wf.SourceKey,
 			Scope:     wf.Scope(),
+			Issues:    checkWorkflow(wf.Graph),
 			CreatedAt: wf.CreatedAt, UpdatedAt: wf.UpdatedAt,
 		}
 		if rb, ok := lastRuns[wf.ID]; ok {
@@ -269,10 +281,6 @@ func createWorkflowRoute(w http.ResponseWriter, r *http.Request, project string)
 		return
 	}
 	g := in.Graph.normalized()
-	if issues := validateGraph(g); len(issues) > 0 {
-		writeWorkflowError(w, r, errInvalidGraph(issues...))
-		return
-	}
 	applyAutoLayoutIfBlank(&g)
 	projectID, err := store.ProjectIDForPath(project)
 	if err != nil {
@@ -348,58 +356,86 @@ func handleWorkflowByID(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func writeWorkflowCheck(w http.ResponseWriter, g Graph) {
+	issues := checkWorkflow(g)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"issues": issues, "runnable": len(issues) == 0})
+}
+
 func handleWorkflowSub(w http.ResponseWriter, r *http.Request, project string, wf *Workflow, sub string) {
 	switch sub {
 	case "check":
-		if r.Method != http.MethodGet {
-			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
-			return
-		}
-		issues := append(validateGraph(wf.Graph), checkGraphConfig(wf.Graph)...)
-		runnable := len(issues) == 0
-		// 只是提醒、不拦人（kind = hint）：不进 validateGraph / checkGraphConfig，
-		// 只在「检查」里给提示（前端算 canRun 时排除它）。
-		issues = append(issues, graphHints(wf.Graph)...)
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"issues": issues, "runnable": runnable})
+		serveWorkflowCheck(w, r, wf)
 	case "snapshots":
-		if r.Method != http.MethodGet {
-			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
-			return
-		}
-		projectID, err := store.ProjectIDForPath(project)
-		if err != nil {
-			writeWorkflowError(w, r, err)
-			return
-		}
-		snaps, err := listWorkflowSnapshots(projectID, wf.ID)
-		if err != nil {
-			writeWorkflowError(w, r, err)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"snapshots": snaps})
+		serveWorkflowSnapshots(w, r, project, wf)
 	case "run":
-		if r.Method != http.MethodPost {
-			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+		if !requireWorkflowMethod(w, r, http.MethodPost) {
 			return
 		}
 		startWorkflowRun(w, r, project, wf)
 	case "generate-name":
-		if r.Method != http.MethodPost {
-			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+		if !requireWorkflowMethod(w, r, http.MethodPost) {
 			return
 		}
 		generateWorkflowNameRoute(w, r, wf)
 	case "layout":
 		// 画布「自动重排」：只算坐标、不落库，结构不改。请求体是一张图（前端
 		// 当前的未保存图），返回 id → 坐标。
-		if r.Method != http.MethodPost {
-			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+		if !requireWorkflowMethod(w, r, http.MethodPost) {
 			return
 		}
 		relayoutWorkflowRoute(w, r)
 	default:
 		writeWorkflowError(w, r, &GraphError{Status: http.StatusNotFound, Msg: "not found"})
 	}
+}
+
+// requireWorkflowMethod 校验请求方法；不对时写好 405 并返回 false。
+func requireWorkflowMethod(w http.ResponseWriter, r *http.Request, method string) bool {
+	if r.Method == method {
+		return true
+	}
+	httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+	return false
+}
+
+// serveWorkflowCheck 处理 /check：GET 查库里保存的图；POST 查请求体里带来的图
+// （画布上还没保存的修改）。检查只有服务端一份（checkWorkflow），前端不再自己
+// 算一份再合并——两份措辞稍有出入就会把同一件事显示成两行。
+func serveWorkflowCheck(w http.ResponseWriter, r *http.Request, wf *Workflow) {
+	switch r.Method {
+	case http.MethodGet:
+		writeWorkflowCheck(w, wf.Graph)
+	case http.MethodPost:
+		var in workflowInput
+		if !httpx.DecodeJSON(w, r, &in) {
+			return
+		}
+		if in.Graph == nil {
+			writeWorkflowError(w, r, errInvalidGraph(Issue{Message: "缺少图"}))
+			return
+		}
+		writeWorkflowCheck(w, in.Graph.normalized())
+	default:
+		httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+	}
+}
+
+// serveWorkflowSnapshots 处理 GET /snapshots：列出这条流程保存过的图快照。
+func serveWorkflowSnapshots(w http.ResponseWriter, r *http.Request, project string, wf *Workflow) {
+	if !requireWorkflowMethod(w, r, http.MethodGet) {
+		return
+	}
+	projectID, err := store.ProjectIDForPath(project)
+	if err != nil {
+		writeWorkflowError(w, r, err)
+		return
+	}
+	snaps, err := listWorkflowSnapshots(projectID, wf.ID)
+	if err != nil {
+		writeWorkflowError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"snapshots": snaps})
 }
 
 func updateWorkflowRoute(w http.ResponseWriter, r *http.Request, project string, wf *Workflow, replaceGraph bool) {
@@ -433,10 +469,6 @@ func updateWorkflowRoute(w http.ResponseWriter, r *http.Request, project string,
 	}
 	if in.Graph != nil {
 		g = in.Graph.normalized()
-		if issues := validateGraph(g); len(issues) > 0 {
-			writeWorkflowError(w, r, errInvalidGraph(issues...))
-			return
-		}
 		applyAutoLayoutIfBlank(&g)
 	} else if replaceGraph {
 		// PUT 是整体替换：没带图就保留原图（前端 PUT 总是带图，这里只是宽容）。
@@ -467,12 +499,8 @@ func startWorkflowRun(w http.ResponseWriter, r *http.Request, project string, wf
 		writeWorkflowError(w, r, err)
 		return
 	}
-	// 没带输入的手动运行先停在 pending：初始输入改在运行会话里填（填完或
-	// 明确点「直接开始」才走 POST /api/workflow-runs/{id}/start）。带了输入的
-	// 调用方（脚本 / 旧客户端）照旧直接开始。
-	if strings.TrimSpace(in.Input) != "" {
-		StartRun(run)
-	}
+	// 初始输入由前端在点「运行」时弹窗填好一起带进来，这里直接开跑。
+	StartRun(run)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"runId": run.ID, "sessionId": run.SessionID})
 }
 
@@ -521,8 +549,10 @@ func toWorkflowDetail(wf *Workflow) workflowDetail {
 	return workflowDetail{
 		ID: wf.ID, Name: wf.Name, Description: wf.Description, Graph: wf.Graph,
 		NodeCount: len(wf.Graph.Nodes), Agents: graphAgents(wf.Graph),
+		UsesInput: graphUsesInput(wf.Graph),
 		SourceApp: wf.SourceApp, SourceKey: wf.SourceKey,
 		Scope:     wf.Scope(),
+		Issues:    checkWorkflow(wf.Graph),
 		CreatedAt: wf.CreatedAt, UpdatedAt: wf.UpdatedAt,
 	}
 }
@@ -729,19 +759,7 @@ func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub, proj
 			writeWorkflowError(w, r, err)
 			return
 		}
-	case "start":
-		var in struct {
-			Input string `json:"input"`
-		}
-		if err := httpx.DecodeOptionalJSON(r, &in); err != nil {
-			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
-			return
-		}
-		if err := StartRunWithInput(run.ID, in.Input); err != nil {
-			writeWorkflowError(w, r, err)
-			return
-		}
-	case resumeReasonAnswer:
+	case "answer":
 		var in struct {
 			NodeID string `json:"nodeId"`
 			Answer string `json:"answer"`

@@ -276,7 +276,7 @@ const legacyKeys: Record<string, {
                     ? 'settings.items.screenshotHotkeyInvalid'
                     : 'settings.items.screenshotHotkeyTaken',
                 ),
-                { type: 'error', icon: 'warning' },
+                { type: 'warning' },
               )
               // The shell kept the previous binding when the new one was
               // refused: show that one instead of the value that did not take.
@@ -325,7 +325,7 @@ const legacyKeys: Record<string, {
                     ? 'settings.items.screenshotHotkeyInvalid'
                     : 'settings.items.screenshotHotkeyTaken',
                 ),
-                { type: 'error', icon: 'warning' },
+                { type: 'warning' },
               )
               // Stay off: the shell could not bind the stored combination.
               // Adopt its real state rather than assuming — it may have kept a
@@ -358,7 +358,7 @@ const legacyKeys: Record<string, {
               if (result.error === 'unsupported') {
                 useToast().show(
                   i18n.global.t('settings.items.crossAppVoiceUnsupported'),
-                  { type: 'error', icon: 'warning' },
+                  { type: 'warning' },
                 )
               }
             })
@@ -872,6 +872,10 @@ const serverDefaults: Record<string, unknown> = {
   // config written before these keys existed keeps the feature enabled.
   'tasks.enabled': true,
   'todo.enabled': true,
+  // Completed-todo retention is opt-in (deleting is irreversible); the day
+  // count mirrors the server default so flipping the switch has an effect.
+  'todo.retention_enabled': false,
+  'todo.retention_days': 30,
   'share.enabled': true,
   'kb.enabled': true,
   // Knowledge-base index tuning. Mirrors model.ApplyDefaults — the rows used to
@@ -1055,6 +1059,8 @@ const serverDefaults: Record<string, unknown> = {
   // /api/config lands instead of a blank select.
   'port_forward.transport': 'h2',
   'push_mode': 'native',
+  // Mirrors model.Config: IM pushes are suppressed while a UI client is connected.
+  'push_always': false,
   'file_search.display_limit': 100,
   'tls.cert_dir': '',
   // Mirrors the server: a rule with nothing configured is off, and every other
@@ -1407,8 +1413,7 @@ export function useSettingsConfig() {
         if (!screenshotHotkeyWarned) {
           screenshotHotkeyWarned = true
           useToast().show(i18n.global.t('settings.items.screenshotHotkeyTaken'), {
-            type: 'error',
-            icon: 'warning',
+            type: 'warning',
           })
         }
       }

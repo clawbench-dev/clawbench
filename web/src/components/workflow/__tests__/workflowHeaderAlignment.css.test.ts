@@ -118,6 +118,16 @@ describe('workflow headers read as the same bar as other panels', () => {
     expect(decls, '.workflow-list-title rule must exist').not.toBeNull()
     expect(decls).toMatch(/font-size:\s*var\(--font-size-md\)/)
   })
+
+  it('lists the cards in a single column', () => {
+    // 不再按最小列宽分列：一行一张卡片，占满整行宽度。
+    // 列必须带 minmax(0, …)：1fr 的下限是 auto，卡片的最小内容宽度会把列撑宽，
+    // 手机上整块横向溢出。
+    const cards = baseRule(listSfc, 'workflow-cards')
+    expect(cards, '.workflow-cards rule must exist').not.toBeNull()
+    expect(cards).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+    expect(cards).not.toMatch(/auto-fill|auto-fit/)
+  })
 })
 
 describe('optical centring of the workflow chips', () => {

@@ -28,6 +28,10 @@ vi.mock('@/composables/useMarkets', async (importOriginal) => {
 
 vi.mock('@/composables/useToast', () => ({ useToast: () => ({ show: vi.fn() }) }))
 
+// The delete button asks for confirmation first; the test decides the answer.
+const confirmMock = vi.fn().mockResolvedValue(true)
+vi.mock('@/composables/useDialog', () => ({ useDialog: () => ({ confirm: confirmMock }) }))
+
 vi.mock('@/composables/useSettingsConfig', () => ({
   useSettingsConfig: () => ({
     setServerValue: vi.fn(),
@@ -74,10 +78,11 @@ const i18n = createI18n({
           skillsSourceOther: 'Agent {agent}',
           skillsSourceApp: 'App · {name}',
           skillsSourceShared: 'Generic',
-          skillsSourceShipped: 'Shipped with ClawBench',
-          skillsSourceBuiltin: 'ClawBench built-in',
+          skillsSourceShipped: 'Built-in',
+          skillsSourceSelfImprove: 'Self-improvement',
           capFilterAll: 'All',
-          capFilterBuiltin: 'ClawBench built-in',
+          capFilterBuiltin: 'Built-in',
+          capFilterSelfImprove: 'Self-improvement',
           capFilterApp: 'App',
           capFilterMyDir: 'My directories',
           capFilterGit: 'Git repos',
@@ -86,10 +91,33 @@ const i18n = createI18n({
           capFilterOtherAgent: 'Other agents',
           skillsOpenPath: 'Open in file manager',
           skillsPathMissing: 'File does not exist',
+          skillsDirsAdd: 'Local directory',
+          skillsReposAdd: 'Git repository',
+          skillsDelete: 'Delete skill',
+          skillsDeleteConfirm: 'Delete the skill "{name}"? The directory {path} will be removed and cannot be restored.',
+          skillsDeleted: 'Deleted skill "{name}"',
           skillsShadowed: 'Shadowed',
           skillsShadowedDesc: 'shadowed by {path}',
           skillsSkipped: 'Skills that failed to load ({count})',
           skillsSkipReason_missing_description: 'missing description',
+          skillsDirs: 'Custom skill directories',
+          skillsRepos: 'Git skill repositories',
+          skillsDirsDesc: 'desc',
+          skillsDirPlaceholder: 'Absolute path',
+          skillsDirProjectOnly: 'This project only',
+          skillsDirProjectOnlyDesc: 'desc',
+          skillsDirProjectOnlyNoProject: 'none',
+          skillsRepoUrlPlaceholder: 'Repo URL',
+          skillsRepoTokenPlaceholder: 'Token',
+          skillsRepoTokenSet: 'Token set',
+          skillsRepoAdd: 'Add',
+          skillsRepoRemove: 'Remove',
+          skillsRefresh: 'Sync now',
+          skillsRefreshing: 'Syncing…',
+          skillsLastSync: 'Last synced: {time}',
+          skillsReposEmpty: 'No repositories configured yet.',
+          skillsReposProjectHint: 'Select a project first.',
+          skillsReposProjectName: 'Current project: {path}',
         },
       },
     },
@@ -352,21 +380,34 @@ describe('SkillsDiscoveredSetting', () => {
     expect(items[0].text()).toContain('theirs')
   })
 
-  // A self-improvement-managed skill is `user` + label `self-improve`. The
-  // drawer already called it ClawBench built-in; the global page called it a
-  // user directory. One label function now, so they cannot disagree again.
-  it('labels a self-improvement-managed skill as ClawBench built-in, like the drawer', async () => {
+  // A self-improvement-managed skill is `user` + label `self-improve`. It gets
+  // its own source label and filter chip, separate from the shipped (built-in)
+  // ones: the loop rewrites it, a shipped skill is read-only.
+  it('labels a self-improvement-managed skill as self-improvement, like the drawer', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => skillsResponse([
       row({ name: 'tidy', source_kind: 'user', source_label: 'self-improve', agent_id: undefined }),
     ])))
     const wrapper = mountCard()
     await flushPromises()
 
-    expect(wrapper.find('.skills-item-source').text()).toBe('ClawBench built-in')
+    expect(wrapper.find('.skills-item-source').text()).toBe('Self-improvement')
     expect(wrapper.text()).not.toContain('User directory')
-    // It also sorts under the built-in chip, not under "my directories".
-    expect(wrapper.find('.cap-chips__chip[data-filter="builtin"]').exists()).toBe(true)
+    // It sorts under its own chip, not under "my directories" or "built-in".
+    expect(wrapper.find('.cap-chips__chip[data-filter="selfimprove"]').exists()).toBe(true)
+    expect(wrapper.find('.cap-chips__chip[data-filter="builtin"]').exists()).toBe(false)
     expect(wrapper.find('.cap-chips__chip[data-filter="dir"]').exists()).toBe(false)
+  })
+
+  it('labels a shipped skill as built-in and keeps it out of the self-improvement chip', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => skillsResponse([
+      row({ name: 'manual', source_kind: 'shipped', source_label: 'shipped', agent_id: undefined }),
+    ])))
+    const wrapper = mountCard()
+    await flushPromises()
+
+    expect(wrapper.find('.skills-item-source').text()).toBe('Built-in')
+    expect(wrapper.find('.cap-chips__chip[data-filter="builtin"]').exists()).toBe(true)
+    expect(wrapper.find('.cap-chips__chip[data-filter="selfimprove"]').exists()).toBe(false)
   })
 
   it('rescan posts to the rescan endpoint and reloads', async () => {
@@ -505,5 +546,111 @@ describe('SkillsDiscoveredSetting market updates', () => {
     expect(w.findAll('[data-skill-update]')).toHaveLength(0)
     // The list reloaded: the shared state now reflects the updated skill.
     expect(skillsState.skills.value.some((x) => x.name === 'alpha')).toBe(true)
+  })
+})
+
+
+// ── Delete ────────────────────────────────────────────────────────────────
+
+describe('SkillsDiscoveredSetting delete', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    confirmMock.mockResolvedValue(true)
+  })
+
+  it('offers a delete button only for deletable rows', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => skillsResponse([
+      row({ name: 'mine', source_kind: 'user', source_label: 'user dir', deletable: true }),
+      row({ name: 'theirs', source_kind: 'git', source_label: 'repo:team', deletable: false }),
+    ])))
+    const { resetSkillsCache } = await import('@/composables/useSkillsState')
+    resetSkillsCache()
+    const w = mount(SkillsDiscoveredSetting, { global: { plugins: [i18n] } })
+    await flushPromises()
+
+    const rows = w.findAll('.skills-item')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].find('[data-skill-delete]').exists()).toBe(true)
+    expect(rows[1].find('[data-skill-delete]').exists()).toBe(false)
+  })
+
+  it('confirms, posts the SKILL.md path and reloads the list', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === '/api/skills/delete') return { ok: true, json: async () => ({ ok: true, name: 'mine' }) } as unknown as Response
+      return skillsResponse([row({ name: 'mine', source_kind: 'user', source_label: 'user dir', deletable: true })])
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const { resetSkillsCache } = await import('@/composables/useSkillsState')
+    resetSkillsCache()
+    const w = mount(SkillsDiscoveredSetting, { global: { plugins: [i18n] } })
+    await flushPromises()
+
+    await w.find('[data-skill-delete]').trigger('click')
+    await flushPromises()
+
+    expect(confirmMock).toHaveBeenCalledTimes(1)
+    const call = fetchMock.mock.calls.find(([u]) => u === '/api/skills/delete')
+    expect(call).toBeTruthy()
+    const init = (call as unknown as [string, RequestInit])[1]
+    expect(JSON.parse(String(init.body))).toEqual({ path: '/home/me/.agents/skills/demo/SKILL.md' })
+  })
+
+  it('does not delete when the user cancels', async () => {
+    confirmMock.mockResolvedValue(false)
+    const fetchMock = vi.fn(async () => skillsResponse([row({ name: 'mine', source_kind: 'user', source_label: 'user dir', deletable: true })]))
+    vi.stubGlobal('fetch', fetchMock)
+    const { resetSkillsCache } = await import('@/composables/useSkillsState')
+    resetSkillsCache()
+    const w = mount(SkillsDiscoveredSetting, { global: { plugins: [i18n] } })
+    await flushPromises()
+
+    await w.find('[data-skill-delete]').trigger('click')
+    await flushPromises()
+    expect(fetchMock.mock.calls.some(([u]) => u === '/api/skills/delete')).toBe(false)
+  })
+})
+
+
+// ── Footer entries ────────────────────────────────────────────────────────
+
+describe('SkillsDiscoveredSetting footer entries', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.stubGlobal('fetch', vi.fn(async () => skillsResponse([])))
+  })
+
+  it('puts the local-directory and git-repository entries in the footer, each opening its own drawer', async () => {
+    // 抽屉绑定设置页签：不把当前页签切到设置，effectiveOpen 恒为 false。
+    const { _setWideScreenForTest } = await import('@/composables/useWideScreenLayout')
+    _setWideScreenForTest(false)
+    const { onTabSwitch } = await import('@/composables/useTabDrawer')
+    onTabSwitch('settings')
+    const BottomSheetStub = {
+      name: 'BottomSheet',
+      props: ['open', 'title'],
+      template: '<div v-if="open" class="bs-stub"><slot /></div>',
+    }
+    const w = mount(SkillsDiscoveredSetting, {
+      global: { plugins: [i18n], stubs: { BottomSheet: BottomSheetStub, SkillsDirsSetting: true, SkillsReposSetting: true } },
+    })
+    await flushPromises()
+
+    const dirsBtn = w.find('[data-skills-dirs-open]')
+    const reposBtn = w.find('[data-skills-repos-open]')
+    expect(dirsBtn.exists()).toBe(true)
+    expect(reposBtn.exists()).toBe(true)
+    expect(dirsBtn.text()).toContain('Local directory')
+    expect(reposBtn.text()).toContain('Git repository')
+    // Both entries live in the same footer row as the market actions.
+    expect(dirsBtn.element.closest('.skills-discovered__actions')).toBeTruthy()
+    expect(w.findAll('.bs-stub')).toHaveLength(0)
+
+    await dirsBtn.trigger('click')
+    await flushPromises()
+    expect(w.findAll('.bs-stub')).toHaveLength(1)
+
+    await reposBtn.trigger('click')
+    await flushPromises()
+    expect(w.findAll('.bs-stub')).toHaveLength(2)
   })
 })

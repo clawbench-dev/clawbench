@@ -350,7 +350,7 @@ async function markAllRead(): Promise<void> {
     void refreshMailUnread()
   } catch (e) {
     appLog.w('MailPanel', 'mark all read failed', e)
-    useToast().show(mailErrorMessage(e, t), { icon: 'warning', type: 'error' })
+    useToast().show(mailErrorMessage(e, t), { type: 'warning' })
   } finally {
     markingRead.value = false
   }

@@ -65,7 +65,7 @@
       <Braces class="card-icon" :size="14" />
       <span class="card-title-text">{{ t('task.overview.eventContext') }}</span>
       <span class="sample-badge">{{ t('task.overview.eventContextSample') }}</span>
-      <button class="card-toggle-btn" :title="contextCollapsed ? t('task.overview.showEventContext') : t('task.overview.hideEventContext')">
+      <button class="icon-btn card-toggle-btn" :title="contextCollapsed ? t('task.overview.showEventContext') : t('task.overview.hideEventContext')">
         <ChevronDown :size="14" :class="{ 'is-collapsed': contextCollapsed }" class="card-chevron" />
       </button>
     </h3>

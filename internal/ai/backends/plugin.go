@@ -92,8 +92,8 @@ type BackendPlugin struct {
 	//
 	// CodeBuddy echoes the injected message back on the wire with a
 	// correlation id, so the host can cut the reply exactly at the injection
-	// point — the split. claude/codex's `_session/steering` emits no such echo,
-	// so their injected message MERGES: the user bubble lands after the
+	// point — the split. claude/codex's `_session/steering` and antigravity's
+	// follow-up prompt emit no such echo, so their injected message MERGES: the user bubble lands after the
 	// still-streaming reply with nothing following it, which reads as "sent but
 	// ignored". The frontend renders a hint on the injected bubble ONLY for the
 	// merge-only case, so this bit is the switch that turns it on.

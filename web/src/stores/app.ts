@@ -488,7 +488,7 @@ async function loadFiles(dir = '', silent = false, _depth = 0, noLoading = false
         state.currentDir = prevDir
         state.dirEntries = prevEntries
         if (silent) throw err // let caller handle the error
-        useToast().show(gt('file.toast.dirLoadFailed'), { type: 'error', icon: 'warning' })
+        useToast().show(gt('file.toast.dirLoadFailed'), { type: 'warning' })
         return false
     } finally {
         // The latest call owns dirLoading — always clear if we're still current,
@@ -637,7 +637,7 @@ async function selectFile(path: string, isImageFile = false, isAudioFile = false
             // File was deleted/moved externally — inform instead of alarming.
             useToast().show(gt('file.toast.fileRemoved'), { icon: 'info', type: 'info', duration: 2000 })
         } else {
-            useToast().show((err as Error).message, { type: 'error', icon: 'warning' })
+            useToast().show((err as Error).message, { type: 'warning' })
         }
         return false
     } finally {
@@ -663,7 +663,7 @@ async function deleteFile(filePath: string): Promise<void> {
             deleted = true
         } else {
             appLog.e(TAG, '[deleteFile] API error:', err)
-            useToast().show(gt('file.toast.deleteFailed'), { type: 'error', icon: 'warning' })
+            useToast().show(gt('file.toast.deleteFailed'), { type: 'warning' })
         }
     }
     if (state.currentFile?.path === filePath) {
@@ -740,7 +740,7 @@ async function deleteFiles(paths: string[]): Promise<void> {
     })
     if (realFailures.length) {
         appLog.e(TAG, '[deleteFiles] some deletes failed:', realFailures.map(r => (r as PromiseRejectedResult).reason))
-        useToast().show(gt('file.toast.deleteFailed'), { type: 'error', icon: 'warning' })
+        useToast().show(gt('file.toast.deleteFailed'), { type: 'warning' })
     }
     // Only paths that really went away lose their remembered encoding.
     const failed = new Set<string>()

@@ -77,6 +77,8 @@ const i18n = createI18n({
           mcpUrl: '地址',
           mcpHeaders: '请求头',
           mcpAdd: '添加服务',
+          mcpAddManual: '手动添加',
+          marketOpen: '从市场添加',
           mcpEdit: '修改',
           mcpSave: '保存修改',
           mcpImport: '从 JSON 导入',
@@ -160,6 +162,18 @@ describe('MCPSetting', () => {
     const wrapper = mountSetting([])
     expect(wrapper.text()).toContain('还没有配置')
     expect(wrapper.findAll('.mcp-row')).toHaveLength(0)
+  })
+
+  // 三个入口（从市场添加 · 从 JSON 导入 · 手动添加）都在页面底部那条常驻动作行里，
+  // 搜索框留在正文里；页面顶部不再堆一排按钮。
+  it('puts the add entries in the footer row, in order', () => {
+    const wrapper = mountSetting([])
+    const labels = wrapper.findAll('.mcp-footer-actions button').map((b) => b.text())
+    expect(labels).toEqual(['从 JSON 导入', '手动添加'])
+    expect(wrapper.find('.mcp-toolbar').findAll('button')).toHaveLength(0)
+    // 「从市场添加」与「检查更新」由 MarketSection 放进同一条底栏（Teleport
+    // 在单测里被 stub，故这里只看本页自己那一行不再重复放市场按钮）。
+    expect(wrapper.findAll('[data-mcp-market-add]')).toHaveLength(0)
   })
 
   // The global list had no search box while the per-agent drawer did, so
@@ -733,8 +747,8 @@ describe('MCPSetting tools drawer tab binding', () => {
   }
 
   function openToolsDrawer(wrapper: ReturnType<typeof mountSetting>) {
-    const btn = wrapper.find('.mcp-row--builtin').findAll('button')[0]
-    expect(btn, '内置行必须有配置工具按钮').toBeTruthy()
+    const btn = wrapper.find('.mcp-row--builtin [data-mcp-tools-configure]')
+    expect(btn.exists(), '内置行必须有配置工具按钮').toBe(true)
     return btn.trigger('click')
   }
 

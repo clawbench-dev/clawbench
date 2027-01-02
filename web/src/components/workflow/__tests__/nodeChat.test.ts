@@ -5,6 +5,7 @@ import {
   filterMessagesForNode,
   mergeNodeMessages,
   nextHandoffExecution,
+  nodeExecutionView,
   nodeExecutions,
   oldestDbMessageId,
   viewedExecOfRun,
@@ -274,6 +275,38 @@ describe('workflow node executions', () => {
     expect(nodeExecutions(run, 'a').map((e) => e.sessionId)).toEqual(['s-a1', 's-a2'])
     expect(nodeExecutions(run, 'missing')).toEqual([])
     expect(nodeExecutions(null, 'a')).toEqual([])
+  })
+})
+
+describe('nodeExecutionView (display normalisation for the execution cards)', () => {
+  const exec = (over: Record<string, unknown>) => ({
+    execId: 'e1', nodeId: 'a', sessionId: 's1', status: 'succeeded', iteration: 0, execSeq: 0,
+    output: '', error: '', startedAt: '', finishedAt: '', ...over,
+  }) as never
+
+  it('turns a paused row of a cancelled run into cancelled and drops its error', () => {
+    const run = { status: 'cancelled' } as never
+    const v = nodeExecutionView(run, exec({ status: 'paused', error: 'cancelled' }))
+    expect(v.status).toBe('cancelled')
+    expect(v.error).toBe('')
+    // 运行不是已取消时原样保留
+    const v2 = nodeExecutionView({ status: 'paused' } as never, exec({ status: 'paused', error: 'timeout' }))
+    expect(v2.status).toBe('paused')
+    expect(v2.error).toBe('timeout')
+  })
+
+  it('numbers attempts only when the same iteration ran more than once', () => {
+    const run = { status: 'running' } as never
+    const siblings = [
+      exec({ execId: 'e1', iteration: 0 }),
+      exec({ execId: 'e2', iteration: 0, execSeq: 1 }),
+      exec({ execId: 'e3', iteration: 1 }),
+    ]
+    expect(nodeExecutionView(run, siblings[0], siblings)).toMatchObject({ round: 1, attempt: 1 })
+    expect(nodeExecutionView(run, siblings[1], siblings)).toMatchObject({ round: 1, attempt: 2 })
+    expect(nodeExecutionView(run, siblings[2], siblings)).toMatchObject({ round: 2, attempt: null })
+    // 没有 siblings（默认）时不判同轮多次
+    expect(nodeExecutionView(run, siblings[0])).toMatchObject({ round: 1, attempt: null })
   })
 })
 

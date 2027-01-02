@@ -662,7 +662,7 @@ describe('useSessionManager', () => {
 
             expect(mockToastShow).toHaveBeenCalledWith(
                 'session.queueFailed',
-                expect.objectContaining({ type: 'error' }),
+                expect.objectContaining({ type: 'warning' }),
             )
 
             fetchSpy.mockRestore()
@@ -817,7 +817,7 @@ describe('useSessionManager', () => {
 
             expect(mockToastShow).toHaveBeenCalledWith(
                 'session.removeFailed',
-                expect.objectContaining({ type: 'error' }),
+                expect.objectContaining({ type: 'warning' }),
             )
 
             fetchSpy.mockRestore()
@@ -856,7 +856,7 @@ describe('useSessionManager', () => {
                 'a failed save must not leave the panel showing text the server never stored')
             expect(mockToastShow).toHaveBeenCalledWith(
                 'chat.pending.editFailed',
-                expect.objectContaining({ type: 'error' }),
+                expect.objectContaining({ type: 'warning' }),
             )
         })
 
@@ -1177,7 +1177,7 @@ describe('useSessionManager', () => {
             expect(ok).toBe(false)
             expect(mockToastShow).toHaveBeenCalledWith(
                 'chat.pending.insertStranded',
-                expect.objectContaining({ type: 'error' }),
+                expect.objectContaining({ type: 'warning' }),
             )
             fetchSpy.mockRestore()
         })
@@ -1194,7 +1194,7 @@ describe('useSessionManager', () => {
             expect(ok).toBe(false)
             expect(mockToastShow).toHaveBeenCalledWith(
                 'chat.pending.actionFailed',
-                expect.objectContaining({ type: 'error' }),
+                expect.objectContaining({ type: 'warning' }),
             )
             fetchSpy.mockRestore()
         })
@@ -1213,7 +1213,7 @@ describe('useSessionManager', () => {
             expect(ok).toBe(false)
             expect(mockToastShow).toHaveBeenCalledWith(
                 'chat.pending.actionFailed',
-                expect.objectContaining({ type: 'error' }),
+                expect.objectContaining({ type: 'warning' }),
             )
             fetchSpy.mockRestore()
         })
@@ -1245,7 +1245,7 @@ describe('useSessionManager', () => {
             expect(ok).toBe(false)
             expect(mockToastShow).toHaveBeenCalledWith(
                 'chat.pending.actionFailed',
-                expect.objectContaining({ type: 'error' }),
+                expect.objectContaining({ type: 'warning' }),
             )
             fetchSpy.mockRestore()
         })
@@ -1334,7 +1334,7 @@ describe('useSessionManager', () => {
             expect(getQueue('session-1').map((m) => m.queueId)).toEqual(['q1', 'q2'])
             expect(mockToastShow).toHaveBeenCalledWith(
                 'chat.pending.mergeFailed',
-                expect.objectContaining({ type: 'error' }),
+                expect.objectContaining({ type: 'warning' }),
             )
             fetchSpy.mockRestore()
         })
@@ -1406,7 +1406,7 @@ describe('useSessionManager', () => {
             expect(getQueue('session-1').map((m) => m.queueId)).toEqual(['q1', 'q2'])
             expect(mockToastShow).toHaveBeenCalledWith(
                 'chat.pending.reorderFailed',
-                expect.objectContaining({ type: 'error' }),
+                expect.objectContaining({ type: 'warning' }),
             )
             fetchSpy.mockRestore()
         })

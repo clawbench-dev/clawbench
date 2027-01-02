@@ -1450,6 +1450,20 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if _, err := store.WriteExec(dbschema.TodosDDL); err != nil {
 		return fmt.Errorf("failed to create todos table: %w", err)
 	}
+	// todos.created_by: who created it — manual (user), ai_auto (the agent
+	// decided to record it) or ai_assisted (the user asked the agent to). The
+	// CREATE TABLE above is a no-op on an existing database, so existing rows
+	// need the column added; they were all created before the distinction
+	// existed and default to manual.
+	{
+		var hasCreatedBy int
+		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('todos') WHERE name='created_by'").Scan(&hasCreatedBy)
+		if hasCreatedBy == 0 {
+			if _, err := store.WriteExec("ALTER TABLE todos ADD COLUMN created_by TEXT NOT NULL DEFAULT 'manual'"); err != nil {
+				return fmt.Errorf("failed to add todos.created_by: %w", err)
+			}
+		}
+	}
 	// notifications.subject_id: the ONE subject identity column. The per-kind
 	// columns this replaced (session_id / task_id / forge_item_key /
 	// meeting_token / mail_message_id) are migrated into it and dropped here;

@@ -18,11 +18,11 @@
             <!-- Disabled rather than hidden when nothing is unread: the pair
                  shares one row, so hiding it would shift "Clear all" sideways
                  the moment the user clicks it. -->
-            <button v-if="historyTabRef?.hasExecutions" class="clear-all-btn mark-read-btn" :disabled="!historyTabRef?.hasUnread" @click="onMarkAllRead" :title="t('task.exec.markAllRead')">
+            <button v-if="historyTabRef?.hasExecutions" class="text-btn text-btn--secondary clear-all-btn mark-read-btn" :disabled="!historyTabRef?.hasUnread" @click="onMarkAllRead" :title="t('task.exec.markAllRead')">
               <CheckCheck :size="12" />
               <span>{{ t('task.exec.markAllRead') }}</span>
             </button>
-            <button v-if="historyTabRef?.hasExecutions" class="clear-all-btn" @click="onClearAll" :title="t('task.exec.clearAll')">
+            <button v-if="historyTabRef?.hasExecutions" class="text-btn text-btn--secondary clear-all-btn" @click="onClearAll" :title="t('task.exec.clearAll')">
               <Trash2 :size="12" />
               <span>{{ t('task.exec.clearAll') }}</span>
             </button>
@@ -249,26 +249,10 @@ async function onRefresh() {
   gap: var(--space-1);
 }
 
-.clear-all-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  border: none;
-  background: transparent;
-  color: var(--text-muted, #9ca3af);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  cursor: pointer;
-  padding: var(--space-2) var(--space-4);
-  border-radius: var(--radius-sm);
-  transition: all var(--duration-slow);
-}
-
-.clear-all-btn:disabled {
-  opacity: var(--opacity-muted);
-  cursor: not-allowed;
-}
-
+/* Shape / colours / hover come from the shared `.text-btn--secondary`; this row
+   keeps only the destructive hover (Clear all removes data — that red is the
+   signal) and the press feedback. Mark-all-read is not destructive, so it must
+   NOT borrow that red; it keeps the shared hover. */
 @media (hover: hover) {
   .clear-all-btn:not(:disabled):hover {
     color: #ef4444;
@@ -276,14 +260,10 @@ async function onRefresh() {
   }
 }
 
-/* Mark-all-read is not destructive, so it must not borrow Clear all's red
-   hover — that colour is the signal for "this removes data". The selector
-   repeats both classes to match `.clear-all-btn:not(:disabled):hover`'s
-   specificity; at equal specificity the later rule wins. */
 @media (hover: hover) {
   .clear-all-btn.mark-read-btn:not(:disabled):hover {
     color: var(--accent-color, #0066cc);
-    background: color-mix(in srgb, var(--accent-color, #0066cc) 8%, transparent);
+    background: color-mix(in srgb, var(--accent-color) 12%, transparent);
   }
 }
 

@@ -6,7 +6,7 @@
  * 隐藏的 `workflow_node` 会话，不在群成员名单里，所以群聊那套 resolveSpeaker
  * 查不到它——前端不能从节点 id 反查，只能按 run 的节点记录建映射。
  *
- * 缓存策略：按会话 id 缓存，`WorkflowRunPanel` 经 setWorkflowSpeakerRuns()
+ * 缓存策略：按会话 id 缓存，`ChatPanelContent` 经 setWorkflowSpeakerRuns()
  * 把状态事件触发的 run 详情灌进来（它已经拉过了，不需要第二次请求）。
  * 没有 run 详情时退回一次 `getRunBySession`，失败就返回 null（气泡不带
  * 名字也不编一个）。
@@ -56,7 +56,7 @@ function applyRun(run: WorkflowRun): void {
   if (m) maps.set(run.sessionId, m)
 }
 
-/** 把 run 详情的节点记录灌进缓存（WorkflowRunPanel 每次轮询后调用）。 */
+/** 把 run 详情的节点记录灌进缓存（ChatPanelContent 拿到新详情时调用）。 */
 export function setWorkflowSpeakerRuns(runSessionId: string, run: WorkflowRun): void {
   if (!runSessionId) return
   applyRun(run)

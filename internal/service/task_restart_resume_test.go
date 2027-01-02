@@ -685,3 +685,23 @@ func TestResumeExecution_EmptyBackendAborts(t *testing.T) {
 		"the row must not be left claiming to be running after an aborted resume")
 	assert.Empty(t, backend.lastPrompt(), "no turn may run without a backend to run it on")
 }
+
+// 工作流任务没有自己的专家、由工作流插件按运行续跑：这条链路必须跳过它，
+// 不能把它标成「agent 不可用」后把章消耗掉。
+func TestResumeExecution_SkipsWorkflowTask(t *testing.T) {
+	backend := newResumeBackend()
+	_, task, _, execID := seedInterruptedExecution(t, backend, "active")
+	_, err := store.WriteExec("UPDATE scheduled_tasks SET target_kind = 'workflow' WHERE id = ?", task.ID)
+	require.NoError(t, err)
+	// 工作流任务没有专家：若没跳过就会走到 agent 不可用的分支。
+	model.Agents = map[string]*model.Agent{}
+
+	s := NewScheduler()
+	t.Cleanup(s.Stop)
+	require.NoError(t, s.resumeExecution(execID))
+
+	status, flag := executionRow(t, execID)
+	assert.Equal(t, "cancelled", status, "跳过时执行行不动")
+	assert.Equal(t, 0, flag, "章照样清掉")
+	assert.Empty(t, backend.lastPrompt(), "工作流任务不能在这里起一轮")
+}

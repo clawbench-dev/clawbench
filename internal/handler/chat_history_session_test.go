@@ -47,6 +47,28 @@ func TestServeToolCallDetail_Found(t *testing.T) {
 	assert.Equal(t, "Read", result["name"])
 }
 
+// Records written before agy's arguments were mapped hold its native fields and
+// a bare "{}" result; the detail view must still be able to draw them.
+func TestServeToolCallDetail_OldAntigravityRecord(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+	sessionID, err := service.CreateSession(env.ProjectDir, "antigravity", "Test", "antigravity", "", "default", "chat")
+	require.NoError(t, err)
+	msgID, err := service.AddChatMessage(env.ProjectDir, "antigravity", sessionID, "assistant", `{"blocks":[]}`, nil, false, "")
+	require.NoError(t, err)
+	require.NoError(t, service.UpsertToolCall(msgID, sessionID, "call_1", "Edit",
+		json.RawMessage(`{"Path":"/p/a.txt","Target":"beta","Replacement":"BETA"}`), "{}", "success", "/p/a.txt", true, 0))
+
+	req := newRequest(t, http.MethodGet, fmt.Sprintf("/api/ai/chat/tool-call?tool_id=call_1&message_id=%d", msgID), nil)
+	w := callHandler(ServeToolCallDetail, withProjectCookie(req, env.ProjectDir))
+	assertOK(t, w)
+
+	var result map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	assert.Equal(t, map[string]any{"file_path": "/p/a.txt", "old_string": "beta", "new_string": "BETA"}, result["input"])
+	assert.Empty(t, result["output"])
+}
+
 func TestServeToolCallDetail_MissingBothParams(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
@@ -1433,4 +1455,31 @@ func TestServeGlobalSessions_AttachesWorkflowRunStateAcrossProjects(t *testing.T
 		assert.Equal(t, "执行", s.WorkflowRun.Nodes[0].NodeName)
 	}
 	assert.True(t, got, "the other project's workflow session must be listed")
+}
+
+// 工作流运行会话（主会话）是壳，自己恒为 0 条聊天记录，但它背后关联整次运行
+// 与所有节点会话：归档它必须走软归档（destroyed=false），绝不能被当成「空会话」
+// 硬删（那会把 task_executions 与运行脱钩）。
+func TestArchiveSession_WorkflowRunSessionIsSoftArchived(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sid, err := service.CreateSession(env.ProjectDir, "workflow", "流程运行", "", "", "workflow", "workflow")
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodDelete, "/api/ai/session/archive?session_id="+sid, nil)
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ArchiveSession, req)
+	assertOK(t, w)
+
+	var resp struct {
+		OK        bool `json:"ok"`
+		Destroyed bool `json:"destroyed"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.False(t, resp.Destroyed, "运行会话不能被当成空会话硬删")
+
+	var archived int
+	require.NoError(t, store.ReadDB().QueryRow("SELECT archived FROM chat_sessions WHERE id = ?", sid).Scan(&archived))
+	assert.Equal(t, 1, archived, "行还在，只是被归档")
 }

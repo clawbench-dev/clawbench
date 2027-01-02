@@ -266,9 +266,15 @@ func ContinueFromExecution(execID int64, projectPath string) (sessionID string, 
 	// 9. Copy chat_history (only streaming=0) and its detail tables.
 	// created_at is deliberately not copied — see copySessionMessages.
 	//
-	// 工作流执行：正文在节点会话里、系统行在运行会话里，按原消息 id（全局递增
-	// = 写入先后）合并成一条时间线复制过来，顺序与运行总览看到的一致。
+	// 工作流执行：正文全在节点会话里（运行会话是壳，自己一条消息都不写），
+	// 按原消息 id（全局递增 = 写入先后）合并成一条时间线复制过来，顺序与运行
+	// 时间轴一致。用户填的初始输入存在 workflow_runs.input 里，也补成一条
+	// 用户消息（它就是这次运行「用户说的第一句话」）。
 	if isWorkflowRun {
+		if err := copyWorkflowRunInput(sessProjectID, sourceSessionID, newSessionID); err != nil {
+			discardContinuedSession(newSessionID)
+			return "", false, err
+		}
 		idMap, err := copyMessagesFromSessions(workflowSourceIDs, newSessionID)
 		if err != nil {
 			discardContinuedSession(newSessionID)
@@ -404,7 +410,7 @@ func discardContinuedSession(sessionID string) {
 }
 
 // copyMessagesFromSessions copies non-streaming messages from SEVERAL sessions
-// (a workflow run session plus its node sessions) into one target session,
+// (the node sessions of one workflow run) into one target session,
 // keeping the original global message-id order. Returns old id → new id.
 //
 // Every source row's agent_id is cleared: node-session messages carry the hidden
@@ -469,6 +475,40 @@ func copyMessagesFromSessions(sourceSessionIDs []string, newSessionID string) (m
 		idMap[m.id] = newID
 	}
 	return idMap, nil
+}
+
+// WorkflowRunInput returns the initial input a workflow run was started with
+// (workflow_runs.input), or "" when the run has none.
+//
+// The run session is a shell with no chat rows, so this is the only place the
+// user's first words live — callers that rebuild the run's timeline (continue,
+// export) prepend it as a user message.
+func WorkflowRunInput(runSessionID string) string {
+	var input string
+	if err := store.ReadDB().QueryRow(
+		`SELECT COALESCE(input, '') FROM workflow_runs WHERE session_id = ? ORDER BY started_at DESC LIMIT 1`,
+		runSessionID,
+	).Scan(&input); err != nil {
+		return ""
+	}
+	return input
+}
+
+// copyWorkflowRunInput copies the run's initial input (workflow_runs.input) into
+// the continued session as a user message: the run session is a shell and has
+// no chat rows, so the input is the only place that text lives.
+func copyWorkflowRunInput(projectID int64, runSessionID, newSessionID string) error {
+	input := WorkflowRunInput(runSessionID)
+	if input == "" {
+		return nil
+	}
+	if _, err := store.WriteExec(
+		"INSERT INTO chat_history (project_id, role, content, preview, files, session_id, backend, streaming, agent_id, source) VALUES (?, 'user', ?, '', '', ?, 'workflow', 0, '', '')",
+		projectID, input, newSessionID,
+	); err != nil {
+		return fmt.Errorf("copy workflow run input: %w", err)
+	}
+	return nil
 }
 
 // Fork target kinds. A fork may land on a single chat or on a new group; the

@@ -150,10 +150,11 @@ const openFlow = async (name) => {
 }
 const startRun = async () => {
   await page.locator('[data-action="workflow-run"]').click()
+  // 用到 {{input}} 的流程会先弹初始输入框，留空点「开始运行」。
+  const ok = page.locator('.dlg-ok')
+  await ok.waitFor({ state: 'visible', timeout: 15000 })
+  await ok.click()
   await page.locator('.wf-run-panel').waitFor({ state: 'visible', timeout: 20000 })
-  const start = page.locator('[data-action="workflow-run-start"]')
-  await start.waitFor({ state: 'visible', timeout: 15000 })
-  await start.click()
 }
 
 try {
@@ -194,7 +195,7 @@ try {
   await page.locator('[data-action="workflow-check"]').click()
   await page.locator('[data-role="workflow-issues"]').waitFor({ state: 'visible', timeout: 10000 })
   await shot('07-issues')
-  await page.locator('.wf-issue-close').click()
+  await page.locator('[data-action="workflow-pending-banner"]').click()
   await page.waitForTimeout(300)
   await page.locator('[data-action="workflow-back"]').click()
   await page.locator('.workflow-list').waitFor({ state: 'visible', timeout: 15000 })
@@ -206,10 +207,14 @@ try {
   await shot('09-run-running')
   await page.locator('.wf-run-status-text').filter({ hasText: /Completed|已完成/ }).waitFor({ timeout: 60000 })
   await shot('10-run-completed')
-  await page.locator('[data-action="workflow-structure"]').click()
+  // 概览 = 执行时间轴（RunStructure）；整张图走头部「流程快照」胶囊，返回仍是时间轴。
   await page.locator('.wf-structure').waitFor({ state: 'visible' })
   await shot('11-run-structure')
-  await page.locator('[data-action="workflow-structure"]').click()
+  await page.locator('[data-action="workflow-view-snapshot"]').click()
+  await page.locator('.wf-canvas-header').waitFor({ state: 'visible' })
+  await shot('11b-run-snapshot')
+  await page.locator('[data-action="workflow-back"]').click()
+  await page.locator('.wf-structure').waitFor({ state: 'visible' })
   await page.waitForTimeout(800)
   await shot('12-session-list')
 
@@ -217,7 +222,7 @@ try {
   await openTab()
   await openFlow('发布确认')
   await startRun()
-  await page.locator('.wf-run-status-text').filter({ hasText: /Waiting for your answer|等你回答/ }).waitFor({ timeout: 60000 })
+  await page.locator('.wf-run-status-text').filter({ hasText: /Paused|已暂停/ }).waitFor({ timeout: 60000 })
   const card1 = page.locator('[data-role="workflow-handoff-card"]').first()
   await card1.waitFor({ state: 'visible', timeout: 15000 })
   await shot('13-handoff-pending')
@@ -225,7 +230,7 @@ try {
   await page.locator('.chat-textarea').fill('发布说明里缺少回滚步骤，请补上。')
   await page.locator('.chat-textarea').press('Enter')
   await page.waitForTimeout(1500)
-  await page.locator('.wf-run-status-text').filter({ hasText: /Waiting for your answer|等你回答/ }).waitFor({ timeout: 60000 })
+  await page.locator('.wf-run-status-text').filter({ hasText: /Paused|已暂停/ }).waitFor({ timeout: 60000 })
   await page.waitForFunction(() => document.querySelectorAll('[data-role="workflow-handoff-card"]').length >= 2, null, { timeout: 20000 }).catch(()=>{})
   await shot('14-handoff-round2')
   const card2 = page.locator('[data-role="workflow-handoff-card"]').last()
@@ -237,7 +242,7 @@ try {
   await openTab()
   await openFlow('需求澄清')
   await startRun()
-  await page.locator('.wf-run-status-text').filter({ hasText: /Waiting for your answer|等你回答/ }).waitFor({ timeout: 60000 })
+  await page.locator('.wf-run-status-text').filter({ hasText: /Paused|已暂停/ }).waitFor({ timeout: 60000 })
   const ask = page.locator('.ask-card').first()
   await ask.waitFor({ state: 'visible', timeout: 15000 })
   await ask.locator('.ask-option').first().click()

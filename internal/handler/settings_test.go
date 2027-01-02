@@ -4279,3 +4279,74 @@ func TestMergeWebDAVAutoFlag_LeavesUnrelatedPatchAlone(t *testing.T) {
 	_, has := writePatch["webdav"]
 	assert.False(t, has)
 }
+
+// 待办保留清理的两项配置必须能 PATCH、进 GET 响应、且算热更新（不需要重启）。
+func TestServeConfig_TodoRetentionRoundTrip(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	defer teardown()
+
+	cfg := model.Config{}
+	cfg.Todo.Enabled = true
+	cfg.Todo.RetentionDays = 30
+	model.ConfigInstance = cfg
+
+	body := `{"todo":{"retention_enabled":true,"retention_days":14}}`
+	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeConfig, req)
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	var patchResp map[string]any
+	assert.NoError(t, json.Unmarshal(w.Body.Bytes(), &patchResp))
+	assert.False(t, patchResp["needs_restart"].(bool), "todo retention must be hot-reloadable")
+	assert.Empty(t, patchResp["changed_cold_fields"])
+
+	assert.True(t, model.ConfigInstance.Todo.RetentionEnabled)
+	assert.Equal(t, 14, model.ConfigInstance.Todo.RetentionDays)
+
+	// GET 要把这两项回下来（设置页读 /api/config 回显）。
+	req = httptest.NewRequest(http.MethodGet, "/api/config", http.NoBody)
+	withAuthCookie(req, model.SessionToken)
+	w = callHandler(ServeConfig, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+	var getResp struct {
+		Todo struct {
+			Enabled          bool `json:"enabled"`
+			RetentionEnabled bool `json:"retention_enabled"`
+			RetentionDays    int  `json:"retention_days"`
+		} `json:"todo"`
+	}
+	assert.NoError(t, json.Unmarshal(w.Body.Bytes(), &getResp))
+	assert.True(t, getResp.Todo.Enabled)
+	assert.True(t, getResp.Todo.RetentionEnabled)
+	assert.Equal(t, 14, getResp.Todo.RetentionDays)
+}
+
+// 保留天数超出 1–3650 返回 400。
+func TestServeConfig_TodoRetentionDaysOutOfRange(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	defer teardown()
+	model.ConfigInstance = model.Config{}
+
+	for _, days := range []string{"0", "3651"} {
+		body := `{"todo":{"retention_days":` + days + `}}`
+		req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		withAuthCookie(req, model.SessionToken)
+		w := callHandler(ServeConfig, req)
+		assert.Equal(t, http.StatusBadRequest, w.Code, "retention_days=%s must be rejected", days)
+	}
+
+	// 类型不对必须 400：否则会被原样写盘、下次启动反序列化失败。
+	for _, body := range []string{
+		`{"todo":{"retention_days":"30"}}`,
+		`{"todo":{"retention_enabled":"true"}}`,
+	} {
+		req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		withAuthCookie(req, model.SessionToken)
+		w := callHandler(ServeConfig, req)
+		assert.Equal(t, http.StatusBadRequest, w.Code, body)
+	}
+}

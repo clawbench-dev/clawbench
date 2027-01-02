@@ -19,6 +19,10 @@ type Rule struct {
 	// 子树前缀按路径段边界匹配："/api/tasks/" 不匹配 "/api/tasks"，
 	// 也不匹配 "/api/tasks-extra"。
 	Path string
+	// Suffix 可选：路径还要以它结尾才算命中（如 "/run"）。用来在同一前缀下
+	// 只拦某一个子动作：POST /api/workflows/{id}/run 要确认，同一前缀下的
+	// 改名、自动排版、生成名字不弹。为空表示不限制结尾。
+	Suffix string
 	// Title 是弹窗标题（人话动作名），如「删除任务」。
 	Title string
 	// Describe 可选：从请求里补充对象信息，返回给用户的结果追加在 Detail 后面，
@@ -28,8 +32,9 @@ type Rule struct {
 
 // confirmRules 是需确认动作清单，**唯一事实源**。
 //
-// 三类：删除、发邮件、改配置。新增类别的工具（如 delete_agent、delete_doc）
-// 都必须在这里加一条；只加工具不在这里登记，等于这个动作不弹窗就能执行。
+// 五类：删除、启动会话与运行工作流、发邮件、改配置、扫描内网。新增类别的工具
+// （如 delete_agent、delete_doc）都必须在这里加一条；只加工具不在这里登记，
+// 等于这个动作不弹窗就能执行。
 //
 // 与设计文档 docs/plans/2026-03-xx 的约定一致：建任务、改任务、归档邮件、
 // 切分支这类可逆动作不弹——弹多了人会麻，麻了就闭眼点。
@@ -46,6 +51,15 @@ var confirmRules = []Rule{
 	{Method: http.MethodDelete, Path: "/api/apps/todo-app/api/todos/", Title: "删除待办"},
 	// 待办模块（平台自带插件，不是托管应用）：删除要弹。
 	{Method: http.MethodDelete, Path: "/api/todos/", Title: "删除待办"},
+	// 清空已完成待办：一次删掉多条，同样不可恢复，AI 调用必须确认。
+	{Method: http.MethodPost, Path: "/api/todos/", Suffix: "/clear-done", Title: "清空已完成待办"},
+
+	// —— 启动会话：AI 开一条新会话并立刻跑起来，是替用户发起对话 ——
+	// 新建会话本身（浏览器点「+」）不带 MCP 令牌，确认闸只拦 MCP 工具的调用。
+	{Method: http.MethodPost, Path: "/api/ai/sessions", Title: "启动单聊会话", Describe: describeStartChat},
+	// 运行工作流：只拦 POST /api/workflows/{id}/run；同一前缀下的改名、自动
+	// 排版、生成名字不弹（Suffix 精确到子动作）。
+	{Method: http.MethodPost, Path: "/api/workflows/", Suffix: "/run", Title: "运行工作流", Describe: describeWorkflowRun},
 
 	// —— 发邮件：往外部世界送东西，判断错收不回来 ——
 	{Method: http.MethodPost, Path: "/api/mail/send", Title: "发送邮件"},
@@ -136,11 +150,14 @@ func Match(method, reqPath string) (Rule, bool) {
 		if strings.HasSuffix(rule.Path, "/") {
 			// 子树：必须在前缀下面，且前缀本身不算（"/api/tasks/" ≠ "/api/tasks"）。
 			if strings.HasPrefix(cleaned, rule.Path) && cleaned != rule.Path {
+				if rule.Suffix != "" && !strings.HasSuffix(strings.TrimSuffix(cleaned, "/"), rule.Suffix) {
+					continue
+				}
 				return rule, true
 			}
 			continue
 		}
-		if cleaned == rule.Path {
+		if cleaned == rule.Path && rule.Suffix == "" {
 			return rule, true
 		}
 	}

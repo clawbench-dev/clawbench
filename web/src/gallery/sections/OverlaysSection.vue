@@ -7,8 +7,8 @@
       code="<ModalDialog :open=&quot;open&quot; title=&quot;重命名&quot; size=&quot;narrow&quot; @close=&quot;open = false&quot;>
   <div class=&quot;my-body&quot;>…</div>
   <template #footer>
-    <button class=&quot;fbtn&quot; @click=&quot;open = false&quot;>取消</button>
-    <button class=&quot;fbtn fbtn-primary&quot;>确认</button>
+    <button class=&quot;fbtn fbtn--lg&quot; @click=&quot;open = false&quot;>取消</button>
+    <button class=&quot;fbtn fbtn--lg fbtn-primary&quot;>确认</button>
   </template>
 </ModalDialog>"
     >
@@ -40,7 +40,7 @@
       code="<BottomSheet :open=&quot;open&quot; title=&quot;选择主题&quot; auto @close=&quot;open = false&quot;>
   内容
   <template #footer>
-    <button class=&quot;fbtn fbtn-primary&quot;>完成</button>
+    <button class=&quot;fbtn fbtn--lg fbtn-primary&quot;>完成</button>
   </template>
 </BottomSheet>"
     >
@@ -116,15 +116,17 @@ await dlg.alert('已完成')"
     <DemoCard
       title="ToastNotification / useToast"
       file="web/src/components/common/ToastNotification.vue"
-      desc="顶部结果提示，四种类型（success / error / info / loading）。ToastNotification 在根上挂一次，调用方用 useToast().show/success/error/info。"
+      desc="顶部结果提示，五种类型（success / warning / error / info / loading）。成功/提示/进行中是胶囊，警告/错误是带左竖条的圆角矩形。ToastNotification 在根上挂一次，调用方用 useToast().show/success/warning/error/info。"
       code="const toast = useToast()
 toast.success('已保存')
-toast.error('保存失败', { icon: 'warning' })
+toast.warning('当前连接不稳定，操作可能中断')
+toast.error('保存失败')
 toast.show('正在导出…', { type: 'loading', duration: 0 })"
     >
       <div class="btn-row">
         <button class="fbtn" @click="toast.success('已保存')">success</button>
-        <button class="fbtn" @click="toast.error('保存失败', { icon: 'warning' })">error</button>
+        <button class="fbtn" @click="toast.warning('当前连接不稳定，操作可能中断')">warning</button>
+        <button class="fbtn" @click="toast.error('保存失败')">error</button>
         <button class="fbtn" @click="toast.info('已复制到剪贴板')">info</button>
         <button class="fbtn" @click="toast.show('正在导出…', { type: 'loading', duration: 0 })">loading</button>
       </div>

@@ -350,7 +350,7 @@ describe('useSettingsNavigation', () => {
             // "重启失败：重启失败：…".
             expect(mockToastShow).toHaveBeenCalledWith(
                 'running binary is not accessible',
-                expect.objectContaining({ type: 'error' }),
+                expect.objectContaining({ type: 'warning' }),
             )
         })
 
@@ -363,7 +363,7 @@ describe('useSettingsNavigation', () => {
 
             expect(mockToastShow).toHaveBeenCalledWith(
                 'settings.restartFailed',
-                expect.objectContaining({ type: 'error' }),
+                expect.objectContaining({ type: 'warning' }),
             )
         })
 
@@ -417,7 +417,7 @@ describe('useSettingsNavigation', () => {
             // Should have shown error toast
             expect(mockToastShow).toHaveBeenCalledWith(
                 'settings.restartTimeout',
-                expect.objectContaining({ type: 'error' }),
+                expect.objectContaining({ type: 'warning' }),
             )
 
             expect(restartingOverlay.value).toBe(false)
@@ -475,7 +475,7 @@ describe('useSettingsNavigation', () => {
             expect(reloadMock).not.toHaveBeenCalled()
             expect(mockToastShow).toHaveBeenCalledWith(
                 'settings.restartNotApplied',
-                expect.objectContaining({ type: 'error' }),
+                expect.objectContaining({ type: 'warning' }),
             )
             expect(restartingOverlay.value).toBe(false)
             expect(restarting.value).toBe(false)

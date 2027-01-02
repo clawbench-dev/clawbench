@@ -14,7 +14,7 @@ let autoDismiss = false
 let deadline = 0
 let remaining = 0
 
-export type ToastType = 'success' | 'error' | 'info' | 'loading'
+export type ToastType = 'success' | 'warning' | 'error' | 'info' | 'loading'
 
 /**
  * Semantic icon key. Every toast renders a native (lucide) icon: the key picks
@@ -85,8 +85,10 @@ function arm(ms: number): void {
  * @param opts - Toast options
  * @param opts.icon - Semantic icon key (see ToastIconKey). Omit to use the
  *                    default glyph for the toast type — every toast has an icon.
- * @param opts.type - Toast type: 'success' | 'error' | 'info' | 'loading'
- *                    (default: 'success'). 'loading' renders a spinner in
+ * @param opts.type - Toast type: 'success' | 'warning' | 'error' | 'info' | 'loading'
+ *                    (default: 'success'). 'warning' is for things that need a
+ *                    look but did not fail outright; 'error' is a failed
+ *                    action. 'loading' renders a spinner in
  *                    place of the icon and is meant to be paired with
  *                    duration: 0, so it stays up until the action finishes
  *                    and a real result toast replaces it.
@@ -130,6 +132,7 @@ function resume(): void {
 }
 
 const success = (msg: string, opts: Omit<ToastOptions, 'type'> = {}) => show(msg, { ...opts, type: 'success' })
+const warning = (msg: string, opts: Omit<ToastOptions, 'type'> = {}) => show(msg, { ...opts, type: 'warning' })
 const error = (msg: string, opts: Omit<ToastOptions, 'type'> = {}) => show(msg, { ...opts, type: 'error' })
 const info = (msg: string, opts: Omit<ToastOptions, 'type'> = {}) => show(msg, { ...opts, type: 'info' })
 
@@ -142,6 +145,7 @@ export function useToast() {
         onClick,
         show,
         success,
+        warning,
         error,
         info,
         dismiss,

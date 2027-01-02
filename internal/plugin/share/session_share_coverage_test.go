@@ -310,3 +310,22 @@ func TestSessionShareManage_EmptyProjectPathParamFallsBackToCookie(t *testing.T)
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Equal(t, token, resp.Token)
 }
+
+// 工作流运行会话（主会话）是壳，没有可分享的时间线：明确 409
+// WorkflowRunNotAllowed，不能落到「没有可分享内容」的 400。
+func TestSessionShareManage_WorkflowRunSessionRejected(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, ids := seedShareSession(t, env, "sess-wf-run")
+	_, err := env.DB().Exec(`UPDATE chat_sessions SET session_type = 'workflow' WHERE id = ?`, sessionID)
+	require.NoError(t, err)
+
+	req := newRequest(t, http.MethodPost, "/api/share/session", map[string]any{
+		"sessionId": sessionID, "messageIds": ids,
+	})
+	withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeSessionShareManage, req)
+	assertStatus(t, w, http.StatusConflict)
+	assert.Contains(t, w.Body.String(), "WorkflowRunNotAllowed")
+}

@@ -1063,7 +1063,7 @@ function onControl(msg: ControlMessage): void {
     if (!bridge?.remoteControl) {
       if (!controlUnsupportedWarned) {
         controlUnsupportedWarned = true
-        toast.show(t('liveShare.controlUnsupported'), { type: 'error', icon: 'warning' })
+        toast.show(t('liveShare.controlUnsupported'), { type: 'warning' })
       }
       return
     }
@@ -1078,13 +1078,13 @@ function onControl(msg: ControlMessage): void {
       const res = await inject(payload)
       if (res && typeof res === 'object' && !res.supported && !controlUnsupportedWarned) {
         controlUnsupportedWarned = true
-        toast.show(t('liveShare.controlUnsupported'), { type: 'error', icon: 'warning' })
+        toast.show(t('liveShare.controlUnsupported'), { type: 'warning' })
       }
     })().catch((e) => {
       appLog.w('MeetingStage', 'remote control injection failed', e)
       if (!controlUnsupportedWarned) {
         controlUnsupportedWarned = true
-        toast.show(t('liveShare.controlUnsupported'), { type: 'error', icon: 'warning' })
+        toast.show(t('liveShare.controlUnsupported'), { type: 'warning' })
       }
     })
   }
@@ -1096,7 +1096,7 @@ function grantControl(viewerId: string): void {
   // desktop at all. A viewer's request can still arrive from a stale page whose
   // button was hidden, so the refusal lives here and not only in the UI.
   if (share.captureKind.value !== 'screen') {
-    toast.show(t('liveShare.controlWindowUnsupported'), { type: 'error', icon: 'warning' })
+    toast.show(t('liveShare.controlWindowUnsupported'), { type: 'warning' })
     return
   }
   // One desktop has one pointer, so a second grant REPLACES the first. The
@@ -1259,7 +1259,7 @@ const noteBlocks = computed(() => {
  */
 async function onSelectMic(choice: string): Promise<void> {
   if (!(await share.setMicChoice(choice))) {
-    toast.show(share.error.value || t('liveShare.micSwitchFailed'), { type: 'error', icon: 'warning' })
+    toast.show(share.error.value || t('liveShare.micSwitchFailed'), { type: 'warning' })
     return
   }
   options.micChoice.value = choice
@@ -1293,7 +1293,7 @@ async function onSelectSource(id: string): Promise<void> {
       toast.show(
         share.error.value ||
           (swapping ? t('liveShare.switchSourceFailed') : t('liveShare.shareScreenFailed')),
-        { type: 'error', icon: 'warning' },
+        { type: 'warning' },
       )
     }
   } finally {
@@ -1310,14 +1310,14 @@ async function onSelectCamera(choice: string): Promise<void> {
   }
   // A card must not stay selected for a camera that never started.
   options.cameraChoice.value = previous
-  toast.show(share.error.value || t('meeting.create.cameraUnavailable'), { type: 'error', icon: 'warning' })
+  toast.show(share.error.value || t('meeting.create.cameraUnavailable'), { type: 'warning' })
 }
 
 function onToggleNotes(on: boolean): void {
   options.notes.value = on
   if (on) {
     if (!share.startNotes()) {
-      toast.show(t('meeting.stage.notesUnavailable'), { type: 'error', icon: 'warning' })
+      toast.show(t('meeting.stage.notesUnavailable'), { type: 'warning' })
       options.notes.value = false
     }
     return
@@ -1389,7 +1389,7 @@ const RECORDING_ERROR_KEYS: Record<Exclude<RecordingError, ''>, string> = {
 }
 watch(recorder.error, (err) => {
   if (!err) return
-  toast.show(t(RECORDING_ERROR_KEYS[err]), { type: 'error', icon: 'warning' })
+  toast.show(t(RECORDING_ERROR_KEYS[err]), { type: 'warning' })
 })
 
 /**
@@ -1528,7 +1528,7 @@ async function openScreenWindow(): Promise<void> {
   if (result !== 'opened') {
     // Say so instead of leaving a button that appears to do nothing: the
     // picture stays fullscreen, which is where the host already is.
-    toast.show(t('liveShare.screenWindowFailed'), { type: 'error', icon: 'warning' })
+    toast.show(t('liveShare.screenWindowFailed'), { type: 'warning' })
     openScreenFullscreen()
   }
 }
@@ -1589,7 +1589,7 @@ async function openAnnotate(): Promise<void> {
   const result = await annotateWindow.open({ width: 1200, height: 800 })
   if (result !== 'opened') {
     appLog.w('MeetingStage', 'annotate window unavailable', result)
-    toast.show(t('liveShare.annotateNeedsWindow'), { type: 'error', icon: 'warning' })
+    toast.show(t('liveShare.annotateNeedsWindow'), { type: 'warning' })
     return
   }
   annotating.value = true

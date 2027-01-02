@@ -220,6 +220,15 @@ func validateResumeTarget(execID int64) *resumeTarget {
 			slog.Int64("task_id", task.ID), slog.String("status", task.Status))
 		return nil
 	}
+	// A workflow task has no agent of its own and its execution is resumed by
+	// the workflow plugin (StartRestartResume, keyed on
+	// workflow_runs.restart_interrupted) — resuming it here would fail on the
+	// missing agent and consume the flag. Skip quietly.
+	if task.TargetKind == "workflow" {
+		slog.Info("task restart resume: workflow task is resumed by the workflow plugin",
+			slog.Int64("task_id", task.ID), slog.Int64("execution", execID))
+		return nil
+	}
 	agent := model.GetAgent(task.AgentID)
 	if agent == nil {
 		slog.Info("task restart resume: agent not available",

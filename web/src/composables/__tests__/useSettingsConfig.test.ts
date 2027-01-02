@@ -136,6 +136,11 @@ describe('useSettingsConfig', () => {
     expect(getServerValueWithDefault('port_forward.allowed_ports')).toBe('3000-4000')
   })
 
+  it('serverDefaults mirrors the server default for push_always (false)', async () => {
+    const { getServerValueWithDefault } = useSettingsConfig()
+    expect(getServerValueWithDefault('push_always')).toBe(false)
+  })
+
   it('getServerValueWithDefault falls back to serverDefaults when not present', async () => {
     mockedApiGet.mockResolvedValue({ server: { port: 20000 } })
 

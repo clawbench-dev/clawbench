@@ -183,7 +183,7 @@ export interface AgentRecord {
   /**
    * Per-agent skill checklist: names explicitly ticked (skillAllow) and
    * explicitly unticked (skillUnpicked). Names in neither follow the default
-   * table (ClawBench built-in, app-provided and user-added skills on; scanned
+   * table (built-in, self-improvement, app-provided and user-added skills on; scanned
    * ones off). The agent's own native skills never need an entry.
    */
   skillAllow?: string[]

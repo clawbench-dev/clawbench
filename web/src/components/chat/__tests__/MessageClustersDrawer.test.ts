@@ -164,7 +164,7 @@ describe('MessageClustersDrawer', () => {
     const wrapper = mountDrawer()
     expect(wrapper.find('.mc-empty').exists()).toBe(true)
     expect(wrapper.find('.mc-empty').text()).toContain('No analysis results yet')
-    expect(wrapper.find('.mc-btn.primary').exists()).toBe(true)
+    expect(wrapper.find('.mc-btn.fbtn-primary').exists()).toBe(true)
   })
 
   it('renders computing state with progress bar', () => {
@@ -206,7 +206,7 @@ describe('MessageClustersDrawer', () => {
     // Reanalyze button is in header, icon-only
     expect(wrapper.find('.bs-header-actions .icon-btn').exists()).toBe(true)
     // No reanalyze button in results area
-    expect(wrapper.find('.mc-results-header .mc-btn').exists()).toBe(false)
+    expect(wrapper.find('.mc-results-header .fbtn').exists()).toBe(false)
   })
 
   it('header reanalyze button is hidden when computing', () => {
@@ -240,7 +240,7 @@ describe('MessageClustersDrawer', () => {
 
   it('calls startCompute when "Start Analysis" button is clicked', async () => {
     const wrapper = mountDrawer()
-    await wrapper.find('.mc-btn.primary').trigger('click')
+    await wrapper.find('.mc-btn.fbtn-primary').trigger('click')
     expect(mockStartCompute).toHaveBeenCalledOnce()
   })
 

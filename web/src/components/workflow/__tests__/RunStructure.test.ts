@@ -62,7 +62,7 @@ describe('RunStructure progress', () => {
     expect(wrapper.find('[data-action="workflow-run-resume"]').exists()).toBe(false)
   })
 
-  // 查看快照已搬到面板底部的命令栏（跟会话列表、无人值守一排），时间轴顶部不再有它。
+  // 流程快照入口在头部第一行的胶囊上，时间轴顶部不再有它。
   it('no longer renders a "view snapshot" tool row above the timeline', () => {
     const wrapper = mountStructure('running')
     expect(wrapper.find('[data-action="workflow-view-snapshot"]').exists()).toBe(false)

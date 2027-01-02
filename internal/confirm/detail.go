@@ -18,6 +18,63 @@ import (
 // 卡片撑成一个巨大的文档。它曾是 120（一行预览），那会把 Markdown 截在中间。
 const maxDetailRunes = 8000
 
+// describeStartChat 生成「启动单聊会话」的确认说明：会话名与（若有）指定的专家。
+// 读不到请求体就返回空串，弹窗退回方法+路径。
+func describeStartChat(r *http.Request) string {
+	raw, err := readAndRestoreBody(r)
+	if err != nil || len(raw) == 0 {
+		return ""
+	}
+	var body struct {
+		Title   string `json:"title"`
+		AgentID string `json:"agentId"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return ""
+	}
+	parts := make([]string, 0, 2)
+	if name := strings.TrimSpace(body.Title); name != "" {
+		parts = append(parts, "会话「"+name+"」")
+	} else {
+		parts = append(parts, "新会话")
+	}
+	if id := strings.TrimSpace(body.AgentID); id != "" {
+		label := id
+		if a := model.GetAgent(id); a != nil && a.Name != "" {
+			label = a.Name
+		}
+		parts = append(parts, "专家「"+label+"」")
+	}
+	return strings.Join(parts, " · ")
+}
+
+// workflowNameLookup 由 main 注入：按工作流 id 查显示名。查不到只是描述不够好，
+// 绝不能挡住弹窗（与 taskLookup 同理）。
+var workflowNameLookup func(id string) (string, bool)
+
+// SetWorkflowNameLookup 由 main 在启动时调用，注入工作流名称查询。
+func SetWorkflowNameLookup(fn func(id string) (string, bool)) {
+	if fn != nil {
+		workflowNameLookup = fn
+	}
+}
+
+// describeWorkflowRun 生成「运行工作流」的确认说明：路径 /api/workflows/{id}/run
+// 里的 id 查名字，查不到退回 id。
+func describeWorkflowRun(r *http.Request) string {
+	rest := strings.TrimPrefix(r.URL.Path, "/api/workflows/")
+	id, sub, _ := strings.Cut(rest, "/")
+	if id == "" || sub != "run" {
+		return ""
+	}
+	if workflowNameLookup != nil {
+		if name, ok := workflowNameLookup(id); ok && name != "" {
+			return "工作流「" + name + "」"
+		}
+	}
+	return "工作流 " + id
+}
+
 // taskLookup 由 main 注入为 service.GetTaskByID。用函数变量而不是直接引用
 // service：describe 只是装饰，任何查询失败都必须退化成「任务 #id」，
 // 绝不能把危险动作的拦截变成一次可能 panic 的数据库调用。

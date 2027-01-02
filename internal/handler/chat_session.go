@@ -647,16 +647,9 @@ func ArchiveSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Optional ?project_path= lets a cross-project list (the global session
-	// view) act on a session owned by another project without switching the
-	// workspace cookie. Only an exact match with the session's own project is
-	// accepted, mirroring the chat read/send endpoints.
-	if qp := service.NormalizeProjectPath(r.URL.Query().Get("project_path")); qp != "" {
-		if sp := service.GetSessionProjectPath(sessionID); sp == "" || sp != qp {
-			writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
-			return
-		}
-		projectPath = qp
+	projectPath, ok = resolveArchiveProjectPath(w, r, sessionID, projectPath)
+	if !ok {
+		return
 	}
 
 	// A workflow run session can be archived like any other conversation: the
@@ -697,18 +690,7 @@ func ArchiveSession(w http.ResponseWriter, r *http.Request) {
 	// the row to decide whether it affects their open session.
 	removedProject := service.GetSessionProjectPath(sessionID)
 
-	// Empty sessions have nothing worth preserving for RAG — hard-delete instead.
-	// Use GetFinalizedMessageCount to exclude streaming placeholder rows,
-	// so a session with only a streaming row (e.g. interrupted mid-generation)
-	// is still considered empty.
-	msgCount, err := service.GetFinalizedMessageCount(sessionID)
-	if err != nil {
-		// Count failure must NOT fall through to the hard-delete branch — the
-		// session may have real content and an error returning 0 must never
-		// destroy it. Fall back to a regular archive (soft delete).
-		slog.Error("archiving session: GetFinalizedMessageCount failed, falling back to soft archive", "session_id", sessionID, "err", err)
-	} else if msgCount == 0 {
-		archiveEmptySessionHardDelete(w, r, projectPath, sessionID, agentID)
+	if archiveEmptyIfNeeded(w, r, projectPath, sessionID, agentID) {
 		return
 	}
 
@@ -736,6 +718,50 @@ func ArchiveSession(w http.ResponseWriter, r *http.Request) {
 
 	sessionCount, _ := service.GetSessionCount(projectPath)
 	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "destroyed": false, "sessionCount": sessionCount, "replacementSessionId": replacement})
+}
+
+// resolveArchiveProjectPath 处理 DELETE 的可选 ?project_path=：跨项目列表（全局会话
+// 视图）要在不切换工作区 cookie 的情况下操作别的项目的会话。只接受与会话自己
+// 所属项目完全一致的取值，与聊天的读/发接口同一条规则。
+func resolveArchiveProjectPath(w http.ResponseWriter, r *http.Request, sessionID, projectPath string) (string, bool) {
+	qp := service.NormalizeProjectPath(r.URL.Query().Get("project_path"))
+	if qp == "" {
+		return projectPath, true
+	}
+	if sp := service.GetSessionProjectPath(sessionID); sp == "" || sp != qp {
+		writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+		return "", false
+	}
+	return qp, true
+}
+
+// archiveEmptyIfNeeded 处理「空会话直接硬删」这一支，返回 true 表示已经写过响应。
+//
+// Empty sessions have nothing worth preserving for RAG — hard-delete instead.
+// Use GetFinalizedMessageCount to exclude streaming placeholder rows,
+// so a session with only a streaming row (e.g. interrupted mid-generation)
+// is still considered empty.
+//
+// 工作流运行会话（主会话）是壳：它自己恒为 0 条聊天记录（对话都在节点会话
+// 里），但它背后关联着一整次运行与所有节点会话，绝不能被当成「空会话」硬删
+// ——那样会把 task_executions 与运行脱钩。对它永远走软归档。
+func archiveEmptyIfNeeded(w http.ResponseWriter, r *http.Request, projectPath, sessionID, agentID string) bool {
+	if service.IsWorkflowRunSession(sessionID) {
+		return false
+	}
+	msgCount, err := service.GetFinalizedMessageCount(sessionID)
+	if err != nil {
+		// Count failure must NOT fall through to the hard-delete branch — the
+		// session may have real content and an error returning 0 must never
+		// destroy it. Fall back to a regular archive (soft delete).
+		slog.Error("archiving session: GetFinalizedMessageCount failed, falling back to soft archive", "session_id", sessionID, "err", err)
+		return false
+	}
+	if msgCount != 0 {
+		return false
+	}
+	archiveEmptySessionHardDelete(w, r, projectPath, sessionID, agentID)
+	return true
 }
 
 // archiveEmptySessionHardDelete destroys an archived session that has no

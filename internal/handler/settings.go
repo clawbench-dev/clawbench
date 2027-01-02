@@ -241,6 +241,7 @@ var hotReloadFields = map[string]bool{
 	"webhook.timeout_seconds": true,
 	"webhook.retry_count":     true,
 	"push_mode":               true,
+	"push_always":             true,
 	"forge.enabled":           true,
 	"forge.insecure_tls":      true,
 	"forge.notify.opened":     true,
@@ -266,6 +267,9 @@ var hotReloadFields = map[string]bool{
 	"tasks.notify_on_success": true,
 	"tasks.notify_on_failure": true,
 	"tasks.timezone":          true,
+	// 待办：自动清理已完成待办是 worker 每轮重读配置，改完立即生效。
+	"todo.retention_enabled":  true,
+	"todo.retention_days":     true,
 	"share.enabled":           true,
 	"share.allow_files":       true,
 	"share.allow_sessions":    true,
@@ -434,6 +438,7 @@ type configResponse struct {
 	WeChat                configWeChat         `json:"wechat"`
 	Webhook               configWebhook        `json:"webhook"`
 	PushMode              string               `json:"push_mode"`
+	PushAlways            bool                 `json:"push_always"`
 	FileSearch            configFileSearch     `json:"file_search"`
 	TLS                   configTLS            `json:"tls"`
 	Fonts                 configFonts          `json:"fonts"`
@@ -442,6 +447,7 @@ type configResponse struct {
 	Forge                 configForge          `json:"forge"`
 	Mail                  configMail           `json:"mail"`
 	Tasks                 configTasks          `json:"tasks"`
+	Todo                  configTodo           `json:"todo"`
 	Share                 configShare          `json:"share"`
 	KB                    configKB             `json:"kb"`
 	WebDAV                configWebDAV         `json:"webdav"`
@@ -1001,6 +1007,13 @@ type configShare struct {
 	ShowProjectName bool `json:"show_project_name"`
 }
 
+// configTodo exposes the todo module's retention rule.
+type configTodo struct {
+	Enabled          bool `json:"enabled"`
+	RetentionEnabled bool `json:"retention_enabled"`
+	RetentionDays    int  `json:"retention_days"`
+}
+
 // configKB exposes the knowledge-base tuning that the settings page edits.
 // Runtime status (indexing progress, counts) lives on /api/kb/*, not here.
 type configKB struct {
@@ -1515,6 +1528,7 @@ var PatchableConfigPaths = map[string]bool{
 	"webhook.timeout_seconds":                true,
 	"webhook.retry_count":                    true,
 	"push_mode":                              true,
+	"push_always":                            true,
 	// Master switches for scheduled tasks and public share links. Both are
 	// destructive when set to false (cancel runs / revoke links) — see the
 	// PATCH description in the OpenAPI spec.
@@ -1931,7 +1945,8 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			TimeoutSeconds: cfg.Webhook.TimeoutSeconds,
 			RetryCount:     cfg.Webhook.RetryCount,
 		},
-		PushMode: cfg.PushMode,
+		PushMode:   cfg.PushMode,
+		PushAlways: cfg.PushAlways,
 		FileSearch: configFileSearch{
 			DisplayLimit: cfg.FileSearch.DisplayLimit,
 		},
@@ -1967,6 +1982,11 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			NotifyOnSuccess:  cfg.Tasks.NotifyOnSuccess,
 			NotifyOnFailure:  cfg.Tasks.NotifyOnFailure,
 			Timezone:         cfg.Tasks.Timezone,
+		},
+		Todo: configTodo{
+			Enabled:          cfg.Todo.Enabled,
+			RetentionEnabled: cfg.Todo.RetentionEnabled,
+			RetentionDays:    cfg.Todo.RetentionDays,
 		},
 		Share: configShare{
 			Enabled:         cfg.Share.Enabled,
@@ -3536,6 +3556,16 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 		}
 	}
 
+	// push_always must be a real boolean: a string "true" would pass the
+	// whitelist, miss the type assertion in applyConfigPatch, get written to
+	// config.yaml as-is, and then fail to unmarshal into the bool field on the
+	// next start.
+	if raw, present := patch["push_always"]; present {
+		if _, ok := raw.(bool); !ok {
+			return fmt.Errorf("push_always must be a boolean")
+		}
+	}
+
 	// Validate push_mode value
 	if v, ok := patch["push_mode"].(string); ok {
 		if v != "native" && v != "dingtalk" && v != "feishu" && v != "wechat" && v != "webhook" && v != "disabled" {
@@ -3642,6 +3672,10 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 		// WeChat has no Enabled flag either: its gate is PushMode == "wechat"
 		// && BotToken != "" (see model.WeChatConfig). DingTalk and Feishu lost
 		// their Enabled fields too — PushMode is the single source of truth.
+	}
+
+	if v, ok := patch["push_always"].(bool); ok {
+		cfg.PushAlways = v
 	}
 
 	if tlsMap, ok := patch["tls"].(map[string]any); ok {

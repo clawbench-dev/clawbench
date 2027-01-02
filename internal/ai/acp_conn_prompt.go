@@ -135,14 +135,23 @@ func (c *ACPConn) Prompt(ctx context.Context, prompt []acp.ContentBlock, streamC
 	// Create a derived context that can be cancelled when the process dies,
 	// so conn.Prompt doesn't hang indefinitely if the agent is killed.
 	promptCtx, promptCancel := context.WithCancel(ctx)
+	chain := newPromptChain(promptCtx, func(ctx context.Context, blocks []acp.ContentBlock) (acp.PromptResponse, error) {
+		return conn.Prompt(ctx, acp.PromptRequest{SessionId: acp.SessionId(acpSID), Prompt: blocks})
+	})
+	// Start the first leg BEFORE the chain is visible on the connection, so a
+	// concurrent SteerPrompt always finds a running prompt to chain onto.
+	firstLeg := chain.start(prompt)
 	c.mu.Lock()
 	c.promptCancel = promptCancel
+	c.promptChain = chain
 	c.mu.Unlock()
 	defer func() {
 		c.mu.Lock()
 		c.promptCancel = nil
+		c.promptChain = nil
 		c.mu.Unlock()
 		promptCancel()
+		chain.wait()
 	}()
 
 	// No-progress watchdog: conn.Prompt has no hard timeout (the agent process
@@ -159,10 +168,13 @@ func (c *ACPConn) Prompt(ctx context.Context, prompt []acp.ContentBlock, streamC
 
 	promptStart := time.Now()
 	slog.Info("acp conn: conn.Prompt starting", "clawbench_sid", c.clawbenchSID, "acp_sid", acpSID)
-	resp, err := conn.Prompt(promptCtx, acp.PromptRequest{
-		SessionId: acp.SessionId(acpSID),
-		Prompt:    prompt,
+	// A mid-turn message can take the turn over from this prompt, so the response
+	// that ends the turn is the last one of the chain, not necessarily the first.
+	var handedOver *acp.Usage
+	resp, err := chain.finish(firstLeg, func(superseded acp.PromptResponse) {
+		handedOver = c.noteHandedOverPrompt(handedOver, superseded)
 	})
+	c.applyHandedOverUsage(handedOver, &resp, err)
 	slog.Info("acp conn: conn.Prompt done", "clawbench_sid", c.clawbenchSID, "acp_sid", acpSID, "elapsed", time.Since(promptStart), "error", err)
 
 	if err != nil {

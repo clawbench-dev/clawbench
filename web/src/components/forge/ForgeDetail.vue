@@ -312,7 +312,7 @@ async function onRefresh() {
   }
   const ok = await detail.refresh()
   if (!ok) {
-    toast.show(t('forge.detail.refreshFailed'), { type: 'error', icon: 'warning' })
+    toast.show(t('forge.detail.refreshFailed'), { type: 'warning' })
     return
   }
   // An expanded CI section is its own cached request; keep it in step.
@@ -377,7 +377,7 @@ async function requestTranslation(text: string, lang: string, refresh = false): 
 function translateFailed(err: unknown): void {
   appLog.w(TAG, 'translate failed', err)
   const message = err instanceof Error && err.message ? err.message : t('forge.detail.translateFailed')
-  toast.show(message, { type: 'error', icon: 'warning' })
+  toast.show(message, { type: 'warning' })
 }
 
 /** The header's translate button: one click, straight to the interface

@@ -94,6 +94,45 @@ public class MainActivityNotificationTest {
     }
 
     @Test
+    public void handleNotificationIntent_withWorkflowNodeExtra_passesNodeToWebShell() throws Exception {
+        Intent mockIntent = mock(Intent.class);
+        when(mockIntent.getStringExtra("session_id")).thenReturn("run-1");
+        when(mockIntent.getStringExtra("project_path")).thenReturn(null);
+        when(mockIntent.getStringExtra("workflow_node")).thenReturn(
+                "{\"runSessionId\":\"run-1\",\"nodeId\":\"n_1\",\"nodeName\":\"review\",\"execId\":\"e9\",\"sessionId\":\"ns-1\"}");
+
+        android.webkit.WebView mockWebView = mock(android.webkit.WebView.class);
+        setField(activity, "webView", mockWebView);
+
+        invokeMethod(activity, "handleNotificationIntent", Intent.class, mockIntent);
+
+        org.mockito.ArgumentCaptor<String> js = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(mockWebView).evaluateJavascript(js.capture(), org.mockito.ArgumentMatchers.any());
+        assertTrue(js.getValue().contains("clawbench-open-session"));
+        assertTrue(js.getValue().contains("\"workflowNode\""));
+        assertTrue(js.getValue().contains("\"nodeId\":\"n_1\""));
+        verify(mockIntent).removeExtra("workflow_node");
+    }
+
+    @Test
+    public void handleNotificationIntent_withMalformedWorkflowNodeExtra_stillOpensSession() throws Exception {
+        Intent mockIntent = mock(Intent.class);
+        when(mockIntent.getStringExtra("session_id")).thenReturn("run-2");
+        when(mockIntent.getStringExtra("project_path")).thenReturn(null);
+        when(mockIntent.getStringExtra("workflow_node")).thenReturn("not-json");
+
+        android.webkit.WebView mockWebView = mock(android.webkit.WebView.class);
+        setField(activity, "webView", mockWebView);
+
+        invokeMethod(activity, "handleNotificationIntent", Intent.class, mockIntent);
+
+        org.mockito.ArgumentCaptor<String> js = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(mockWebView).evaluateJavascript(js.capture(), org.mockito.ArgumentMatchers.any());
+        assertTrue(js.getValue().contains("clawbench-open-session"));
+        assertFalse(js.getValue().contains("workflowNode"));
+    }
+
+    @Test
     public void handleNotificationIntent_nullIntent_returnsEarly() throws Exception {
         // Should not throw
         invokeMethod(activity, "handleNotificationIntent", Intent.class, (Intent) null);

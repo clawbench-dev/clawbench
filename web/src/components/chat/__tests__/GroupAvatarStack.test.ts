@@ -73,7 +73,7 @@ describe('GroupAvatarStack', () => {
     expect(more.classes()).not.toContain('avatar-disc')
   })
 
-  it('marks the host disc so it gets the accent ring', () => {
+  it('marks the host disc so it leads the stack', () => {
     const w = mountStack([
       { id: 'm1', name: 'Host', backend: 'codebuddy', agentId: 'a1', isHost: true },
       { id: 'm2', name: 'A', backend: 'claude', agentId: 'a2', isHost: false },

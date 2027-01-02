@@ -19,6 +19,9 @@ func TestMatch(t *testing.T) {
 		{http.MethodDelete, "/api/tasks", false, ""},         // 列表/创建不是删除
 		{http.MethodDelete, "/api/tasks-extra/1", false, ""}, // 段边界
 		{http.MethodDelete, "/api/todos/5", true, "删除待办"},
+		{http.MethodPost, "/api/todos/clear-done", true, "清空已完成待办"},
+		{http.MethodPost, "/api/todos/5", false, ""},
+		{http.MethodPost, "/api/todos", false, ""},
 		{http.MethodDelete, "/api/todos", false, ""},
 		{http.MethodDelete, "/api/todos-extra/5", false, ""},
 		{http.MethodPatch, "/api/todos/5", false, ""},                       // 改/勾完成可逆，不弹
@@ -91,5 +94,33 @@ func TestRulesHaveTitle(t *testing.T) {
 		if r.Method != "*" {
 			require.Contains(t, []string{http.MethodDelete, http.MethodPatch, http.MethodPost, http.MethodPut}, r.Method)
 		}
+	}
+}
+
+// 启动会话与运行工作流都要确认；工作流的运行只按 /run 结尾精确拦，
+// 同一前缀下的改名、自动排版、生成名字不弹。
+func TestMatchStartSessionAndWorkflowRun(t *testing.T) {
+	cases := []struct {
+		method, path string
+		want         bool
+		title        string
+	}{
+		{http.MethodPost, "/api/ai/sessions", true, "启动单聊会话"},
+		{http.MethodGet, "/api/ai/sessions", false, ""},
+		{http.MethodPost, "/api/workflows/wf1/run", true, "运行工作流"},
+		{http.MethodPost, "/api/workflows/wf1/run/", true, "运行工作流"},
+		{http.MethodPost, "/api/workflows/wf1/generate-name", false, ""},
+		{http.MethodPost, "/api/workflows/wf1/layout", false, ""},
+		{http.MethodPost, "/api/workflows", false, ""},
+		{http.MethodGet, "/api/workflows/wf1/run", false, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			rule, ok := Match(tc.method, tc.path)
+			require.Equal(t, tc.want, ok)
+			if tc.want {
+				require.Equal(t, tc.title, rule.Title)
+			}
+		})
 	}
 }

@@ -166,13 +166,14 @@
    footer and reads as an unrelated second control. `scrollbar-width: none`
    covers Chromium/Firefox; the ::-webkit- rule covers WebKit, where the
    standard property is unsupported. Keep this selector list in sync with the
-   bars — footerScroll.test.ts guards it. */
+   bars — footerScroll.test.ts guards it, and utils/footerBarScroll.ts wires
+   drag / wheel / fade for exactly the same classes. */
 .modal-footer,
 .bs-footer,
 .meeting-footer,
 .detail-actions,
 .form-footer,
-.settings-page__footer,
+.settings-page__footer-panel,
 .dlg-actions,
 .kcd-footer,
 .ad-footer-actions,
@@ -180,16 +181,20 @@
 .detail-footer-row,
 .queued-bar-footer,
 .proxy-footer,
+.chat-readonly-footer,
+.si-footer,
+.market-detail__footer,
+.mail-compose__actions,
+.create-agent-wizard__actions,
 .wf-run-footer {
   scrollbar-width: none;
 }
-
 .modal-footer::-webkit-scrollbar,
 .bs-footer::-webkit-scrollbar,
 .meeting-footer::-webkit-scrollbar,
 .detail-actions::-webkit-scrollbar,
 .form-footer::-webkit-scrollbar,
-.settings-page__footer::-webkit-scrollbar,
+.settings-page__footer-panel::-webkit-scrollbar,
 .dlg-actions::-webkit-scrollbar,
 .kcd-footer::-webkit-scrollbar,
 .ad-footer-actions::-webkit-scrollbar,
@@ -197,6 +202,62 @@
 .detail-footer-row::-webkit-scrollbar,
 .queued-bar-footer::-webkit-scrollbar,
 .proxy-footer::-webkit-scrollbar,
+.chat-readonly-footer::-webkit-scrollbar,
+.si-footer::-webkit-scrollbar,
+.market-detail__footer::-webkit-scrollbar,
+.mail-compose__actions::-webkit-scrollbar,
+.create-agent-wizard__actions::-webkit-scrollbar,
 .wf-run-footer::-webkit-scrollbar {
   display: none;
+}
+
+/* Drag affordance + edge fade, stamped from the measured geometry by
+   utils/footerBarScroll.ts (`data-footer-scroll` / `data-footer-fade`). A bar
+   whose actions fit carries neither attribute, so it never shows a fade or a
+   grab cursor. The fade is a MASK, not a painted gradient: bars sit on
+   translucent surfaces (wallpaper), where a painted gradient would show a
+   second colour. Same treatment as ActionBar's scroll mode. */
+[data-footer-scroll='1'] {
+  cursor: grab;
+}
+[data-footer-scroll='1'].is-dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+
+[data-footer-fade='left'] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 calc(20 * var(--dp)));
+  mask-image: linear-gradient(to right, transparent 0, #000 calc(20 * var(--dp)));
+}
+[data-footer-fade='right'] {
+  -webkit-mask-image: linear-gradient(to left, transparent 0, #000 calc(20 * var(--dp)));
+  mask-image: linear-gradient(to left, transparent 0, #000 calc(20 * var(--dp)));
+}
+[data-footer-fade='both'] {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 calc(20 * var(--dp)),
+    #000 calc(100% - 20 * var(--dp)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 calc(20 * var(--dp)),
+    #000 calc(100% - 20 * var(--dp)),
+    transparent 100%
+  );
+}
+
+/* The settings page footer slot scrolls, so the panel rows teleported into it
+   must stay at their natural width: their own (scoped) rules keep
+   `flex-wrap: wrap` for the inline case (a drawer with no footer slot), but
+   inside the slot that would shrink them and wrap onto several lines. Pinning
+   the row to its max-content width keeps every pill on one line and lets the
+   slot scroll. `[class]` lifts the specificity above the scoped rule
+   (`.cls[data-v-x]`, 0,2,0), which would otherwise win. */
+.settings-page__footer .settings-page__footer-panel > *[class] {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
 }

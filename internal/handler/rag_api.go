@@ -324,14 +324,11 @@ func ServeRAGSessionExport(w http.ResponseWriter, r *http.Request) { //nolint:go
 		return
 	}
 
-	messages, err := service.GetMessagesBySessionID(sessionID)
+	messages, err := loadExportMessages(projectPath, sessionID)
 	if err != nil {
 		writeLocalizedError(w, r, model.Internal(fmt.Errorf("load session messages: %w", err)))
 		return
 	}
-	// 存入的卡片块不带结果（card_settlements 才是权威），不回填的话导出的每张
-	// 卡都写着「等待中」、答案全丢：与聊天历史接口走同一条回填。
-	messages = cardsettle.AnnotateCardStates(sessionID, messages)
 	ids := make([]int64, 0, len(messages))
 	for i := range messages {
 		ids = append(ids, messages[i].ID)
@@ -398,6 +395,38 @@ func ServeRAGSessionExport(w http.ResponseWriter, r *http.Request) { //nolint:go
 		"message_count": len(messages),
 		"byte_size":     len(text),
 	})
+}
+
+// loadExportMessages 读出一条会话导出的全部消息并回填卡片结算状态。
+//
+// 工作流运行会话（主会话）是壳：它自己没有聊天记录，正文都在各节点会话里。
+// 导出主会话时按时间把各节点会话的消息合起来（与运行时间轴同一份聚合），
+// 否则导出的就是一个空壳。用户填的初始输入只存在 workflow_runs.input，也
+// 补成一条用户消息放在最前（与「继续对话」续接出来的时间线一致）。
+func loadExportMessages(projectPath, sessionID string) ([]model.ChatMessage, error) {
+	aggregateRun := service.IsWorkflowRunSessionWithHistory(sessionID)
+	var messages []model.ChatMessage
+	var err error
+	if aggregateRun {
+		messages, _, err = service.GetWorkflowRunHistoryPaged(projectPath, sessionID, 0, 0)
+		if err == nil {
+			if input := service.WorkflowRunInput(sessionID); input != "" {
+				messages = append([]model.ChatMessage{{Role: "user", Content: input, SessionID: sessionID}}, messages...)
+			}
+		}
+	} else {
+		messages, err = service.GetMessagesBySessionID(sessionID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	// 存入的卡片块不带结果（card_settlements 才是权威），不回填的话导出的每张
+	// 卡都写着「等待中」、答案全丢：与聊天历史接口走同一条回填。
+	// 聚合视图里每条消息来自不同会话，结算状态要按它自己那条会话查。
+	if aggregateRun {
+		return cardsettle.AnnotateCardStatesBySession(sessionID, messages), nil
+	}
+	return cardsettle.AnnotateCardStates(sessionID, messages), nil
 }
 
 // sessionExportKeep 是 exports 目录里保留的文件数。同一个会话重复导出会覆盖

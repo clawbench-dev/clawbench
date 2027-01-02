@@ -89,6 +89,9 @@ func startReminderWorker() {
 				return
 			case <-t.C:
 				checkDueTodos()
+				// 已完成待办的自动清理：节流在函数内部（最多 6 小时一次），
+				// 每轮重读配置，改开关立即生效。
+				_, _ = MaybeCleanupDoneTodos()
 			}
 		}
 	}()

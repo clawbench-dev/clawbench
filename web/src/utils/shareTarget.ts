@@ -1,4 +1,5 @@
 import { appLog } from '@/utils/appLog'
+import type { ToastType } from '@/composables/useToast'
 
 const TAG = 'ShareTarget'
 
@@ -156,8 +157,9 @@ function stripShareTargetParam(): void {
 
 /** Toast variant the caller feeds straight into `toast.show`. */
 export interface ShareTargetToastVariant {
-  icon: 'attach' | 'warning'
-  type: 'success' | 'info' | 'error'
+  /** Omitted for warning: the type's own default glyph is used. */
+  icon?: 'attach'
+  type: ToastType
   duration: number
 }
 
@@ -191,7 +193,7 @@ export function stageShareTargetResult(
           : result.failure === 'no_project'
             ? 'chat.attach.shareTargetNoProject'
             : 'chat.attach.shareTargetEmpty'
-    return { toastKey, toastParams: {}, variant: { icon: 'warning', type: 'error', duration: 3000 } }
+    return { toastKey, toastParams: {}, variant: { type: 'warning', duration: 3000 } }
   }
 
   const added = result.paths.filter((p) => attach(p)).length
@@ -202,7 +204,7 @@ export function stageShareTargetResult(
       return {
         toastKey: 'chat.attach.shareTargetPartial',
         toastParams: { n: 0, failed: result.failed },
-        variant: { icon: 'warning', type: 'error', duration: 3000 },
+        variant: { type: 'warning', duration: 3000 },
       }
     }
     // Already attached (e.g. the same file shared twice in a row).
@@ -218,7 +220,7 @@ export function stageShareTargetResult(
     return {
       toastKey: 'chat.attach.shareTargetPartial',
       toastParams: { n: added, failed: result.failed },
-      variant: { icon: 'warning', type: 'error', duration: 3000 },
+      variant: { type: 'warning', duration: 3000 },
     }
   }
   return {

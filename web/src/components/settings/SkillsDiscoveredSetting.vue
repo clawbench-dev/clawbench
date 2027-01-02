@@ -33,17 +33,14 @@
       <CapabilityChips v-model="filter" :chips="chips" />
     </div>
 
-    <!-- The skills market, next to the listing it fills: browse / install and
-         the market sources, without leaving the page that shows what is
-         installed. Source configuration stays in its own card below. -->
-    <div class="skills-discovered__market">
-      <MarketSection
-        ref="market"
-        kind="skills"
-        :installed-names="installedNames"
-        @installed="onMarketInstalled"
-      />
-    </div>
+    <!-- The skills market's actions live in the settings footer (Teleport);
+         this wrapper only holds the sheet and its bookkeeping. -->
+    <MarketSection
+      ref="market"
+      kind="skills"
+      :installed-names="installedNames"
+      @installed="onMarketInstalled"
+    />
 
     <div class="skills-discovered__list settings-scroll-list">
       <div v-if="!skills.length" class="skills-discovered__empty">
@@ -65,13 +62,6 @@
                (icon + name, one chip each); every other source keeps its text
                label here. -->
           <span v-if="!s.backends?.length" class="skills-item-source">{{ sourceLabel(s) }}</span>
-          <!-- 自我提升托管的技能：归属必须看得见，否则用户分不清哪些是自己写的、
-               哪些是夜间整理改过的（设计 7.5）。列表项点击不展开详情，改动历史
-               留在「自我提升」页签的历史里。 -->
-          <span v-if="isManaged(s)" class="skills-item-managed" :title="t('settings.items.skillsSelfImproveManagedDesc')">
-            <Sparkles :size="11" />
-            {{ t('settings.items.skillsSelfImproveManaged') }}
-          </span>
           <!-- The spec requires the frontmatter name to match the directory name;
                an agent resolves a skill by directory, so a mismatch means this
                skill cannot be offered as a slash command. -->
@@ -99,6 +89,21 @@
           >
             {{ t('settings.items.skillsShadowed') }}
           </span>
+          <!-- Delete: only for copies that live on this machine and are not
+               recreated by a sync (market installs, user directories). Icon
+               only — the row already carries the name, source and path. -->
+          <button
+            v-if="s.deletable"
+            type="button"
+            class="icon-btn icon-btn--danger skills-item-delete"
+            :disabled="deletingPath !== null"
+            :title="t('settings.items.skillsDelete')"
+            :aria-label="t('settings.items.skillsDelete')"
+            data-skill-delete
+            @click="removeSkill(s)"
+          >
+            <Trash2 :size="14" />
+          </button>
         </div>
         <!-- One chip per backend, wrapping when the line runs out of width. No
              "agent"/"backend" prefix: the icon already says which tool it is. -->
@@ -152,19 +157,66 @@
         </li>
       </ul>
     </div>
+
+    <!-- 本地目录与 Git 仓库的维护收进各自独立的抽屉，入口放在设置页常驻底栏
+         （与「从市场添加」「检查更新」同一条栏）。 -->
+    <Teleport :to="panelFooterTarget || 'body'" :disabled="!panelFooterTarget">
+      <div class="skills-discovered__actions">
+        <button
+          type="button"
+          class="fbtn fbtn--lg"
+          data-skills-dirs-open
+          @click="dirsDrawer.open()"
+        >
+          <FolderOpen :size="14" />
+          {{ t('settings.items.skillsDirsAdd') }}
+        </button>
+        <button
+          type="button"
+          class="fbtn fbtn--lg"
+          data-skills-repos-open
+          @click="reposDrawer.open()"
+        >
+          <GitBranch :size="14" />
+          {{ t('settings.items.skillsReposAdd') }}
+        </button>
+      </div>
+    </Teleport>
+
+    <BottomSheet :open="dirsDrawer.effectiveOpen.value" auto @close="dirsDrawer.close()">
+      <template #header>
+        <FolderOpen :size="16" class="bs-header-icon" />
+        <span class="bs-header-title">{{ t('settings.items.skillsDirs') }}</span>
+      </template>
+      <SkillsDirsSetting />
+    </BottomSheet>
+
+    <BottomSheet :open="reposDrawer.effectiveOpen.value" auto @close="reposDrawer.close()">
+      <template #header>
+        <GitBranch :size="16" class="bs-header-icon" />
+        <span class="bs-header-title">{{ t('settings.items.skillsRepos') }}</span>
+      </template>
+      <SkillsReposSetting />
+    </BottomSheet>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertTriangle, ChevronRight, CircleArrowUp, FolderOpen, LoaderCircle, RefreshCw, Sparkles } from 'lucide-vue-next'
+import { AlertTriangle, ChevronRight, CircleArrowUp, FolderOpen, GitBranch, LoaderCircle, RefreshCw, Trash2 } from 'lucide-vue-next'
 import SearchInput from '@/components/common/SearchInput.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import MarketSection from '@/components/settings/MarketSection.vue'
 import CapabilityChips from '@/components/settings/CapabilityChips.vue'
+import BottomSheet from '@/components/common/BottomSheet.vue'
+import SkillsDirsSetting from '@/components/settings/SkillsDirsSetting.vue'
+import SkillsReposSetting from '@/components/settings/SkillsReposSetting.vue'
+import { useTabDrawer } from '@/composables/useTabDrawer'
+import { useSettingsPanelFooter } from '@/composables/useSettingsPanelFooter'
 import { updateMarketItem } from '@/composables/useMarkets'
 import { useToast } from '@/composables/useToast'
+import { useDialog } from '@/composables/useDialog'
 import { useCapabilityFilter, type CapabilityKind } from '@/composables/useCapabilityFilter'
 import { appLog } from '@/utils/appLog'
 import '@/assets/modal-footer-btn.css'
@@ -172,6 +224,7 @@ import {
   useSkillsState,
   loadSkills,
   rescanSkills,
+  deleteSkill,
   skillSourceLabel,
   type SkillRow,
 } from '@/composables/useSkillsState'
@@ -188,8 +241,14 @@ const { skills, skipped, rescanning } = useSkillsState()
 // bar / sheet / update bookkeeping lives in MarketSection; what stays here is
 // how a row acts on an available update (toast, no confirm dialog).
 const market = ref<InstanceType<typeof MarketSection> | null>(null)
+const { target: panelFooterTarget } = useSettingsPanelFooter()
+// 抽屉跟设置页签绑定：切走即关，切回来不自动弹（与其它设置抽屉一致）。
+const dirsDrawer = useTabDrawer('settings', { autoRestore: false })
+const reposDrawer = useTabDrawer('settings', { autoRestore: false })
 const updatingName = ref<string | null>(null)
+const deletingPath = ref<string | null>(null)
 const toast = useToast()
+const dialog = useDialog()
 
 const installedNames = computed(() => skills.value.map((s) => s.name))
 
@@ -228,6 +287,32 @@ async function updateSkill(name: string) {
 
 const showSkipped = ref(false)
 
+/**
+ * Delete one skill from disk. Confirms first (the directory goes for good,
+ * nothing is recoverable), then lets the server remove it and reload the list.
+ * A refusal (read-only source, path gone) is shown verbatim: the server says
+ * which.
+ */
+async function removeSkill(s: SkillRow) {
+  if (deletingPath.value !== null) return
+  const ok = await dialog.confirm(t('settings.items.skillsDeleteConfirm', { name: s.name, path: s.path }), {
+    title: t('settings.items.skillsDelete'),
+    confirmText: t('settings.items.skillsDelete'),
+    dangerous: true,
+  })
+  if (!ok) return
+  deletingPath.value = s.path
+  try {
+    await deleteSkill(s.path)
+    toast.show(t('settings.items.skillsDeleted', { name: s.name }), { icon: 'success', type: 'success' })
+  } catch (err) {
+    toast.show(err instanceof Error ? err.message : String(err), { type: 'error', duration: 6000 })
+    appLog.w('SkillsDiscoveredSetting', 'skill delete failed', err)
+  } finally {
+    deletingPath.value = null
+  }
+}
+
 // Stable codes from the server, localized here so the wire format never
 // depends on the server's language. An unknown code falls back to itself.
 function skippedReason(code: string): string {
@@ -238,12 +323,12 @@ function skippedReason(code: string): string {
 
 /**
  * Source bucket for one row — the same vocabulary the per-agent drawer filters
- * by, so "ClawBench built-in" means the same thing on both pages (it covers the
- * self-improvement-managed skills and the shipped ones, matching the source
- * label).
+ * by. 「系统内置」(shipped, embedded in the binary) and 「自我提升」(managed by
+ * the self-improvement loop) are two separate buckets: the former is read-only,
+ * the latter is rewritten by the loop.
  */
 function kindOf(s: SkillRow): string {
-  if (s.source_kind === 'user' && s.source_label === 'self-improve') return 'builtin'
+  if (s.source_kind === 'user' && s.source_label === 'self-improve') return 'selfimprove'
   if (s.source_kind === 'shipped') return 'builtin'
   if (s.source_kind === 'app') return 'app'
   if (s.source_kind === 'user') return 'dir'
@@ -254,6 +339,7 @@ function kindOf(s: SkillRow): string {
 }
 
 const kinds = computed<CapabilityKind[]>(() => [
+  { id: 'selfimprove', label: t('settings.items.capFilterSelfImprove') },
   { id: 'builtin', label: t('settings.items.capFilterBuiltin') },
   { id: 'app', label: t('settings.items.capFilterApp') },
   { id: 'dir', label: t('settings.items.capFilterMyDir') },
@@ -281,18 +367,6 @@ const {
 
 function sourceLabel(s: SkillRow): string {
   return skillSourceLabel(s, t)
-}
-
-/**
- * A skill owned by the self-improvement loop.
- *
- * The scanner reports it as a `user` source whose label is `self-improve`
- * (internal/skill/registry.go): it is managed in the user-directory tier so it
- * outranks a working-tree copy, but it is not the user's own file. The source
- * kind alone cannot tell them apart, hence the label check.
- */
-function isManaged(s: SkillRow): boolean {
-  return s.source_kind === 'user' && s.source_label === 'self-improve'
 }
 
 async function rescan() {
@@ -364,6 +438,9 @@ function openPath(p: string) {
 .skills-discovered {
   display: flex;
   flex-direction: column;
+  /* 撑满设置页剩下的高度（SettingsCategory 的 --fill 模式把卡片一路 flex 下来）。 */
+  flex: 1 1 auto;
+  min-height: 0;
 }
 .skills-discovered__head {
   display: flex;
@@ -398,18 +475,34 @@ function openPath(p: string) {
   padding: var(--space-3) var(--space-7) var(--space-4);
   border-bottom: 1px solid var(--border-color);
 }
-.skills-discovered__market {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-7) var(--space-4);
-  border-bottom: 1px solid var(--border-color);
-}
 .skills-discovered__list {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
   min-height: 0;
+  /* 列表吃掉页面剩下的高度、自己滚动：屏幕多高就多高，不再写死上限。
+     共享类 .settings-scroll-list 的 360dp 上限用 max-height: none 盖掉。
+     每条技能不压缩（flex-shrink: 0），否则内容一多行会被压扁。 */
+  flex: 1 1 auto;
+  max-height: none;
+}
+.skills-discovered__list > * {
+  flex-shrink: 0;
+}
+/* 列表以外的那几块（头部、筛选、跳过的诊断）不许被压缩，只有列表吃剩余高度。 */
+.skills-discovered > *:not(.skills-discovered__list) {
+  flex-shrink: 0;
+}
+.skills-discovered__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+.skills-discovered__actions .fbtn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 .skills-discovered__empty {
   padding: var(--space-6) var(--space-7);
@@ -449,17 +542,6 @@ function openPath(p: string) {
   padding: 0 var(--space-3);
   border-radius: var(--radius-full);
   background: var(--bg-tertiary);
-}
-/* 自我提升托管的技能：用主题色淡底区分「系统在维护的」和用户自己的。 */
-.skills-item-managed {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: var(--font-size-xs);
-  color: var(--accent-color);
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
 }
 /* Backend chips sit on their own line and wrap when the row is narrow. Each
    chip is icon + name with no prefix — the icon identifies the tool. */
@@ -579,6 +661,10 @@ function openPath(p: string) {
   border-radius: var(--radius-full);
   border: 1px dashed var(--border-color);
   white-space: nowrap;
+}
+/* Delete sits at the trailing edge of the head row (icon only). */
+.skills-item-delete {
+  margin-left: auto;
 }
 /* Diagnostics block: collapsed by default, sits after the main list. */
 .skills-skipped {

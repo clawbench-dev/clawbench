@@ -745,12 +745,12 @@ function notesLabel(channel: string): string {
 async function start(): Promise<void> {
   if (!canStart.value) return
   if (sharePassword.value && (sharePassword.value.length < 4 || sharePassword.value.length > 64)) {
-    toast.show(t('shareSecurity.passwordInvalid'), { type: 'error', icon: 'warning' })
+    toast.show(t('shareSecurity.passwordInvalid'), { type: 'warning' })
     return
   }
   const ttlRaw = shareTtlDays.value.trim()
   if (ttlRaw !== '' && (!Number.isInteger(Number(ttlRaw)) || Number(ttlRaw) < 0)) {
-    toast.show(t('shareSecurity.ttlInvalid'), { type: 'error', icon: 'warning' })
+    toast.show(t('shareSecurity.ttlInvalid'), { type: 'warning' })
     return
   }
   starting.value = true
@@ -762,7 +762,7 @@ async function start(): Promise<void> {
     try {
       await persist()
     } catch (e) {
-      toast.show(e instanceof Error ? e.message : String(e), { type: 'error', icon: 'warning' })
+      toast.show(e instanceof Error ? e.message : String(e), { type: 'warning' })
       return
     }
     // Freeze the label now: `persist()` has just made it the account's name, and
@@ -798,11 +798,11 @@ async function start(): Promise<void> {
     if (ok) {
       // A camera that failed while the screen still works does not fail the
       // meeting, so the error is surfaced here rather than by a false return.
-      if (share.error.value) toast.show(share.error.value, { type: 'error', icon: 'warning' })
+      if (share.error.value) toast.show(share.error.value, { type: 'warning' })
       emit('started')
       return
     }
-    if (share.error.value) toast.show(share.error.value, { type: 'error', icon: 'warning' })
+    if (share.error.value) toast.show(share.error.value, { type: 'warning' })
   } finally {
     starting.value = false
   }

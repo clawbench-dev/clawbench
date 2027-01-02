@@ -30,25 +30,41 @@ describe('workflow inspector pane is resizable', () => {
     expect(canvasSfc).not.toMatch(/setPointerCapture/)
   })
 
-  it('places the divider before the inspector slot, only in the inline layout', () => {
-    const dividerIdx = canvasSfc.indexOf('<SplitDivider')
+  it('places the divider before the inspector slot, in the inline layout', () => {
+    const dividerIdx = canvasSfc.indexOf('v-if="wide.isWideScreen.value && showInspector"')
     const slotIdx = canvasSfc.indexOf('class="wf-inspector-slot"')
     expect(dividerIdx).toBeGreaterThan(-1)
     expect(slotIdx).toBeGreaterThan(dividerIdx)
     expect(canvasSfc).toMatch(/<SplitDivider\s+v-if="wide\.isWideScreen\.value && showInspector"/)
   })
 
+  it('also gives the narrow-screen overlay its own draggable divider', () => {
+    // 窄屏浮层也要能拖大：分隔条绝对定位贴在面板左边缘，宽度跟着面板实际宽度走。
+    expect(canvasSfc).toMatch(/<SplitDivider\s+v-if="!wide\.isWideScreen\.value && inspectorOpen"[\s\S]{0,300}?@dragmove="onInspectorDrag"/)
+    expect(canvasSfc).toContain('wf-inspector-divider is-overlay')
+    expect(canvasSfc).toMatch(/\.wf-inspector-divider\.is-overlay[^{]*\{[^}]*position:\s*absolute/)
+    // 跟别处完全一致：宽度交给 SplitDivider，不在这里覆盖。
+    expect(canvasSfc).not.toMatch(/\.wf-inspector-divider\.is-overlay[^{]*\{[^}]*width:/)
+    expect(canvasSfc).not.toMatch(/\.wf-inspector-divider\.is-overlay[^{]*\{[^}]*margin:/)
+    // 窄屏浮层的宽度不再写死：内联样式 min(拖出来的宽度, 90%)。
+    expect(canvasSfc).toMatch(/:style="\{ width: wide\.isWideScreen\.value \? `\$\{inspectorWidth\}px` : `min\(\$\{inspectorWidth\}px, 90%\)` \}"/)
+    expect(canvasSfc).not.toMatch(/\.wf-inspector-slot\.is-overlay\s*\{[^}]*width:\s*min\(calc\(320/)
+    // 拖拽时窄屏的上限是画布宽度的九成。
+    expect(canvasSfc).toMatch(/Math\.round\(rect\.width \* 0\.9\)/)
+  })
+
   it('hides the inspector until something is selected, but keeps an edge handle to open it', () => {
     expect(canvasSfc).toMatch(/const hasSelection = computed\(/)
     expect(canvasSfc).toMatch(/const showInspector = computed\(\(\) => hasSelection\.value \|\| inspectorPinned\.value \|\| showFlowSettings\.value\)/)
-    expect(canvasSfc).toMatch(/v-if="wide\.isWideScreen\.value \? showInspector : \(hasSelection \|\| showFlowSettings\)"/)
+    expect(canvasSfc).toMatch(/const inspectorOpen = computed\(\(\) =>/)
+    expect(canvasSfc).toMatch(/v-if="inspectorOpen"/)
     expect(canvasSfc).toMatch(/v-if="wide\.isWideScreen\.value && !showInspector"[\s\S]*?data-action="workflow-inspector-open"/)
   })
 
   it('drives the pane width from state and persists it', () => {
-    expect(canvasSfc).toMatch(/:style="wide\.isWideScreen\.value \? \{ width: `\$\{inspectorWidth\}px` \} : undefined"/)
+    expect(canvasSfc).toMatch(/wide\.isWideScreen\.value \? `\$\{inspectorWidth\}px` : `min\(\$\{inspectorWidth\}px, 90%\)`/)
     expect(canvasSfc).toMatch(/readPanelState<number>\('workflowInspectorWidth'\)/)
-    expect(canvasSfc).toMatch(/writePanelState\('workflowInspectorWidth', width\)/)
+    expect(canvasSfc).toMatch(/writePanelState\('workflowInspectorWidth', (width|clamped)\)/)
     // 宽度有上下限，不能拖成 0 宽或吃掉整个画布。
     expect(canvasSfc).toMatch(/WF_INSPECTOR_MIN_WIDTH = \d+/)
     expect(canvasSfc).toMatch(/WF_INSPECTOR_MAX_WIDTH = \d+/)

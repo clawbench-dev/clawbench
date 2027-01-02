@@ -208,7 +208,7 @@ describe('ContentSearchDialog', () => {
     const wrapper = await mountDialog()
     expect(wrapper.find('.search-pill').exists()).toBe(true)
     // case / whole word / regex / recursive / scope / filters
-    expect(wrapper.findAll('.cs-toggle-btn')).toHaveLength(6)
+    expect(wrapper.findAll('.cs-input-row .icon-btn')).toHaveLength(6)
   })
 
   it('shows the hint before a query is typed', async () => {
@@ -261,9 +261,9 @@ describe('ContentSearchDialog', () => {
     const wrapper = await mountDialog()
     expect(wrapper.find('.cs-header-scope').text()).toBe('only this directory')
 
-    // The recursive toggle is the 4th cs-toggle-btn (case, whole word, regex,
-    // recursive, scope, filters).
-    await wrapper.findAll('.cs-toggle-btn')[3].trigger('click')
+    // The recursive toggle is the 4th option toggle (case, whole word, regex,
+    // recursive, scope, filters) — the six shared `.icon-btn` in the input row.
+    await wrapper.findAll('.cs-input-row .icon-btn')[3].trigger('click')
     await nextTick()
 
     expect(wrapper.find('.cs-header-scope').text()).toBe('this directory and below')
@@ -539,7 +539,7 @@ describe('ContentSearchDialog', () => {
     searchState.query = 'needle'
     const wrapper = await mountDialog()
 
-    await wrapper.findAll('.cs-toggle-btn')[0].trigger('click')
+    await wrapper.findAll('.cs-input-row .icon-btn')[0].trigger('click')
 
     expect(searchState.caseSensitive).toBe(true)
     // immediate = true so the toggle does not wait for the debounce
@@ -550,7 +550,7 @@ describe('ContentSearchDialog', () => {
     searchState.query = 'needle'
     const wrapper = await mountDialog()
 
-    await wrapper.findAll('.cs-toggle-btn')[2].trigger('click')
+    await wrapper.findAll('.cs-input-row .icon-btn')[2].trigger('click')
 
     expect(searchState.regex).toBe(true)
     expect(mockStartSearch).toHaveBeenCalledWith('src', true)
@@ -561,7 +561,7 @@ describe('ContentSearchDialog', () => {
     const wrapper = await mountDialog()
 
     // The scope button is the fifth toggle (index 4).
-    await wrapper.findAll('.cs-toggle-btn')[4].trigger('click')
+    await wrapper.findAll('.cs-input-row .icon-btn')[4].trigger('click')
     expect(searchState.scope).toBe('global')
     expect(mockStartSearch).toHaveBeenCalledWith('src', true)
   })
@@ -570,7 +570,7 @@ describe('ContentSearchDialog', () => {
     searchState.scope = 'global'
     const wrapper = await mountDialog()
     // Index 3 is the recursive toggle.
-    expect(wrapper.findAll('.cs-toggle-btn')[3].attributes('disabled')).toBeDefined()
+    expect(wrapper.findAll('.cs-input-row .icon-btn')[3].attributes('disabled')).toBeDefined()
   })
 
   it('reveals the include/exclude inputs behind the filter toggle', async () => {
@@ -578,7 +578,7 @@ describe('ContentSearchDialog', () => {
     expect(wrapper.find('.cs-filters').exists()).toBe(false)
 
     // The filters button is the last toggle.
-    await wrapper.findAll('.cs-toggle-btn')[5].trigger('click')
+    await wrapper.findAll('.cs-input-row .icon-btn')[5].trigger('click')
     expect(wrapper.find('.cs-filters').exists()).toBe(true)
     expect(wrapper.findAll('.cs-filter-input')).toHaveLength(2)
   })
@@ -586,7 +586,7 @@ describe('ContentSearchDialog', () => {
   it('re-runs the search when include/exclude change', async () => {
     searchState.query = 'needle'
     const wrapper = await mountDialog()
-    await wrapper.findAll('.cs-toggle-btn')[5].trigger('click')
+    await wrapper.findAll('.cs-input-row .icon-btn')[5].trigger('click')
 
     const inputs = wrapper.findAll('.cs-filter-input')
     await inputs[0].setValue('*.ts')
@@ -624,7 +624,7 @@ describe('ContentSearchDialog', () => {
 
   it('does not re-run on include change when the query is empty', async () => {
     const wrapper = await mountDialog()
-    await wrapper.findAll('.cs-toggle-btn')[5].trigger('click')
+    await wrapper.findAll('.cs-input-row .icon-btn')[5].trigger('click')
     await wrapper.findAll('.cs-filter-input')[0].setValue('*.ts')
     await nextTick()
 

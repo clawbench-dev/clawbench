@@ -42,6 +42,7 @@ const DefaultForkContextBudget = 100000
 // page size that would make one git log call read the whole repository.
 const (
 	MaxTaskRetentionDays  = 3650
+	MaxTodoRetentionDays  = 3650
 	MaxShareLinkTTLDays   = 3650
 	MaxGitHistoryPageSize = 200
 )
@@ -314,6 +315,7 @@ type Config struct {
 	WeChat             WeChatConfig     `yaml:"wechat"`      // Personal WeChat (iLink Bot) push credentials, obtained by QR scan
 	Webhook            WebhookConfig    `yaml:"webhook"`     // Generic Webhook push (self-hosted ntfy/Bark/relay endpoints)
 	PushMode           string           `yaml:"push_mode"`   // Push notification mode: "native" (default), "dingtalk", "feishu", "wechat", "webhook", "disabled"
+	PushAlways         bool             `yaml:"push_always"` // Push to dingtalk/feishu/wechat/webhook even while a UI client is connected (default: false)
 	FileSearch         FileSearchConfig `yaml:"file_search"` // File search configuration
 	GitHistory         GitHistoryConfig `yaml:"git_history"` // Git history page tuning
 	Forge              ForgeConfig      `yaml:"forge"`       // GitHub / GitLab integration (read-only issue & PR browsing)
@@ -1290,6 +1292,15 @@ type RAGConfig struct {
 // kept — turning the switch back on shows them again.
 type TodoConfig struct {
 	Enabled bool `yaml:"enabled"` // Master switch (default: true)
+
+	// RetentionEnabled turns the periodic purge of completed todos on.
+	// Default OFF: deleting todos is irreversible, so it is an explicit
+	// opt-in (the same reasoning as tasks.retention_enabled).
+	RetentionEnabled bool `yaml:"retention_enabled"`
+	// RetentionDays is how long a completed todo is kept before it is purged.
+	// Defaults to 30 even while disabled so flipping the switch has an
+	// immediate effect.
+	RetentionDays int `yaml:"retention_days"`
 }
 
 // KBConfig holds configuration for the knowledge base.

@@ -271,12 +271,12 @@ export function useFileUpload() {
       // A late failure from a superseded batch must not end up in the new
       // batch's summary toast.
       if (isDirUpload) { if (batch === dirBatch) dirUploadErrorMsgs.push(msg) }
-      else toast.show(msg, { icon: 'warning', type: 'error' })
+      else toast.show(msg, { type: 'warning' })
     }
     // Chat toasts keep the "上传失败:" prefix; dir mode stores the bare reason.
     function failError(reason: string) {
       if (isDirUpload) { if (batch === dirBatch) dirUploadErrorMsgs.push(reason) }
-      else toast.show(gt('upload.failed', { error: reason }), { icon: 'warning', type: 'error' })
+      else toast.show(gt('upload.failed', { error: reason }), { type: 'warning' })
     }
 
     // Pre-flight size check: prevent sending a request that will be
@@ -518,9 +518,9 @@ export function useFileUpload() {
     }
     const firstErr = errs[0] || gt('upload.unknownError')
     if (okCount > 0) {
-      toast.show(gt('upload.partial', { ok: okCount, failed: failCount, error: firstErr }), { icon: 'warning', type: 'error' })
+      toast.show(gt('upload.partial', { ok: okCount, failed: failCount, error: firstErr }), { type: 'warning' })
     } else {
-      toast.show(gt('upload.failed', { error: firstErr }), { icon: 'warning', type: 'error' })
+      toast.show(gt('upload.failed', { error: firstErr }), { type: 'warning' })
     }
   }
 
@@ -545,13 +545,13 @@ export function useFileUpload() {
     const currentCount = pendingFiles.value.filter(f => !f.uploading).length
     const remaining = maxFiles - currentCount
     if (remaining <= 0) {
-      toast.show(gt('upload.maxFiles', { max: maxFiles }), { icon: 'warning', type: 'error' })
+      toast.show(gt('upload.maxFiles', { max: maxFiles }), { type: 'warning' })
       return []
     }
 
     const toUpload = files.slice(0, remaining)
     if (files.length > remaining) {
-      toast.show(gt('upload.tooManyFiles', { total: files.length, remaining }), { icon: 'warning', type: 'error' })
+      toast.show(gt('upload.tooManyFiles', { total: files.length, remaining }), { type: 'warning' })
     }
 
     const maxSizeBytes = store.state.uploadMaxSizeMB * 1024 * 1024
@@ -621,7 +621,7 @@ export function useFileUpload() {
           failCount++
           dirUploadDone.value++
         } else {
-          toast.show(msg, { icon: 'warning', type: 'error' })
+          toast.show(msg, { type: 'warning' })
         }
         continue
       }
@@ -691,12 +691,12 @@ export function useFileUpload() {
     const currentCount = pendingFiles.value.filter(f => !f.uploading).length
     const remaining = maxFiles - currentCount
     if (remaining <= 0) {
-      toast.show(gt('upload.maxFiles', { max: maxFiles }), { icon: 'warning', type: 'error' })
+      toast.show(gt('upload.maxFiles', { max: maxFiles }), { type: 'warning' })
       return
     }
     const toUpload = files.slice(0, remaining)
     if (files.length > remaining) {
-      toast.show(gt('upload.tooManyFiles', { total: files.length, remaining }), { icon: 'warning', type: 'error' })
+      toast.show(gt('upload.tooManyFiles', { total: files.length, remaining }), { type: 'warning' })
     }
     const maxSizeBytes = store.state.uploadMaxSizeMB * 1024 * 1024
     // A drag/paste batch is the same "current chat batch" as the picker's: the
@@ -712,7 +712,7 @@ export function useFileUpload() {
     for (const file of toUpload) {
       if (generation !== uploadGeneration || batch.cancelled) break
       if (file.size > maxSizeBytes) {
-        toast.show(gt('upload.fileTooLarge', { name: file.name, max: store.state.uploadMaxSizeMB }), { icon: 'warning', type: 'error' })
+        toast.show(gt('upload.fileTooLarge', { name: file.name, max: store.state.uploadMaxSizeMB }), { type: 'warning' })
         continue
       }
       const uploadedPath = await uploadOneFile(file, undefined, true, undefined, undefined, batch)
@@ -875,7 +875,7 @@ export function useFileUpload() {
   async function downloadDirAsTree(path: string) {
     const picker = (window as unknown as { showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker
     if (typeof picker !== 'function') {
-      toast.show(gt('upload.dirDownloadUnsupported'), { icon: 'warning', type: 'error' })
+      toast.show(gt('upload.dirDownloadUnsupported'), { type: 'warning' })
       return
     }
 
@@ -897,7 +897,7 @@ export function useFileUpload() {
     } catch {
       dirUploading.value = false
       dirUploadProgress.value = 0
-      toast.show(gt('upload.dirDownloadFailed'), { icon: 'warning', type: 'error' })
+      toast.show(gt('upload.dirDownloadFailed'), { type: 'warning' })
       return
     }
     const tree = files ?? []

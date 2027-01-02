@@ -60,7 +60,6 @@ func onWaitTimeout(runID string) {
 	if run.Status != RunPaused {
 		return
 	}
-	msg := "定时运行等待超时（无人应答），已停止"
 	status := RunCancelled
 	fin := now()
 	// 账本里还停在 running / paused 的节点要一起收尾（已暂停不是终态，留着它
@@ -77,7 +76,6 @@ func onWaitTimeout(runID string) {
 		return
 	}
 	markRunningNodesPaused(runID, reasonWaitTimeout)
-	emitSystem(runProjectPath(run), run.SessionID, msg)
 	emitRunDone(run.SessionID)
 	run.Status = status
 	run.Error = errCode

@@ -316,12 +316,12 @@ async function resolveTargetId(target: SessionTarget): Promise<CreatedSession> {
 
   const maxCount = store.state.sessionMaxCount
   if (maxCount > 0 && store.state.sessionCount >= maxCount) {
-    useToast().show(gt('chat.session.sessionLimitReached'), { icon: 'warning', type: 'error' })
+    useToast().show(gt('chat.session.sessionLimitReached'), { type: 'warning' })
     return { id: '', title: '', agentId: '' }
   }
   const created = await identity.createSessionInBackground()
   if (!created.id) {
-    useToast().show(gt('chat.session.createFailed', { status: '' }), { icon: 'warning', type: 'error' })
+    useToast().show(gt('chat.session.createFailed', { status: '' }), { type: 'warning' })
     return { id: '', title: '', agentId: '' }
   }
   return created

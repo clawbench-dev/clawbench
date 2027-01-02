@@ -7,7 +7,7 @@
     <div class="sshconn-toolbar">
       <button
         type="button"
-        class="sshconn-btn sshconn-btn--primary"
+        class="fbtn fbtn-primary"
         data-action="sshconn-add"
         @click="openCreate"
       >
@@ -16,7 +16,7 @@
       </button>
       <button
         type="button"
-        class="sshconn-btn"
+        class="fbtn"
         data-action="sshconn-import"
         :disabled="importBusy"
         @click="openImport"
@@ -48,7 +48,7 @@
         <div class="sshconn-row-actions">
           <button
             type="button"
-            class="sshconn-icon-btn"
+            class="icon-btn icon-btn--lg"
             data-action="sshconn-test"
             :title="t('settings.items.sshConnTest')"
             :aria-label="t('settings.items.sshConnTest')"
@@ -59,7 +59,7 @@
           </button>
           <button
             type="button"
-            class="sshconn-icon-btn"
+            class="icon-btn icon-btn--lg"
             data-action="sshconn-edit"
             :title="t('common.edit')"
             :aria-label="t('common.edit')"
@@ -69,7 +69,7 @@
           </button>
           <button
             type="button"
-            class="sshconn-icon-btn sshconn-icon-btn--danger"
+            class="icon-btn icon-btn--lg icon-btn--danger"
             data-action="sshconn-delete"
             :title="t('common.delete')"
             :aria-label="t('common.delete')"
@@ -87,7 +87,7 @@
             <div class="sshconn-row-fp">{{ t('settings.items.sshConnHostKeySeen') }}: <code>{{ testResult[c.id].hostKeyMismatch!.seen }}</code></div>
             <button
               type="button"
-              class="sshconn-btn sshconn-btn--danger"
+              class="fbtn fbtn-danger"
               data-action="sshconn-trust-host-key"
               :disabled="trustingId === c.id"
               @click="trustNewHostKey(c)"
@@ -418,7 +418,7 @@ async function removeConnection(c: Connection) {
     await load()
     toast.show(t('settings.items.sshConnDeleted'), { icon: 'info', type: 'info' })
   } catch (e) {
-    toast.show(e instanceof Error ? e.message : String(e), { icon: 'warning', type: 'error' })
+    toast.show(e instanceof Error ? e.message : String(e), { type: 'warning' })
   } finally {
     deletingId.value = null
   }
@@ -562,25 +562,6 @@ onMounted(load)
   gap: var(--space-2);
 }
 
-.sshconn-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  padding: var(--space-2) var(--space-4);
-  font-size: var(--font-size-sm);
-  cursor: pointer;
-}
-.sshconn-btn:disabled { opacity: .5; cursor: not-allowed; }
-.sshconn-btn--primary {
-  background: var(--accent-color);
-  border-color: var(--accent-color);
-  color: #fff;
-}
-
 .sshconn-empty {
   padding: var(--space-6) var(--space-4);
   text-align: center;
@@ -660,22 +641,6 @@ onMounted(load)
   gap: 2px;
   flex-shrink: 0;
 }
-
-.sshconn-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-.sshconn-icon-btn:hover { background: var(--bg-tertiary, rgba(0, 0, 0, 0.06)); }
-.sshconn-icon-btn:disabled { opacity: .4; cursor: not-allowed; }
-.sshconn-icon-btn--danger:hover { color: #e53e3e; }
 
 .sshconn-row-result {
   flex-basis: 100%;

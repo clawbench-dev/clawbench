@@ -247,7 +247,7 @@ describe('ForgeDetail translation', () => {
     await w.findAll('.forge-detail-actions .icon-btn').find((b) => b.attributes('title') === 'forge.detail.translate')!.trigger('click')
     await nextTick()
 
-    expect(toastShow).toHaveBeenCalledWith('还没有配置通用辅助模型', { type: 'error', icon: 'warning' })
+    expect(toastShow).toHaveBeenCalledWith('还没有配置通用辅助模型', { type: 'warning' })
     expect(w.find('.forge-translate-bar').exists()).toBe(false)
   })
 })

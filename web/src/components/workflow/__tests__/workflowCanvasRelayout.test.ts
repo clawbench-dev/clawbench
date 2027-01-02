@@ -83,7 +83,6 @@ async function mountCanvas() {
       stubs: {
         NodeInspector: true,
         EdgeInspector: true,
-        IssuePanel: true,
         WorkflowSnapshotPanel: true,
         SplitDivider: true,
         PanelSkeleton: true,

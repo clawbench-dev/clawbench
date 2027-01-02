@@ -168,7 +168,7 @@ async function reindex(): Promise<void> {
     toast.show(t('settings.items.kbReindexDone'), { icon: 'success', type: 'success' })
     await load()
   } catch {
-    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error' })
+    toast.show(t('settings.saveFailed'), { type: 'warning' })
   } finally {
     reindexing.value = false
   }

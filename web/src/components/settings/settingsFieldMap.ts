@@ -489,17 +489,11 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     { type: 'item', spec: { labelKey: 'settings.items.trustedCerts', descriptionKey: 'settings.items.trustedCertsDesc', key: 'trustedCerts', type: 'action', source: 'local', appOnly: true, hideInAndroidApp: true, sectionHeader: 'settings.items.securitySection' } },
   ],
   skills: [
-    // Cross-agent skill discovery, split into one card per concern. Each entry
-    // below carries no rendered row — it opens a section (and therefore a card)
-    // whose body is the `cardBody` component named next to it.
-    //   skillsDiscovered → the read-only result listing (SkillsDiscoveredSetting)
-    //   skillsDirs       → local directories (SkillsDirsSetting)
-    //   skillsRepos      → git repositories + sync (SkillsReposSetting)
-    // 已发现的技能排最前：这一页大多数人来看的是「现在有哪些技能」，
-    // 目录和仓库是配置来源用的，放最底部（跟其它页的「配置项」一样靠后）。
+    // Cross-agent skill discovery: one card (SkillsDiscoveredSetting) holds the
+    // discovered list; the local-directory and git-repository editors live in
+    // drawers opened from that card's footer buttons, so the page itself is
+    // just "what is installed".
     { type: 'item', spec: { labelKey: 'settings.items.skillsDiscoveredSection', key: 'skillsDiscovered', type: 'info', source: 'server', sectionHeader: 'settings.items.skillsDiscoveredSection', cardBody: { load: () => import('./SkillsDiscoveredSetting.vue') } } },
-    { type: 'item', spec: { labelKey: 'settings.items.skillsDirs', key: 'skillsDirs', type: 'info', source: 'server', sectionHeader: 'settings.items.skillsDirs', cardBody: { load: () => import('./SkillsDirsSetting.vue') } } },
-    { type: 'item', spec: { labelKey: 'settings.items.skillsRepos', key: 'skillsRepos', type: 'info', source: 'server', sectionHeader: 'settings.items.skillsRepos', cardBody: { load: () => import('./SkillsReposSetting.vue') } } },
   ],
   mcp: [
     // Global MCP server list. The card body is MCPSetting; this entry only
@@ -570,7 +564,11 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
         ],
         defaultValue: 'native',
       },
-      commonFields: [],
+      // Only meaningful for the IM / webhook channels: with native or disabled
+      // there is nothing that could be pushed while a client is open.
+      commonFields: [
+        { labelKey: 'settings.items.pushAlways', descriptionKey: 'settings.items.pushAlwaysDesc', key: 'push_always', type: 'switch', source: 'server', dependsOn: { key: 'push_mode', values: ['dingtalk', 'feishu', 'wechat', 'webhook'] } },
+      ],
       optionSubFields: [
         { when: 'dingtalk', fields: [
           { labelKey: 'settings.items.dingtalkAppKey', descriptionKey: 'settings.items.dingtalkAppKeyDesc', key: 'dingtalk.app_key', type: 'text', source: 'server' },

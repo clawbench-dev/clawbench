@@ -6,4 +6,5 @@ const (
 	jsonOpenCount = "openCount"
 	jsonTodo      = "todo"
 	jsonOK        = "ok"
+	jsonRemoved   = "removed"
 )

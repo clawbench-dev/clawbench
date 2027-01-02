@@ -31,8 +31,19 @@
       </button>
     </PopupMenu>
 
-    <ItemListShell v-if="items.length > 0" v-model:items="localItems" @end="onDragEnd">
-            <div v-for="item in localItems" :key="item.id" class="item-list-shell__item">
+    <div v-if="items.length > 0" class="qs-scope-filter">
+      <FilterSelect
+        data-role="quick-send-filter-scope"
+        :model-value="scopeFilter"
+        :options="scopeOptions"
+        :caption="t('common.scopeFilterLabel')"
+        :all-label="t('chat.quickSend.filterAll')"
+        all-value=""
+        @update:model-value="(v) => (scopeFilter = String(v) as '' | 'project' | 'global')"
+      />
+    </div>
+    <ItemListShell v-if="filteredItems.length > 0" :items="filteredItems" @update:items="onItemsReorder" @end="onDragEnd">
+            <div v-for="item in filteredItems" :key="item.id" class="item-list-shell__item">
               <div class="item-list-shell__row">
                 <span class="drag-handle">≡</span>
                 <span class="item-list-shell__label">{{ item.label }}</span>
@@ -52,6 +63,10 @@
               </div>
             </div>
     </ItemListShell>
+    <div v-else-if="items.length > 0" class="item-list-shell__empty">
+      <SendIcon class="qs-empty-icon empty-state__icon" />
+      <span>{{ t('chat.quickSend.filterEmptyScope') }}</span>
+    </div>
     <div v-else class="item-list-shell__empty">
       <SendIcon class="qs-empty-icon empty-state__icon" />
       <span>{{ t('chat.quickSend.emptyHint') }}</span>
@@ -71,9 +86,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BottomSheet from '@/components/common/BottomSheet.vue'
+import FilterSelect from '@/components/common/FilterSelect.vue'
 import ItemListShell from '@/components/common/ItemListShell.vue'
 import QuickSendEditModal from './QuickSendEditModal.vue'
 import MessageClustersDrawer from './MessageClustersDrawer.vue'
@@ -94,6 +110,22 @@ const toast = useToast()
 const { items, addItem, reorderItems, deleteItem } = useQuickSend()
 
 const localItems = ref<QuickSendItem[]>([...items.value])
+/** 作用域筛选：'' = 不限，project / global。 */
+const scopeFilter = ref<'' | 'project' | 'global'>('')
+const scopeOptions = computed(() => [
+  { value: 'project', label: t('common.scopeProject') },
+  { value: 'global', label: t('common.scopeGlobal') },
+])
+const filteredItems = computed(() =>
+  scopeFilter.value
+    ? localItems.value.filter((it) => (it.project_only ? 'project' : 'global') === scopeFilter.value)
+    : localItems.value,
+)
+// 筛选时拖拽只改子集顺序，不写回整体重排（会把没显示的条目位置弄乱）。
+function onItemsReorder(v: unknown) {
+  if (scopeFilter.value) return
+  localItems.value = v as QuickSendItem[]
+}
 const deleteConfirmId = ref<number | null>(null)
 const editOpen = ref(false)
 const editingItem = ref<QuickSendItem | null>(null)
@@ -150,7 +182,7 @@ const importer = createJsonImporter({
       : reason === 'kindMismatch'
         ? 'chat.quickSend.importKindMismatch'
         : 'chat.quickSend.importInvalidFile'
-    toast.show(t(key), { icon: 'warning', type: 'error' })
+    toast.show(t(key), { type: 'warning' })
   },
   onSummary: ({ imported, skipped }) => {
     toast.show(t('chat.quickSend.importSuccess', { imported, skipped }), { icon: 'success', type: 'success' })
@@ -176,6 +208,7 @@ async function doDelete(id: number) {
 }
 
 async function onDragEnd() {
+  if (scopeFilter.value) return
   const ids = localItems.value.map(it => it.id)
   const ok = await reorderItems(ids)
   if (!ok) {

@@ -783,6 +783,31 @@ describe('SessionList', () => {
       wrapper.unmount()
     })
 
+    it('uses the single-chat agent chip when the flow has only one agent', async () => {
+      // 只有一个智能体时跟单聊行一样：专家胶囊（图标 + 名字），不用头像堆叠。
+      const ws = {
+        ...workflowSession({ status: 'succeeded' }),
+        workflowAgents: [{ id: 'agent-1', agentId: 'agent-1', name: 'Agent 1', backend: 'cli' }],
+      }
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ sessions: [ws, sessionsFixture().s1], hasMore: false }),
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+
+      const wfRow = wrapper.find('[data-session-id="w1"]')
+      const chip = wfRow.find('.session-item-meta .session-item-agent')
+      expect(chip.exists()).toBe(true)
+      expect(chip.text()).toContain('Agent 1')
+      expect(wfRow.find('.session-item-group').exists()).toBe(false)
+      expect(wfRow.findAll('.avatar-disc').length).toBe(0)
+      // 普通行照样是同一个专家胶囊。
+      expect(wrapper.find('[data-session-id="s1"] .session-item-meta .session-item-agent').exists()).toBe(true)
+      wrapper.unmount()
+    })
+
     it('gives a workflow run row the row menu, minus 分享 — it is a normal conversation row', async () => {
       mockFetch.mockResolvedValue({
         ok: true,
@@ -813,7 +838,7 @@ describe('SessionList', () => {
       wrapper.unmount()
     })
 
-    it('lists only the nodes that are running or waiting, as child rows under the run row', async () => {
+    it('lists only the nodes that are running or waiting, as chips in the meta line', async () => {
       const ws = workflowSession({
         nodes: [
           { id: 'e0', nodeId: 'n0', nodeName: '已完成步骤', status: 'succeeded', agentId: 'agent-1' },
@@ -830,49 +855,91 @@ describe('SessionList', () => {
       await wrapper.vm.loadSessions()
       await flushPromises()
 
-      const rows = wrapper.findAll('[data-session-id="w1"] .session-wf-child')
+      const row = wrapper.find('[data-session-id="w1"]')
+      const chips = row.findAll('.wf-node-chip')
       // 已暂停的排在执行中的前面。
-      expect(rows.map((r) => r.find('.session-wf-child-name').text())).toEqual(['起草', '评审'])
+      expect(chips.map((c) => c.find('.wf-node-chip-name').text())).toEqual(['起草', '评审'])
       // 已结束和未开始的节点不挂出来。
-      expect(wrapper.find('[data-session-id="w1"] .session-wf-nodes').text()).not.toContain('已完成步骤')
-      expect(wrapper.find('[data-session-id="w1"] .session-wf-nodes').text()).not.toContain('没开始')
-      // 状态文字：已暂停 / 运行中。暂停原因不写在行里（会撑长行），放悬停提示。
-      expect(rows[0].classes()).toContain('is-waiting')
-      expect(rows[0].text()).toContain('workflow.status.paused')
-      expect(rows[0].text()).not.toContain('workflow.pauseReason.no_handoff')
-      expect(rows[0].attributes('title')).toContain('workflow.pauseReason.no_handoff')
-      // 已暂停用暂停图标（不是转动的环）；运行中仍是转动的环。
-      expect(rows[0].find('.session-wf-child-pause').exists()).toBe(true)
-      expect(rows[0].find('.session-wf-child-ring').exists()).toBe(false)
-      expect(rows[1].classes()).toContain('is-running')
-      expect(rows[1].find('.session-wf-child-ring').exists()).toBe(true)
-      expect(rows[1].find('.session-wf-child-pause').exists()).toBe(false)
-      // 下面已经有子行状态了：上面那行整体状态不重复写。
-      expect(wrapper.find('[data-session-id="w1"] .session-wf-dot').exists()).toBe(false)
-      expect(wrapper.find('[data-session-id="w1"] .session-item-workflow-meta').exists()).toBe(false)
+      expect(row.find('.wf-chips').text()).not.toContain('已完成步骤')
+      expect(row.find('.wf-chips').text()).not.toContain('没开始')
+      // 已暂停：暂停图标 + 短原因直接写在胶囊里（不藏进悬停）；完整说明在 title。
+      expect(chips[0].classes()).toContain('is-waiting')
+      expect(chips[0].find('.wf-node-chip-pause').exists()).toBe(true)
+      expect(chips[0].find('.wf-node-chip-ring').exists()).toBe(false)
+      expect(chips[0].find('.wf-node-chip-reason').text()).toBe('workflow.pauseReason.no_handoff')
+      expect(chips[0].attributes('title')).toContain('workflow.pauseReason.no_handoff')
+      // 运行中：转动的环，没有暂停图标、没有原因。
+      expect(chips[1].classes()).toContain('is-running')
+      expect(chips[1].find('.wf-node-chip-ring').exists()).toBe(true)
+      expect(chips[1].find('.wf-node-chip-pause').exists()).toBe(false)
+      expect(chips[1].find('.wf-node-chip-reason').exists()).toBe(false)
+      // 节点胶囊挂在元信息行里，不再有独立的一行子行。
+      expect(row.find('.session-wf-nodes').exists()).toBe(false)
+      expect(row.find('.session-item-meta .wf-chips').exists()).toBe(true)
+      // 标题右侧有状态胶囊（形状 + 文字）。
+      const pill = row.find('.session-item-header .wf-pill')
+      expect(pill.exists()).toBe(true)
+      expect(pill.text()).toContain('workflow.status.running')
+      expect(pill.find('.wf-pill-dot').exists()).toBe(true)
+      // 身份徽章 + 状态色档。
+      expect(row.find('.session-item-header .kind-badge').exists()).toBe(true)
+      expect(row.classes()).toContain('is-wf')
+      expect(row.attributes('data-tone')).toBe('running')
       // 列表不再去查工作流运行接口：运行状态就在行上。
       expect(mockFetch.mock.calls.some((c: any[]) => String(c[0]).includes('/api/workflow-runs'))).toBe(false)
       wrapper.unmount()
     })
 
-    it('keeps the overall run status on the row when there are no child rows', async () => {
-      // 跑完 / 失败 / 暂停 / 待开始没有子行：整体状态是唯一说明这条运行怎么了的信息。
+    it('puts the run status in a pill on the title line when there are no node chips', async () => {
+      // 取消 / 暂停 / 待开始没有节点胶囊：整体状态在标题右侧的胶囊里说清。
       mockFetch.mockResolvedValue({
         ok: true,
-        json: () => Promise.resolve({ sessions: [workflowSession({ status: 'succeeded' })], hasMore: false }),
+        json: () => Promise.resolve({ sessions: [workflowSession({ status: 'cancelled' })], hasMore: false }),
       })
       const wrapper = await mountList()
       await wrapper.vm.loadSessions()
       await flushPromises()
 
-      const meta = wrapper.find('[data-session-id="w1"] .session-item-workflow-meta')
-      expect(meta.find('.session-wf-dot').exists()).toBe(true)
-      expect(meta.text()).toContain('workflow.status.succeeded')
-      expect(meta.text()).not.toContain('·')
+      const row = wrapper.find('[data-session-id="w1"]')
+      const pill = row.find('.session-item-header .wf-pill')
+      expect(pill.text()).toContain('workflow.status.cancelled')
+      expect(pill.find('.wf-pill-icon').exists()).toBe(true)
+      expect(row.find('.wf-node-chip').exists()).toBe(false)
+      // 已取消：灰档 + 标题压一档。
+      expect(row.attributes('data-tone')).toBe('cancelled')
+      expect(row.classes()).toContain('is-wf-closed')
+      // 旧的状态文字块已删净。
+      expect(row.find('.session-item-workflow-meta').exists()).toBe(false)
       wrapper.unmount()
     })
 
-    it('keeps only the round on the row while child rows are shown (no duplicated running label)', async () => {
+    it('shows no status pill on a finished run — same as a plain chat row', async () => {
+      // 已完成不显示状态胶囊、不挂色档、标题不压暗（跟普通单聊行一致）。
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({
+          sessions: [workflowSession({ status: 'succeeded' }), sessionsFixture().s1],
+          hasMore: false,
+        }),
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+
+      const row = wrapper.find('[data-session-id="w1"]')
+      expect(row.find('.session-item-header .wf-pill').exists()).toBe(false)
+      expect(row.attributes('data-tone')).toBeUndefined()
+      expect(row.classes()).not.toContain('is-wf-closed')
+      // 身份徽章还在（它是「这是一条工作流」的标识，不是状态）。
+      expect(row.find('.session-item-header .kind-badge').exists()).toBe(true)
+      // 普通单聊行也没胶囊，两边一致。
+      expect(wrapper.find('[data-session-id="s1"] .wf-pill').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('hides the round while node chips are shown (it moves into the status pill tip)', async () => {
+      // 窄栏里元信息行放不下「时间 + 头像堆叠 + 轮次 + 节点胶囊」四样：
+      // 有节点胶囊时轮次让位，轮次放进状态胶囊的悬停提示。
       const ws = workflowSession({
         round: 1,
         nodes: [{ id: 'e1', nodeId: 'n1', nodeName: '评审', status: 'running', agentId: 'agent-1' }],
@@ -885,16 +952,49 @@ describe('SessionList', () => {
       await wrapper.vm.loadSessions()
       await flushPromises()
 
-      const meta = wrapper.find('[data-session-id="w1"] .session-item-workflow-meta')
-      expect(meta.exists()).toBe(true)
-      expect(meta.find('.session-wf-dot').exists()).toBe(false)
-      expect(meta.text()).toContain('workflow.run.round')
-      expect(meta.text()).not.toContain('workflow.status.running')
-      expect(meta.text()).not.toContain('·')
+      const row = wrapper.find('[data-session-id="w1"]')
+      expect(row.find('.wf-node-chip').exists()).toBe(true)
+      expect(row.find('.session-item-meta .wf-round').exists()).toBe(false)
+      expect(row.find('.session-item-header .wf-pill').attributes('title')).toContain('workflow.run.round')
       wrapper.unmount()
     })
 
-    it('opens the node session when a child row is clicked', async () => {
+    it('shows the round in the meta line when there are no node chips', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ sessions: [workflowSession({ status: 'succeeded', round: 1 })], hasMore: false }),
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+
+      const row = wrapper.find('[data-session-id="w1"]')
+      expect(row.find('.session-item-meta .wf-round').text()).toContain('workflow.run.round')
+      expect(row.find('.wf-node-chip').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('writes the pause source in the meta line when a paused run has no node chips', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({
+          sessions: [workflowSession({ status: 'paused', waitReason: 'restart' })],
+          hasMore: false,
+        }),
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+
+      const row = wrapper.find('[data-session-id="w1"]')
+      expect(row.find('.session-item-header .wf-pill').text()).toContain('workflow.status.paused')
+      expect(row.find('.wf-pill-icon').exists()).toBe(true)
+      expect(row.find('.session-item-meta .wf-source').text()).toBe('workflow.pauseReason.restart')
+      expect(row.attributes('data-tone')).toBe('waiting')
+      wrapper.unmount()
+    })
+
+    it('opens the node session when a node chip is clicked', async () => {
       const ws = workflowSession({
         nodes: [{ id: 'e1', nodeId: 'n1', nodeName: '评审', status: 'running', agentId: 'agent-1', sessionId: 'ns1' }],
       })
@@ -908,7 +1008,7 @@ describe('SessionList', () => {
       await wrapper.vm.loadSessions()
       await flushPromises()
 
-      await wrapper.find('[data-session-id="w1"] .session-wf-child').trigger('click')
+      await wrapper.find('[data-session-id="w1"] .wf-node-chip').trigger('click')
       // 先选中那条运行会话，再把「打开哪个节点」交给聊天面板。
       expect(wrapper.emitted('select')![0]).toEqual(['w1', 'cli'])
       expect(openWorkflowNodeRequest.value).toEqual({ sessionId: 'w1', nodeId: 'n1', name: '评审', execId: 'e1' })
@@ -1211,9 +1311,9 @@ describe('SessionList', () => {
       wrapper.unmount()
     })
 
-    it('shows only the group glyph when no active members remain', async () => {
+    it('shows only the group badge when no active members remain', async () => {
       // A group with zero active members (e.g. all removed) must still read as a
-      // group — the Users glyph stays, the stack is simply empty.
+      // group — the identity badge stays, the stack is simply empty.
       mockFetch.mockResolvedValue({
         ok: true,
         json: () => Promise.resolve({ sessions: [{ ...groupSession, groupMembers: [] }], hasMore: false }),
@@ -1223,8 +1323,41 @@ describe('SessionList', () => {
       await flushPromises()
 
       const groupRow = wrapper.find('[data-session-id="g1"]')
-      expect(groupRow.find('.session-item-group').exists()).toBe(true)
+      expect(groupRow.find('.session-item-header .kind-badge').exists()).toBe(true)
       expect(groupRow.find('.group-member-stack').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('wears the same identity badge as a workflow row (aligned style)', async () => {
+      // 群聊与工作流行对齐：标题行左侧同一枚身份徽章（这里图标是 Users），
+      // 元信息行不再另画一个行内 Users 图标。
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({
+          sessions: [
+            groupSession,
+            {
+              id: 'w1', title: 'Flow run', createdAt: '2025-01-01', updatedAt: '2025-01-05',
+              agentId: 'agent-host', backend: 'cli', sessionType: 'workflow',
+              workflowRun: { id: 'r1', workflowId: 'wf1', status: 'running', round: 0 },
+            },
+          ],
+          hasMore: false,
+        }),
+      })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+
+      const groupBadge = wrapper.find('[data-session-id="g1"] .session-item-header .kind-badge')
+      const wfBadge = wrapper.find('[data-session-id="w1"] .session-item-header .kind-badge')
+      expect(groupBadge.exists()).toBe(true)
+      expect(wfBadge.exists()).toBe(true)
+      // 徽章在标题行、在标题之前，两边同一位置。
+      expect(groupBadge.element.nextElementSibling?.className).toContain('session-item-title')
+      expect(wfBadge.element.nextElementSibling?.className).toContain('session-item-title')
+      // 群聊元信息行只剩成员堆叠（行内 Users 图标已删）。
+      expect(wrapper.find('[data-session-id="g1"] .session-item-meta .session-item-group svg').exists()).toBe(false)
       wrapper.unmount()
     })
   })

@@ -573,7 +573,7 @@ async function onCruiseToggle(enabled) {
     emit('changed')
   } catch (err) {
     appLog.w('SessionDrawer', 'toggle cruise failed', err)
-    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -784,7 +784,7 @@ function applyAutoApprove(checked) {
     // change the group's setting while the drawer claims to edit the member.
     persistTargeted({ autoApprove: checked }).catch((err) => {
       appLog.w('SessionDrawer', 'toggle auto-approve failed', err)
-      toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+      toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
     })
     if (target.value) target.value = { ...target.value, autoApprove: checked }
     return
@@ -878,7 +878,7 @@ function selectModel(model) {
       }
     }).catch((err) => {
       appLog.w('SessionDrawer', 'switch model failed', err)
-      toast.show(err?.message || t('chat.modelSwitcher.switchFailed'), { icon: 'warning', type: 'error' })
+      toast.show(err?.message || t('chat.modelSwitcher.switchFailed'), { type: 'warning' })
     })
     emit('close')
     return
@@ -897,7 +897,7 @@ function selectThinkingEffort(level) {
   if (isTargeted.value) {
     persistTargeted({ thinkingEffort: level }).catch((err) => {
       appLog.w('SessionDrawer', 'switch thinking effort failed', err)
-      toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+      toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
     })
     emit('close')
     return
@@ -929,7 +929,7 @@ function selectConfigOption(opt, value) {
       configOptions: { [opt.configId]: value },
     }).then(() => emit('changed')).catch((err) => {
       appLog.w('SessionDrawer', 'switch config option failed', err)
-      toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+      toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
     })
     return
   }
@@ -950,7 +950,7 @@ function selectMode(mode) {
   if (isTargeted.value) {
     persistTargeted({ modeId: mode.id }).catch((err) => {
       appLog.w('SessionDrawer', 'switch mode failed', err)
-      toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+      toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
     })
     emit('close')
     return
@@ -969,7 +969,7 @@ async function setDefaultModel(model) {
     emit('switch-model', model)
     toast.show(t('chat.sessionSetting.setDefaultSuccess', { name: model.name || model.id }), { icon: 'star', type: 'success', duration: 2000 })
   } catch {
-    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -981,7 +981,7 @@ async function setDefaultThinkingEffort(level) {
     const levelName = effortDisplayName(thinkingLevels.value.find(l => l.id === level) || { id: level })
     toast.show(t('chat.sessionSetting.setDefaultSuccess', { name: levelName }), { icon: 'star', type: 'success', duration: 2000 })
   } catch {
-    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -992,7 +992,7 @@ async function setDefaultMode(mode) {
     emit('switch-mode', mode)
     toast.show(t('chat.sessionSetting.setDefaultSuccess', { name: modeDisplayName(mode) }), { icon: 'star', type: 'success', duration: 2000 })
   } catch {
-    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
   }
 }
 
@@ -1021,7 +1021,7 @@ async function setDefaultConfigOption(opt, value) {
     try {
       await patchAgentConfigOptionDefault(props.agentId, modelId, picks)
     } catch {
-      toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+      toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
       return
     }
     // The default is persisted; now apply it to this session too.
@@ -1045,7 +1045,7 @@ async function setDefaultConfigOption(opt, value) {
       }
     } catch (err) {
       appLog.w('SessionDrawer', 'apply default config option to session failed', err)
-      toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+      toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
       return
     }
     toast.show(t('chat.sessionSetting.setDefaultSuccess', { name: configOptionValueLabel(opt, value) }), { icon: 'star', type: 'success', duration: 2000 })
@@ -1158,7 +1158,7 @@ async function setAsDefault() {
       toast.show(t('chat.sessionSetting.setDefaultSuccess', { name: mode ? modeDisplayName(mode) : pendingDefaultMode.value }), { icon: 'star', type: 'success', duration: 2000 })
     }
   } catch {
-    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
   }
 }
 

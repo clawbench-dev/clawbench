@@ -156,7 +156,7 @@ async function onDragEnd() {
   try {
     await reorderAgents(ids)
   } catch {
-    toast.show(t('settings.items.agentReorderFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.items.agentReorderFailed'), { type: 'warning', duration: 3000 })
     localAgents.value = [...agentList.value]
   }
 }

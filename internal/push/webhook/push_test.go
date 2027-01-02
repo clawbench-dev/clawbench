@@ -37,10 +37,10 @@ func noBackoff(t *testing.T) {
 	t.Cleanup(func() { retryBackoff = orig })
 }
 
-func setClientOnline(t *testing.T, online bool) {
+func setClientOnline(t *testing.T) {
 	t.Helper()
 	orig := clientChecker
-	clientChecker = fakeChecker(online)
+	clientChecker = fakeChecker(true)
 	t.Cleanup(func() { clientChecker = orig })
 }
 
@@ -305,13 +305,32 @@ func TestPushMessage_SkippedWhenClientOnline(t *testing.T) {
 	defer srv.Close()
 
 	setupWebhook(t, model.WebhookConfig{URL: srv.URL})
-	setClientOnline(t, true)
+	setClientOnline(t)
 
 	if PushMessage("hello", "world") {
 		t.Error("expected false when a client is online")
 	}
 	if called {
 		t.Error("request must not be sent while a UI is connected")
+	}
+}
+
+func TestPushMessage_PushAlwaysOverridesClientOnline(t *testing.T) {
+	called := false
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
+	defer srv.Close()
+
+	setupWebhook(t, model.WebhookConfig{URL: srv.URL})
+	setClientOnline(t)
+	orig := model.ConfigInstance.PushAlways
+	model.ConfigInstance.PushAlways = true
+	t.Cleanup(func() { model.ConfigInstance.PushAlways = orig })
+
+	if !PushMessage("hello", "world") {
+		t.Error("push_always must send even while a client is online")
+	}
+	if !called {
+		t.Error("request must be sent when push_always is on")
 	}
 }
 
@@ -490,7 +509,7 @@ func TestTestSend_UsesFormValuesAndIgnoresGates(t *testing.T) {
 		model.ConfigInstance.PushMode = origMode
 		model.ConfigInstance.Webhook = origCfg
 	})
-	setClientOnline(t, true)
+	setClientOnline(t)
 
 	err := TestSend(context.Background(), model.WebhookConfig{URL: srv.URL})
 	if err != nil {

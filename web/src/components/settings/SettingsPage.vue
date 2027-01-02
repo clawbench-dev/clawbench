@@ -540,20 +540,23 @@ watch(() => props.active, (val) => {
   border-top: 1px solid var(--border-color);
   flex-shrink: 0;
   gap: var(--space-4);
-  overflow-x: auto;
-  overflow-y: hidden;
 }
 
 /* The Teleport target a panel's action row lands in. Takes the free space so
-   the row sits at the trailing edge; empty when no panel contributes. */
+   the row sits at the trailing edge; empty when no panel contributes. It is
+   the scroll container (one row of pills, scrolls sideways when they do not
+   fit) — the restart button beside it stays put. */
 .settings-page__footer-panel {
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  justify-content: safe flex-end;
   flex-wrap: nowrap;
   gap: var(--space-4);
   flex: 1 1 auto;
   min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 /* Restart footer button — layout + pulse only; pill visuals come from .fbtn.

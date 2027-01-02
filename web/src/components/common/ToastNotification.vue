@@ -57,8 +57,9 @@ function handleClick() {
     left: 0;
     right: 0;
     margin: 0 auto;
-    background: color-mix(in srgb, var(--accent-color) 85%, var(--bg-tertiary));
-    color: #fff;
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
     border-radius: var(--radius-full);
     padding: var(--space-3) calc(14 * var(--dp));
     display: flex;
@@ -84,57 +85,68 @@ function handleClick() {
     transition: opacity var(--duration-fast), transform var(--duration-fast);
 }
 
-.toast-error {
-    background: color-mix(in srgb, var(--color-red, #ef4444) 78%, var(--bg-tertiary));
+/* Context styles. Colour and icon carry the type; every type keeps the same
+   capsule shape with no left bar. */
+.toast-success {
+    background: color-mix(in srgb, var(--color-success, #22c55e) 14%, var(--bg-elevated));
+    border-color: color-mix(in srgb, var(--color-success, #22c55e) 35%, transparent);
+}
+.toast-success .toast-icon {
+    color: var(--color-success, #22c55e);
 }
 
+.toast-info,
+.toast-loading {
+    background: var(--bg-elevated);
+    border-color: var(--border-color);
+}
+.toast-info .toast-icon {
+    color: var(--color-info, var(--accent-color));
+}
+
+/* Warning: amber capsule, amber icon. */
+.toast-warning {
+    background: color-mix(in srgb, var(--color-yellow, #eab308) 16%, var(--bg-elevated));
+    border-color: color-mix(in srgb, var(--color-yellow, #eab308) 40%, transparent);
+}
+.toast-warning .toast-icon {
+    color: var(--color-yellow, #eab308);
+}
+
+/* Error: the heaviest — solid red with white text. */
+.toast-error {
+    background: color-mix(in srgb, var(--color-red, #ef4444) 82%, var(--bg-tertiary));
+    border-color: transparent;
+    color: #fff;
+}
+.toast-error .toast-icon {
+    color: #fff;
+}
+
+[data-theme-base="dark"] .toast-success {
+    background: color-mix(in srgb, var(--color-success, #22c55e) 18%, var(--bg-elevated));
+}
 [data-theme-base="dark"] .toast-error {
     background: color-mix(in srgb, var(--color-red, #ef4444) 55%, var(--bg-tertiary));
 }
 
-.toast-success {
-    background: color-mix(in srgb, var(--color-success, #22c55e) 78%, var(--bg-tertiary));
-}
-
-[data-theme-base="dark"] .toast-success {
-    background: color-mix(in srgb, var(--color-success, #22c55e) 55%, var(--bg-tertiary));
-}
-
-.toast-info {
-    background: color-mix(in srgb, var(--color-info, var(--accent-color)) 78%, var(--bg-tertiary));
-}
-
-/* Loading: an in-progress action, not a result. Same accent recipe as info,
-   but the caller pairs it with duration: 0 so it stays until the action ends
-   and a success/error toast replaces it. */
-.toast-loading {
-    background: color-mix(in srgb, var(--color-info, var(--accent-color)) 78%, var(--bg-tertiary));
-}
-
 .toast-spinner {
     flex-shrink: 0;
-    /* The default ring uses --border-color gray, which is invisible on the
-       saturated accent backdrop; override both halves so the ring reads. */
-    --li-track-color: color-mix(in srgb, #fff 35%, transparent);
-    --li-color: #fff;
+    --li-track-color: color-mix(in srgb, var(--color-info, var(--accent-color)) 25%, transparent);
+    --li-color: var(--color-info, var(--accent-color));
 }
 
-[data-theme-base="dark"] .toast-info {
-    background: color-mix(in srgb, var(--color-info, var(--accent-color)) 55%, var(--bg-tertiary));
-}
-
+/* Dark theme only tunes the shadow: the per-type backgrounds above are
+   already theme-aware (they mix into --bg-elevated). */
 [data-theme-base="dark"] .toast {
-    background: color-mix(in srgb, var(--accent-color) 40%, var(--bg-tertiary));
-    color: var(--text-primary);
     box-shadow: 0 calc(4 * var(--dp)) calc(16 * var(--dp)) rgba(0, 0, 0, 0.5);
 }
 
-/* On dark themes the toast backdrop is a muted accent mix with --text-primary
-   text, so a white ring would wash out on light accents — follow the text
-   colour instead. */
+/* On dark themes a white spinner ring would wash out on light accents — follow
+   the info token instead. */
 [data-theme-base="dark"] .toast-spinner {
-    --li-track-color: color-mix(in srgb, var(--text-primary) 30%, transparent);
-    --li-color: var(--text-primary);
+    --li-track-color: color-mix(in srgb, var(--color-info, var(--accent-color)) 30%, transparent);
+    --li-color: var(--color-info, var(--accent-color));
 }
 
 .toast:active {

@@ -1067,8 +1067,7 @@ async function onKBPicked(collection: { id: number; name: string }): Promise<voi
     })
   } catch (e) {
     toast.show(e instanceof Error ? e.message : String(e), {
-      icon: 'warning',
-      type: 'error',
+      type: 'warning',
       duration: 4000,
     })
   }
@@ -1112,12 +1111,12 @@ async function askRename(): Promise<void> {
   // applies). Saying so here beats a generic "rename failed" the user cannot
   // act on.
   if (title.length > MEETING_TITLE_MAX_CHARS) {
-    toast.show(t('meeting.detail.renameTooLong', { n: MEETING_TITLE_MAX_CHARS }), { type: 'error', icon: 'warning' })
+    toast.show(t('meeting.detail.renameTooLong', { n: MEETING_TITLE_MAX_CHARS }), { type: 'warning' })
     return
   }
   const updated = await history.rename(current.token, title)
   if (!updated) {
-    toast.show(t('meeting.detail.renameFailed'), { type: 'error', icon: 'warning' })
+    toast.show(t('meeting.detail.renameFailed'), { type: 'warning' })
     return
   }
   record.value = updated
@@ -1166,7 +1165,7 @@ async function removeShot(block: NoteBlock): Promise<void> {
   const ok = await dialog.confirm(t('meeting.shots.deleteConfirm'), { dangerous: true })
   if (!ok) return
   if (!(await history.deleteShot(props.token, shot.id))) {
-    toast.show(t('meeting.shots.deleteFailed'), { type: 'error', icon: 'warning' })
+    toast.show(t('meeting.shots.deleteFailed'), { type: 'warning' })
     return
   }
   shots.value = shots.value.filter((s) => s.id !== shot.id)
@@ -1203,7 +1202,7 @@ async function confirmRegenerate(): Promise<void> {
       regenPlan.value = result.plan
       return
     }
-    toast.show(t('meeting.detail.regen.startFailed'), { type: 'error', icon: 'warning' })
+    toast.show(t('meeting.detail.regen.startFailed'), { type: 'warning' })
     return
   }
   regenOpen.value = false
@@ -1254,7 +1253,7 @@ async function setShareEnabled(enabled: boolean): Promise<void> {
     )
   } catch (e) {
     appLog.w('MeetingDetail', 'set share flag failed', e)
-    toast.show(t('meeting.detail.shareFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('meeting.detail.shareFailed'), { type: 'warning', duration: 3000 })
   } finally {
     shareSaving.value = false
   }
@@ -1264,7 +1263,7 @@ async function cancelRegenerate(): Promise<void> {
   if (!record.value) return
   const ok = await history.cancelRegeneration(record.value.token)
   if (!ok) {
-    toast.show(t('meeting.detail.regen.cancelFailed'), { type: 'error', icon: 'warning' })
+    toast.show(t('meeting.detail.regen.cancelFailed'), { type: 'warning' })
     return
   }
   toast.show(t('meeting.detail.artifact.cancelled'), { type: 'info', icon: 'info' })
@@ -1352,7 +1351,7 @@ async function askDelete(): Promise<void> {
   }
   toast.show(
     res.reason === 'busy' ? t('meeting.detail.deleteBusy') : t('meeting.detail.deleteFailed'),
-    { type: 'error', icon: 'warning' },
+    { type: 'warning' },
   )
 }
 

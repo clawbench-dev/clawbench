@@ -117,12 +117,3 @@
   color: var(--text-secondary);
 }
 
-.wf-hint {
-  margin: 0;
-  font-size: calc(10 * var(--dp));
-  color: var(--text-muted);
-}
-
-.wf-hint-warn {
-  color: var(--color-warning, #e08a00);
-}

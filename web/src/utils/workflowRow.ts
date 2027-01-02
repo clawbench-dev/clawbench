@@ -1,5 +1,3 @@
-import { pauseReasonText } from '@/utils/workflowPauseReason'
-
 /**
  * 工作流运行会话行（列表里的 run 行）的展示口径。
  *
@@ -57,45 +55,21 @@ export function workflowRowRunState(run?: WorkflowRunBrief | null): { running: b
   return { running: false, waiting: false }
 }
 
+/**
+ * 运行行的展示相位（列表行状态胶囊用）：running / waiting / paused / succeeded
+ * / cancelled / pending。`waiting` = 还在跑但有节点停住等你处理（与后端
+ * `RunStatus.Phase` 同一口径，见 `workflowRowRunState`）。
+ */
+export function workflowRowPhase(run?: WorkflowRunBrief | null): string {
+  if (!run) return ''
+  if (run.phase === 'waiting' || (run.status === 'running' && (run.pausedCount ?? 0) > 0)) return 'waiting'
+  return run.status || ''
+}
+
 /** 运行行下面挂的「正在执行 / 已暂停」节点：暂停的排在前面。 */
 export function activeWorkflowNodes(run?: WorkflowRunBrief | null): WorkflowRunNodeBrief[] {
   const list = (run?.nodes || []).filter((n) => n.status === 'running' || n.status === 'paused')
   return [...list.filter((n) => n.status === 'paused'), ...list.filter((n) => n.status === 'running')]
-}
-
-/**
- * 行上的状态文字：有暂停节点时「执行中 · 1 个已暂停（原因）」；
- * 多个取第一个 + 「等 N 个」。
- */
-export function workflowRowStatusText(
-  run: WorkflowRunBrief | null | undefined,
-  t: (key: string, params?: Record<string, unknown>) => string,
-): string {
-  if (!run) return ''
-  // 已取消的运行停着但不再催你：不拼「N 个已暂停」。
-  const paused = run.status === 'cancelled' ? [] : (run.nodes || []).filter((n) => n.status === 'paused')
-  const waiting = run.phase === 'waiting' || (run.status === 'running' && (run.pausedCount ?? 0) > 0)
-  const base = waiting
-    ? t('workflow.status.waiting')
-    : t(`workflow.status.${run.status === 'paused' ? 'paused' : run.status === 'running' ? 'running' : run.status}`)
-  if (paused.length === 0) return base
-  const first = paused[0]
-  const reasonText = pauseReasonText(first.error, t).text
-  const reason = reasonText ? t('workflow.run.pausedReasonInline', { reason: reasonText }) : ''
-  if (waiting) {
-    // 部分暂停：状态词本身就是「部分暂停 · 等你处理」，后面跟节点数（单个带原因）。
-    // 不再拼「N 个已暂停」——「已暂停」是整条运行停着的那个词，拼在一起会混。
-    return paused.length === 1
-      ? t('workflow.run.pausedNodeInline', {
-        base,
-        node: first.nodeName || first.nodeId,
-        reason: reasonText || t('workflow.status.paused'),
-      })
-      : t('workflow.run.pausedCountInline', { base, count: t('workflow.run.pausedCount', { n: paused.length }) })
-  }
-  return paused.length === 1
-    ? `${base} · ${first.nodeName || first.nodeId}${reason}`
-    : `${base} · ${first.nodeName || first.nodeId}${reason} ${t('workflow.run.pausedNeedsYou', { n: paused.length, node: '' }).trim()}`
 }
 
 /**

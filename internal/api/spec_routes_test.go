@@ -168,3 +168,94 @@ func TestEmbeddedSpec_StructuralIntegrity(t *testing.T) {
 	walk(&root)
 	assert.Empty(t, dangling, "every $ref must point at a defined component schema")
 }
+
+// TestEmbeddedSpec_OperationsComplete guards the three things the handler
+// drift guard cannot see because it only compares path+method pairs:
+//
+//   - every operation declares a non-empty operationId (SpecRoutes surfaces it,
+//     and callers that pick an endpoint by operationId would get "" otherwise);
+//   - every `{param}` in a path has a matching `in: path` parameter (at path
+//     item or operation level, $ref resolved) — an OpenAPI validator rejects
+//     the document otherwise;
+//   - every tag an operation uses is registered in the top-level `tags:` list,
+//     so grouped docs (Swagger UI) have a heading and a description.
+func TestEmbeddedSpec_OperationsComplete(t *testing.T) {
+	var doc struct {
+		Tags []struct {
+			Name string `yaml:"name"`
+		} `yaml:"tags"`
+		Paths map[string]struct {
+			Parameters []parameter `yaml:"parameters"`
+			Get        *operation  `yaml:"get"`
+			Post       *operation  `yaml:"post"`
+			Put        *operation  `yaml:"put"`
+			Patch      *operation  `yaml:"patch"`
+			Delete     *operation  `yaml:"delete"`
+		} `yaml:"paths"`
+		Components components `yaml:"components"`
+	}
+	require.NoError(t, yaml.Unmarshal(specYAML, &doc))
+
+	s := &spec{Components: doc.Components}
+	declaredTags := map[string]bool{}
+	for _, tg := range doc.Tags {
+		declaredTags[tg.Name] = true
+	}
+
+	var missingOpID, missingParam, undeclaredTag []string
+	for path, item := range doc.Paths {
+		itemParams := item.Parameters
+		ops := map[string]*operation{
+			"get": item.Get, "post": item.Post, "put": item.Put,
+			"patch": item.Patch, "delete": item.Delete,
+		}
+		for method, op := range ops {
+			if op == nil {
+				continue
+			}
+			label := upper(method) + " " + path
+			if op.OperationID == "" {
+				missingOpID = append(missingOpID, label)
+			}
+			for _, tag := range op.Tags {
+				if !declaredTags[tag] {
+					undeclaredTag = append(undeclaredTag, label+" -> "+tag)
+				}
+			}
+
+			declared := map[string]bool{}
+			for _, p := range append(append([]parameter{}, itemParams...), op.Parameters...) {
+				r := s.resolve(p)
+				if r.In == "path" {
+					declared[r.Name] = true
+				}
+			}
+			for _, m := range braceVars(path) {
+				if !declared[m] {
+					missingParam = append(missingParam, label+" -> {"+m+"}")
+				}
+			}
+		}
+	}
+
+	assert.Empty(t, missingOpID, "every operation must declare a non-empty operationId")
+	assert.Empty(t, missingParam, "every {param} in a path must have a matching in: path parameter")
+	assert.Empty(t, undeclaredTag, "every tag used by an operation must be listed in top-level tags")
+}
+
+// braceVars returns the names inside `{...}` path templates, in order.
+func braceVars(path string) []string {
+	var out []string
+	for {
+		i := strings.IndexByte(path, '{')
+		if i < 0 {
+			return out
+		}
+		j := strings.IndexByte(path[i:], '}')
+		if j < 0 {
+			return out
+		}
+		out = append(out, path[i+1:i+j])
+		path = path[i+j+1:]
+	}
+}

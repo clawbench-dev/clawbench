@@ -127,7 +127,7 @@ const { tools, loading, loadError, load, save: saveTools } = useMcpTools()
  * 所以 `McpToolsDialog.test.ts` 有一条测试逐个比对两边（顺序也要一致）。
  */
 const GROUP_ORDER: McpToolGroup[] = [
-    'history', 'kb', 'usage', 'task', 'todo', 'workflow', 'agent', 'skill', 'memory', 'mcp',
+    'history', 'session', 'kb', 'usage', 'task', 'todo', 'workflow', 'agent', 'skill', 'memory', 'mcp',
     'profile', 'secret', 'device', 'proxy', 'browser', 'other',
 ]
 

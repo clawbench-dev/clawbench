@@ -33,17 +33,19 @@ type handoffInfo struct {
 }
 
 // routePrompt 是一条「条件提示词」出边的注入信息：用户写的条件 + 隐藏标签值
-// （用边 id，用户看不到）。
+// （用边 id，用户看不到）+ 这条边的显示名字与它指向的节点名（帮模型选对走向）。
 type routePrompt struct {
 	edgeID    string
 	condition string
+	label     string
+	target    string
 }
 
 // routeSpec 是注入给模型的条件边素材：条件提示词（每条出边一条）。
 //
-// fallback 表示这个节点有一条兜底出边（默认边，或无条件边）——有兜底时模型
-// 一个条件都不命中也能走下去；没有兜底时 routes 必须至少写一条，否则这一步
-// 会落「已暂停 · 交出的走向未命中任何连线」。
+// fallback 表示这个节点有无条件出边——有无条件边时模型一个条件都不命中也能
+// 走下去；没有时 routes 必须至少写一条，否则这一步会落「已暂停 · 交出的走向
+// 未命中任何连线」。
 type routeSpec struct {
 	prompts  []routePrompt
 	fallback bool
@@ -59,17 +61,18 @@ func (e *engine) routeLabels(nodeID string) routeSpec {
 func routeLabelsFor(idx *graphIndex, nodeID string) routeSpec {
 	var spec routeSpec
 	for _, edge := range idx.out[nodeID] {
-		if edge.Default || edge.Condition.Type != ConditionPrompt {
-			spec.fallback = true
-		}
 		if edge.Condition.Type != ConditionPrompt {
+			spec.fallback = true
 			continue
 		}
 		cond := strings.TrimSpace(edge.Condition.Prompt)
 		if cond == "" {
 			continue
 		}
-		spec.prompts = append(spec.prompts, routePrompt{edgeID: edge.ID, condition: cond})
+		spec.prompts = append(spec.prompts, routePrompt{
+			edgeID: edge.ID, condition: cond,
+			label: strings.TrimSpace(edge.Label), target: nodeDisplayName(idx, edge.To),
+		})
 	}
 	return spec
 }
@@ -105,19 +108,24 @@ func hasRouteTable(text string) bool {
 	return strings.Contains(text, "出边的条件（命中哪条就把它的边 id 写进 routes")
 }
 
-// routeTable 是条件边 id → 白话条件的对照表（教模型把命中的边 id 写进 routes）。
+// routeTable 是条件边 id → 白话条件（+ 连线名 + 目标节点名）的对照表（教模型
+// 把命中的边 id 写进 routes）。
 //
-// 没有兜底边（没有默认边 / 无条件边）时不能说「都不满足就不写」：那样模型
-// 空着写，这一步必落「走向未命中」的暂停。必须明说至少挑一条最接近的。
+// 没有无条件出边时不能说「都不满足就不写」：那样模型空着写，这一步必落
+// 「走向未命中」的暂停。必须明说至少挑一条最接近的。
 func routeTable(spec routeSpec) string {
 	var b strings.Builder
 	if spec.fallback {
 		b.WriteString("出边的条件（命中哪条就把它的边 id 写进 routes；可以同时命中多条；都不满足就不写）：")
 	} else {
-		b.WriteString("出边的条件（命中哪条就把它的边 id 写进 routes；可以同时命中多条；本节点没有默认边，routes 不能空着——必须至少挑一条最接近的写上）：")
+		b.WriteString("出边的条件（命中哪条就把它的边 id 写进 routes；可以同时命中多条；本节点没有无条件边，routes 不能空着——必须至少挑一条最接近的写上）：")
 	}
 	for _, p := range spec.prompts {
 		b.WriteString("\n- " + p.edgeID + "：" + p.condition)
+		if p.label != "" {
+			b.WriteString("（连线名：" + p.label + "）")
+		}
+		b.WriteString("（去往：" + p.target + "）")
 	}
 	return b.String()
 }
@@ -131,7 +139,7 @@ func routeTable(spec routeSpec) string {
 func handoffInstruction(spec routeSpec) string {
 	routeHint := "可多个；都不满足时可以不写"
 	if !spec.fallback && len(spec.prompts) > 0 {
-		routeHint = "可多个；本节点没有默认边，至少要写一条最接近的"
+		routeHint = "可多个；本节点没有无条件边，至少要写一条最接近的"
 	}
 	var b strings.Builder
 	b.WriteString("完成这一步后，在回复末尾写一张 handoff 交接卡（cb-card 块）：handoff 是交给下一步的内容（Markdown），routes 是命中的出边 id（" + routeHint + "）。")
@@ -166,9 +174,9 @@ func handoffNudgeText() string {
 }
 
 // handoffRouteNudgeText 是无人值守下交出了交接卡、但 routes 一条都没命中
-// （节点又没有默认边）时催它重新选一条走向的那句。
+// （节点又没有无条件边）时催它重新选一条走向的那句。
 func handoffRouteNudgeText(spec routeSpec) string {
-	text := "你交出的交接卡里 routes 没有命中本节点的任何出边（本节点没有默认边，走向不能空着）：请重新输出一张 handoff 交接卡，把最接近的一条（或多条）出边 id 写进 routes。" +
+	text := "你交出的交接卡里 routes 没有命中本节点的任何出边（本节点没有无条件边，走向不能空着）：请重新输出一张 handoff 交接卡，把最接近的一条（或多条）出边 id 写进 routes。" +
 		"只基于已有结果改这张卡，不要重复执行已经做过的步骤。"
 	if ex := handoffExample(); ex != "" {
 		text += "\n" + ex

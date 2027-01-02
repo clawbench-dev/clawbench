@@ -71,7 +71,7 @@ function agentNode(id: string, name: string, x: number, y: number, prompt: strin
 }
 
 function edge(from: string, to: string, label = ''): WorkflowEdge {
-  return { id: nid('e'), from, to, condition: { type: 'none' }, default: false, label, maxLoops: 0 }
+  return { id: nid('e'), from, to, condition: { type: 'none' }, label, maxLoops: 0 }
 }
 
 const REVIEW_PROMPT = `只挑问题，不要重写。逐条列出：问题是什么、为什么是问题、建议怎么改。

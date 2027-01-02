@@ -271,7 +271,7 @@ async function forgetTrustedCerts() {
     await native.forgetTrustedCerts()
     toast.show(t('settings.items.trustedCertsCleared'), { icon: 'success', type: 'success', duration: 3000 })
   } catch {
-    toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 })
+    toast.show(t('settings.saveFailed'), { type: 'warning', duration: 3000 })
   }
 }
 
