@@ -368,6 +368,19 @@
     </DemoCard>
 
     <DemoCard
+      title="UsageProviderIcon"
+      file="web/src/components/common/UsageProviderIcon.vue"
+      desc="用量监控来源的图标：内置提供商按用量侧 id 映射到 AgentIcon 的品牌图标；command 来源画终端图标。"
+      code="<UsageProviderIcon provider=&quot;claude&quot; :size=&quot;20&quot; />
+<UsageProviderIcon provider=&quot;opencode-go&quot; :size=&quot;20&quot; />
+<UsageProviderIcon provider=&quot;command&quot; :size=&quot;20&quot; />"
+    >
+      <div class="icon-row">
+        <UsageProviderIcon v-for="p in usageProviders" :key="p" :provider="p" :size="20" />
+      </div>
+    </DemoCard>
+
+    <DemoCard
       title="FileIcon / FileTreeDirRow / ModelRow / TerminalPreviewCard"
       file="web/src/components/common/FileIcon.vue"
       desc="FileIcon 按扩展名取文件图标（目录用 isDir）；FileTreeDirRow 是文件树目录行；ModelRow 是模型选择行的两行布局；TerminalPreviewCard 是终端主题预览。"
@@ -500,6 +513,7 @@ import SpeakerAvatar from '@/components/common/SpeakerAvatar.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import ProviderIcon from '@/components/common/ProviderIcon.vue'
 import AvatarStack from '@/components/common/AvatarStack.vue'
+import UsageProviderIcon from '@/components/common/UsageProviderIcon.vue'
 import FileIcon from '@/components/common/FileIcon.vue'
 import FileTreeDirRow from '@/components/common/FileTreeDirRow.vue'
 import ModelRow from '@/components/common/ModelRow.vue'
@@ -556,6 +570,8 @@ const dirNode = { path: 'src', name: 'src', isDir: true, count: 42 }
 const dirNode2 = { path: 'src/components', name: 'components', isDir: true, count: 18 }
 const files = ['main.go', 'app.vue', 'index.ts', 'styles.css', 'README.md', 'data.json', 'logo.png']
 const backends = ['claude', 'codebuddy', 'codex', 'opencode', 'qwen', 'kimi', 'cursor', 'builtin']
+
+const usageProviders = ['claude', 'codex', 'codebuddy', 'opencode-go', 'kimi', 'glm', 'minimax', 'command']
 const providers = ['openai', 'anthropic', 'google', 'deepseek', 'qwen', 'claude']
 const members = [
   { id: '1', agentId: 'a1', name: 'Claude', backend: 'claude', isHost: true },

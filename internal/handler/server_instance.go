@@ -44,6 +44,6 @@ func ServeServerInstance(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"instance_id": instanceID,
 		"started_at":  instanceStartedAt.UTC().Format(time.RFC3339Nano),
-		"version":     version.Get(),
+		jsonVersion:   version.Get(),
 	})
 }

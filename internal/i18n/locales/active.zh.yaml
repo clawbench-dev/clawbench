@@ -897,3 +897,22 @@ UsageMonitorNotifyExhaustedBody: "已用 {{.Pct}}%{{.Reset}}"
 UsageMonitorNotifyWarningTitle: "「{{.Name}}」{{.Window}} 额度接近上限"
 UsageMonitorNotifyWarningBody: "已用 {{.Pct}}%{{.Reset}}"
 UsageMonitorNotifyResetSuffix: "，重置时间 {{.Reset}}"
+ConfigCenterBadURL: 配置中心地址不合法
+ConfigCenterUnreachable: "连不上配置中心（{{.URL}}）"
+ConfigCenterHTTPError: "配置中心返回错误（HTTP {{.Status}}）：{{.Body}}"
+ConfigCenterBadResponse: 配置中心返回的内容无法解析
+ConfigCenterEmptyConfig: 配置中心返回的配置为空
+ConfigCenterInvalidConfig: 配置内容不合法
+ConfigCenterNullValue: "配置项 {{.Path}} 的值不能为空（null）"
+ConfigCenterEmptyValue: 配置不能为空
+ConfigCenterNotInteger: "配置项 {{.Path}} 必须是整数，不能是小数"
+ConfigCenterInvalidEnterprise: 企业登录配置不合法
+ConfigCenterCredentialCorrupt: 实例凭证文件损坏
+ConfigCenterRegisterFailed: "注册实例失败（HTTP {{.Status}}）：{{.Body}}"
+ConfigCenterRegisterBadResponse: 注册实例返回内容无法解析
+ConfigCenterNoToken: 配置中心没有返回实例令牌
+ConfigCenterHeartbeatFailed: "发送心跳失败（HTTP {{.Status}}）：{{.Body}}"
+ConfigCenterProfileFailed: "上报用户资料失败（HTTP {{.Status}}）：{{.Body}}"
+ConfigCenterNotConfigured: 还没有配置企业配置中心地址
+ConfigCenterLocalPasswordRequired: 开启企业登录前必须先设置本地密码
+ConfigCenterRegisterConflict: 实例注册冲突，稍后重试

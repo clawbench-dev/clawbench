@@ -58,7 +58,6 @@ const i18n = createI18n({
             history: 'Conversation history',
             session: 'Sessions',
             kb: 'Knowledge base',
-            usage: 'Usage & cost',
             task: 'Scheduled tasks',
             agent: 'Agents',
             skill: 'Skills',

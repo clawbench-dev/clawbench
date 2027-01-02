@@ -35,7 +35,6 @@ var configReferenceExempt = map[string]string{
 	// a value a user types into config.yaml.
 	"skills.repos.project_id": "repo scope, written by the per-project settings UI",
 
-
 	"appearance.local.items.": "gallery manifest written by the upload endpoint",
 	"appearance.bing.":        "wallpaper cache written by the fetch worker",
 }

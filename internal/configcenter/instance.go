@@ -48,14 +48,14 @@ type UserProfile struct {
 	VerifiedAt  string `json:"verified_at"`
 }
 
-// ErrInstanceRejected means the config center does not recognise this
+// ErrInstanceRejected means the config center does not recognize this
 // instance id/token pair (deleted registration, wrong token): the caller
 // should register again with a new id.
-var ErrInstanceRejected = errors.New("配置中心不认这个实例令牌")
+var ErrInstanceRejected = errors.New("config center rejected this instance token")
 
 // ErrInstanceExists means the locally generated instance id is already taken
 // by another registration; generate a new id and retry.
-var ErrInstanceExists = errors.New("实例标识已被注册")
+var ErrInstanceExists = errors.New("instance id is already registered")
 
 // LoadInstanceCredential reads the credential file. A missing file is not an
 // error: it returns the zero credential so the caller can register.
@@ -72,7 +72,7 @@ func LoadInstanceCredential(path string) (InstanceCredential, error) {
 		return cred, nil
 	}
 	if err := json.Unmarshal(data, &cred); err != nil {
-		return InstanceCredential{}, fmt.Errorf("实例凭证文件损坏：%w", err)
+		return InstanceCredential{}, fmt.Errorf("%s: %w", tr("ConfigCenterCredentialCorrupt"), err)
 	}
 	return cred, nil
 }
@@ -122,29 +122,29 @@ func RegisterInstance(ctx context.Context, baseURL string, report InstanceReport
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return "", fmt.Errorf("配置中心地址不合法：%w", err)
+		return "", fmt.Errorf("%s: %w", tr("ConfigCenterBadURL"), err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("连不上配置中心（%s）：%w", baseURL, err)
+		return "", fmt.Errorf("%s: %w", tr("ConfigCenterUnreachable", map[string]any{"URL": baseURL}), err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode == http.StatusConflict {
 		return "", ErrInstanceExists
 	}
 	if resp.StatusCode != http.StatusCreated {
-		return "", fmt.Errorf("注册实例失败（HTTP %d）：%s", resp.StatusCode, truncateBody(data))
+		return "", fmt.Errorf("%s", tr("ConfigCenterRegisterFailed", map[string]any{keyStatus: resp.StatusCode, keyBody: truncateBody(data)}))
 	}
 	var out struct {
 		Token string `json:"token"`
 	}
 	if err := json.Unmarshal(data, &out); err != nil {
-		return "", fmt.Errorf("注册实例返回内容无法解析：%w", err)
+		return "", fmt.Errorf("%s: %w", tr("ConfigCenterRegisterBadResponse"), err)
 	}
 	if strings.TrimSpace(out.Token) == "" {
-		return "", errors.New("配置中心没有返回实例令牌")
+		return "", errors.New(tr("ConfigCenterNoToken"))
 	}
 	return out.Token, nil
 }
@@ -164,21 +164,21 @@ func SendHeartbeat(ctx context.Context, baseURL string, cred InstanceCredential,
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("配置中心地址不合法：%w", err)
+		return fmt.Errorf("%s: %w", tr("ConfigCenterBadURL"), err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+cred.Token)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("连不上配置中心（%s）：%w", baseURL, err)
+		return fmt.Errorf("%s: %w", tr("ConfigCenterUnreachable", map[string]any{"URL": baseURL}), err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusNotFound {
 		return ErrInstanceRejected
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("发送心跳失败（HTTP %d）：%s", resp.StatusCode, truncateBody(data))
+		return fmt.Errorf("%s", tr("ConfigCenterHeartbeatFailed", map[string]any{keyStatus: resp.StatusCode, keyBody: truncateBody(data)}))
 	}
 	return nil
 }
@@ -207,13 +207,13 @@ func ReportUserProfile(ctx context.Context, baseURL string, cred InstanceCredent
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusNotFound {
 		return ErrInstanceRejected
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("上报用户资料失败（HTTP %d）：%s", resp.StatusCode, truncateBody(data))
+		return fmt.Errorf("%s", tr("ConfigCenterProfileFailed", map[string]any{keyStatus: resp.StatusCode, keyBody: truncateBody(data)}))
 	}
 	return nil
 }

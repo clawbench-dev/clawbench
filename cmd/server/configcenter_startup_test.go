@@ -242,3 +242,217 @@ func TestPullConfigCenterAtStartupFallsBackAfterFirstSync(t *testing.T) {
 		t.Fatal("expected error for never-synced instance with unreachable config center")
 	}
 }
+
+func TestPullConfigCenterAtStartup_URLFromRawConfig(t *testing.T) {
+	orig := model.DataDir
+	t.Cleanup(func() { model.DataDir = orig })
+	model.DataDir = t.TempDir()
+	cfgPath := filepath.Join(model.DataDir, "config", "config.yaml")
+
+	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"version": 2,
+			"config": map[string]any{
+				"tts": map[string]any{"engine": "openai"},
+				"markets": map[string]any{"mcp": map[string]any{"sources": []any{
+					map[string]any{"id": "fleet", "type": "mcp-registry", "url": "http://fleet/mcp"},
+				}}},
+			},
+		})
+	}))
+	defer center.Close()
+
+	// The merge runs against the file on disk, so the local market source must
+	// live there (that is what "local hand-added" means at startup).
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, []byte(
+		"port: 20000\nmarkets:\n  mcp:\n    sources:\n      - id: local\n        url: http://local/mcp\n",
+	), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// No CLI url: the center URL comes from raw config's config_center block.
+	raw := map[string]any{
+		"port": 20000,
+		"config_center": map[string]any{
+			"url": center.URL,
+		},
+	}
+	merged, err := pullConfigCenterAtStartup(raw, "", cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	markets, _ := merged["markets"].(map[string]any)
+	mcp, _ := markets["mcp"].(map[string]any)
+	sources, _ := mcp["sources"].([]any)
+	if len(sources) != 2 {
+		t.Fatalf("local market source should be kept alongside remote: %+v", sources)
+	}
+	meta := merged["config_center"].(map[string]any)
+	if meta["url"] != center.URL || meta["last_version"] != 2 {
+		t.Fatalf("meta = %+v", meta)
+	}
+
+	// No url anywhere → returns raw unchanged, no error.
+	if out, err := pullConfigCenterAtStartup(map[string]any{"port": 1}, "", cfgPath); err != nil || out["port"] != 1 {
+		t.Fatalf("no-url pull = %+v, %v", out, err)
+	}
+}
+
+func TestPullConfigCenterAtStartup_ValidationFailures(t *testing.T) {
+	orig := model.DataDir
+	t.Cleanup(func() { model.DataDir = orig })
+
+	cases := []struct {
+		name   string
+		config map[string]any
+	}{
+		{"unknown key", map[string]any{"not_a_key": 1}},
+		{"invalid enterprise", map[string]any{"auth": map[string]any{"enterprise": map[string]any{
+			"enabled": true, "kind": "oidc",
+		}}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			model.DataDir = t.TempDir()
+			cfgPath := filepath.Join(model.DataDir, "config", "config.yaml")
+			center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{"version": 2, "config": tc.config})
+			}))
+			defer center.Close()
+
+			// First sync: invalid config must block startup.
+			if _, err := pullConfigCenterAtStartup(map[string]any{"port": 20000}, center.URL, cfgPath); err == nil {
+				t.Fatal("invalid remote config accepted")
+			}
+		})
+	}
+}
+
+func TestPullConfigCenterAtStartup_FallbackRecordsErrorOnce(t *testing.T) {
+	orig := model.DataDir
+	t.Cleanup(func() { model.DataDir = orig })
+	model.DataDir = t.TempDir()
+	cfgPath := filepath.Join(model.DataDir, "config", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Seed a previously synced config with no url/last_error yet.
+	if err := os.WriteFile(cfgPath, []byte("port: 20000\nconfig_center:\n  last_version: 3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	raw := map[string]any{"port": 20000, "config_center": map[string]any{"last_version": 3}}
+
+	out, err := pullConfigCenterAtStartup(raw, "http://127.0.0.1:1", cfgPath)
+	if err != nil {
+		t.Fatalf("previously synced instance should start offline: %v", err)
+	}
+	meta := out["config_center"].(map[string]any)
+	if meta["last_error"] == "" {
+		t.Fatal("last_error not recorded")
+	}
+	// A second identical failure must be a no-op (same url, same error).
+	out2, err := pullConfigCenterAtStartup(out, "http://127.0.0.1:1", cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta2 := out2["config_center"].(map[string]any)
+	if meta2["last_error"] != meta["last_error"] {
+		t.Fatalf("last_error changed on repeat: %v vs %v", meta2["last_error"], meta["last_error"])
+	}
+}
+
+func TestIntValue_TypeBranches(t *testing.T) {
+	if intValue(int(5)) != 5 || intValue(int64(6)) != 6 || intValue(float64(7)) != 7 {
+		t.Fatal("intValue numeric branches wrong")
+	}
+	if intValue("nope") != 0 || intValue(nil) != 0 {
+		t.Fatal("intValue default branch wrong")
+	}
+}
+
+func TestPreviouslySynced(t *testing.T) {
+	if previouslySynced(nil) {
+		t.Fatal("nil raw should not be previously synced")
+	}
+	if previouslySynced(map[string]any{"port": 1}) {
+		t.Fatal("no config_center block should not be previously synced")
+	}
+	if previouslySynced(map[string]any{"config_center": map[string]any{"last_version": 0}}) {
+		t.Fatal("last_version 0 should not be previously synced")
+	}
+	if !previouslySynced(map[string]any{"config_center": map[string]any{"last_version": 3}}) {
+		t.Fatal("last_version > 0 should be previously synced")
+	}
+}
+
+// A remote config that parses as a model.Config but breaks a value rule the
+// settings endpoint enforces (an unknown language) must be rejected by the
+// startup path too.
+func TestPullConfigCenterAtStartup_RejectsValueRuleViolation(t *testing.T) {
+	orig := model.DataDir
+	t.Cleanup(func() { model.DataDir = orig })
+	model.DataDir = t.TempDir()
+	cfgPath := filepath.Join(model.DataDir, "config", "config.yaml")
+
+	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"version": 2,
+			"config":  map[string]any{"language": "xx"},
+		})
+	}))
+	defer center.Close()
+
+	if _, err := pullConfigCenterAtStartup(map[string]any{"port": 20000}, center.URL, cfgPath); err == nil {
+		t.Fatal("value-rule violation accepted at startup")
+	}
+}
+
+// Recording a startup sync failure on a config file that has no config_center
+// block yet must create the block rather than panic on a nil map.
+func TestPullConfigCenterAtStartup_RecordsErrorWithoutMetaBlock(t *testing.T) {
+	orig := model.DataDir
+	t.Cleanup(func() { model.DataDir = orig })
+	model.DataDir = t.TempDir()
+	cfgPath := filepath.Join(model.DataDir, "config", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, []byte("port: 20000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	raw := map[string]any{"port": 20000, "config_center": map[string]any{"last_version": 3}}
+
+	out, err := pullConfigCenterAtStartup(raw, "http://127.0.0.1:1", cfgPath)
+	if err != nil {
+		t.Fatalf("previously synced instance should start offline: %v", err)
+	}
+	meta, ok := out["config_center"].(map[string]any)
+	if !ok || meta["last_error"] == nil {
+		t.Fatalf("last_error not recorded into a fresh config_center block: %+v", out)
+	}
+}
+
+// When the config file cannot be rewritten, the startup failure recording is
+// best-effort: startup continues with the caller's fallback view.
+func TestPullConfigCenterAtStartup_FailureRecordingIsBestEffort(t *testing.T) {
+	orig := model.DataDir
+	t.Cleanup(func() { model.DataDir = orig })
+	model.DataDir = t.TempDir()
+	cfgPath := filepath.Join(model.DataDir, "config", "config.yaml")
+	// A directory at the config path makes UpdateAt's read fail.
+	if err := os.MkdirAll(cfgPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw := map[string]any{"port": 20000, "config_center": map[string]any{"last_version": 3}}
+
+	out, err := pullConfigCenterAtStartup(raw, "http://127.0.0.1:1", cfgPath)
+	if err != nil {
+		t.Fatalf("startup should continue with the fallback view: %v", err)
+	}
+	if out["port"] != 20000 {
+		t.Fatalf("fallback view lost: %+v", out)
+	}
+}

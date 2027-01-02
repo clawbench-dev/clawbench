@@ -446,7 +446,6 @@ func pushSessionTerminal(sessionID, status string) {
 			_ = DeletePendingEvent(msg.ID)
 		}
 	}
-
 }
 
 // markTerminalPushDone atomically claims the single terminal push slot for a session.

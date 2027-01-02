@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"clawbench/internal/configcenter"
+	"clawbench/internal/i18n"
 	"clawbench/internal/model"
 	"clawbench/internal/version"
 )
@@ -68,7 +69,7 @@ func ensureInstanceCredentialLocked(ctx context.Context, centerURL string) (conf
 		cred.InstanceID = id
 	}
 	_, applied := readConfigCenterState()
-	for attempt := 0; attempt < 2; attempt++ {
+	for range 2 {
 		token, regErr := configcenter.RegisterInstance(ctx, centerURL, buildInstanceReport(cred.InstanceID, applied), 5*time.Second)
 		if errors.Is(regErr, configcenter.ErrInstanceExists) {
 			id, idErr := configcenter.NewInstanceID()
@@ -87,7 +88,7 @@ func ensureInstanceCredentialLocked(ctx context.Context, centerURL string) (conf
 		}
 		return cred, nil
 	}
-	return cred, errors.New("实例注册冲突，稍后重试")
+	return cred, errors.New(i18n.BackgroundText("ConfigCenterRegisterConflict"))
 }
 
 // resetInstanceCredential forgets the rejected token and picks a fresh
@@ -132,7 +133,7 @@ func startConfigCenterHeartbeat(parent context.Context) {
 			}
 			ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 			defer cancel()
-			for attempt := 0; attempt < 2; attempt++ {
+			for range 2 {
 				cred, err := ensureInstanceCredential(ctx, centerURL)
 				if err != nil {
 					logOnce(err)
@@ -193,7 +194,7 @@ func reportEnterpriseProfileAsync(id *model.EnterpriseIdentity) {
 			Source:      snapshot.Source,
 			VerifiedAt:  snapshot.VerifiedAt.Format(time.RFC3339),
 		}
-		for attempt := 0; attempt < 2; attempt++ {
+		for range 2 {
 			cred, err := ensureInstanceCredential(ctx, centerURL)
 			if err != nil {
 				slog.Warn("config center: register for profile report failed", "identity", identityKey, "err", err)

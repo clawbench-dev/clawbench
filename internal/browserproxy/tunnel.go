@@ -180,7 +180,7 @@ func (h *Hub) dial(t *tunnel, host string, port int) {
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
-		slog.Info("browserproxy: 拨号失败", "device_id", t.deviceID, "host", host, "port", port, "err", err.Error())
+		slog.Info("browserproxy: dial failed", "device_id", t.deviceID, "host", host, "port", port, "err", err.Error())
 		h.remove(t.id)
 		t.finish()
 		t.send(Frame{Type: FrameReady, TunnelID: t.id, OK: false, Error: err.Error()})

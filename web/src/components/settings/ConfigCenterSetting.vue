@@ -9,7 +9,7 @@
 
     <template v-else>
       <div v-if="loadError" class="cc-msg cc-msg--error">
-        {{ t('settings.items.configCenterLoadFailed') }}：{{ loadError }}
+        {{ t('settings.items.configCenterLoadFailedDetail', { error: loadError }) }}
       </div>
       <template v-else>
         <div class="cc-panel__list">

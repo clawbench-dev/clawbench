@@ -93,7 +93,7 @@ func monitorNameTaken(name string, excludeID int64) bool {
 func CreateMonitor(m Monitor) (*Monitor, error) {
 	m = m.Normalized()
 	if err := ValidateMonitor(m); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	if monitorNameTaken(m.Name, 0) {
 		return nil, ErrNameTaken
@@ -124,45 +124,50 @@ func CreateMonitor(m Monitor) (*Monitor, error) {
 	return GetMonitor(id)
 }
 
+// applyMonitorPatch copies the fields set in patch onto m.
+func applyMonitorPatch(m Monitor, patch MonitorPatch) Monitor {
+	if patch.Name != nil {
+		m.Name = *patch.Name
+	}
+	if patch.Provider != nil {
+		m.Provider = *patch.Provider
+	}
+	if patch.Command != nil {
+		m.Command = *patch.Command
+	}
+	if patch.ClearSecret {
+		m.Secret = ""
+	} else if patch.Secret != nil {
+		m.Secret = *patch.Secret
+	}
+	if patch.IntervalSeconds != nil {
+		m.IntervalSeconds = *patch.IntervalSeconds
+	}
+	if patch.TimeoutSeconds != nil {
+		m.TimeoutSeconds = *patch.TimeoutSeconds
+	}
+	if patch.Enabled != nil {
+		m.Enabled = *patch.Enabled
+	}
+	if patch.NotifyThreshold != nil {
+		m.NotifyThreshold = *patch.NotifyThreshold
+	}
+	if patch.NotifyExhausted != nil {
+		m.NotifyExhausted = *patch.NotifyExhausted
+	}
+	return m
+}
+
 // UpdateMonitor applies a partial update.
 func UpdateMonitor(id int64, patch MonitorPatch) (*Monitor, error) {
 	current, err := GetMonitor(id)
 	if err != nil {
 		return nil, err
 	}
-	next := *current
-	if patch.Name != nil {
-		next.Name = *patch.Name
-	}
-	if patch.Provider != nil {
-		next.Provider = *patch.Provider
-	}
-	if patch.Command != nil {
-		next.Command = *patch.Command
-	}
-	if patch.ClearSecret {
-		next.Secret = ""
-	} else if patch.Secret != nil {
-		next.Secret = *patch.Secret
-	}
-	if patch.IntervalSeconds != nil {
-		next.IntervalSeconds = *patch.IntervalSeconds
-	}
-	if patch.TimeoutSeconds != nil {
-		next.TimeoutSeconds = *patch.TimeoutSeconds
-	}
-	if patch.Enabled != nil {
-		next.Enabled = *patch.Enabled
-	}
-	if patch.NotifyThreshold != nil {
-		next.NotifyThreshold = *patch.NotifyThreshold
-	}
-	if patch.NotifyExhausted != nil {
-		next.NotifyExhausted = *patch.NotifyExhausted
-	}
+	next := applyMonitorPatch(*current, patch)
 	next = next.Normalized()
 	if err := ValidateMonitor(next); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	if monitorNameTaken(next.Name, id) {
 		return nil, ErrNameTaken

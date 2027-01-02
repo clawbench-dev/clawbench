@@ -101,7 +101,7 @@ describe('UsageMonitorsSetting', () => {
 
   it('toggles a monitor through updateMonitor', async () => {
     const wrapper = mount(UsageMonitorsSetting)
-    await wrapper.get('[data-action="toggle-monitor-1"]').trigger('click')
+    await wrapper.get('[data-action="toggle-monitor-1"]').setValue(false)
     expect(mockUpdate).toHaveBeenCalledWith(1, expect.objectContaining({ enabled: false }))
   })
   it('prefills the display name and explains a missing name instead of sending', async () => {

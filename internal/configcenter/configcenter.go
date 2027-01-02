@@ -24,6 +24,12 @@ import (
 
 const DefaultTimeout = 10 * time.Second
 
+// Template placeholder names shared by the HTTP error messages.
+const (
+	keyBody   = "Body"
+	keyStatus = "Status"
+)
+
 // Bootstrap is what GET /api/config-center/bootstrap returns.
 type Bootstrap struct {
 	Version   int            `json:"version"`
@@ -40,7 +46,7 @@ type UserConfig struct {
 // ProtectedPaths are fields every instance owns locally. A shared value would
 // break the instance (same port/password) or erase runtime state. The fleet
 // validates the same list before publishing; this is the second line of
-// defence.
+// defense.
 var ProtectedPaths = []string{
 	"port",
 	"host",
@@ -87,22 +93,22 @@ func FetchBootstrap(ctx context.Context, baseURL string, timeout time.Duration) 
 	endpoint := strings.TrimRight(strings.TrimSpace(baseURL), "/") + "/api/config-center/bootstrap"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, http.NoBody)
 	if err != nil {
-		return out, fmt.Errorf("配置中心地址不合法：%w", err)
+		return out, fmt.Errorf("%s: %w", tr("ConfigCenterBadURL"), err)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return out, fmt.Errorf("连不上配置中心（%s）：%w", baseURL, err)
+		return out, fmt.Errorf("%s: %w", tr("ConfigCenterUnreachable", map[string]any{"URL": baseURL}), err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode != http.StatusOK {
-		return out, fmt.Errorf("配置中心返回错误（HTTP %d）：%s", resp.StatusCode, truncateBody(body))
+		return out, fmt.Errorf("%s", tr("ConfigCenterHTTPError", map[string]any{keyStatus: resp.StatusCode, keyBody: truncateBody(body)}))
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
-		return out, fmt.Errorf("配置中心返回的内容无法解析：%w", err)
+		return out, fmt.Errorf("%s: %w", tr("ConfigCenterBadResponse"), err)
 	}
 	if out.Config == nil {
-		return out, errors.New("配置中心返回的配置为空")
+		return out, errors.New(tr("ConfigCenterEmptyConfig"))
 	}
 	return out, nil
 }
@@ -123,13 +129,13 @@ func FetchUserConfig(ctx context.Context, baseURL, identity string, timeout time
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, nil // no per-user override
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("配置中心返回错误（HTTP %d）：%s", resp.StatusCode, truncateBody(body))
+		return nil, fmt.Errorf("%s", tr("ConfigCenterHTTPError", map[string]any{keyStatus: resp.StatusCode, keyBody: truncateBody(body)}))
 	}
 	var out UserConfig
 	if err := json.Unmarshal(body, &out); err != nil {
@@ -267,8 +273,8 @@ func Validate(merged map[string]any) error {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	var cfg model.Config
-	if err := dec.Decode(&cfg); err != nil && err != io.EOF {
-		return fmt.Errorf("配置内容不合法：%w", err)
+	if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("%s: %w", tr("ConfigCenterInvalidConfig"), err)
 	}
 	return nil
 }
@@ -285,9 +291,9 @@ func validateFractionalNumbers(path string, v any) error {
 	switch val := v.(type) {
 	case nil:
 		if path != "" {
-			return fmt.Errorf("配置项 %q 的值不能为空（null）", path)
+			return fmt.Errorf("%s", tr("ConfigCenterNullValue", map[string]any{"Path": path}))
 		}
-		return errors.New("配置不能为空")
+		return errors.New(tr("ConfigCenterEmptyValue"))
 	case map[string]any:
 		for k, child := range val {
 			next := k
@@ -306,7 +312,7 @@ func validateFractionalNumbers(path string, v any) error {
 		}
 	case float64:
 		if val != math.Trunc(val) && !fractionalAllowed[path] {
-			return fmt.Errorf("配置项 %q 必须是整数，不能是小数", path)
+			return fmt.Errorf("%s", tr("ConfigCenterNotInteger", map[string]any{"Path": path}))
 		}
 	}
 	return nil
@@ -332,7 +338,7 @@ func ValidateEnterprise(merged map[string]any) error {
 	ent := cfg.Auth.Enterprise
 	ent.ApplyEnterpriseDefaults()
 	if err := ent.Validate(); err != nil {
-		return fmt.Errorf("企业登录配置不合法：%w", err)
+		return fmt.Errorf("%s: %w", tr("ConfigCenterInvalidEnterprise"), err)
 	}
 	return nil
 }

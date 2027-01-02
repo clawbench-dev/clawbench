@@ -61,29 +61,29 @@ func detectBuiltin(id string) (bool, string) {
 	switch id {
 	case ProviderClaude:
 		if claudeAccessToken() != "" {
-			return true, tr("UsageProviderDetected", map[string]any{"Name": "Claude Code"})
+			return true, tr("UsageProviderDetected", map[string]any{keyName: "Claude Code"})
 		}
-		return false, tr("UsageProviderNotDetected", map[string]any{"Name": "Claude Code"})
+		return false, tr("UsageProviderNotDetected", map[string]any{keyName: "Claude Code"})
 	case ProviderCodex:
 		if tok, _ := codexCredentials(); tok != "" {
-			return true, tr("UsageProviderDetected", map[string]any{"Name": "Codex"})
+			return true, tr("UsageProviderDetected", map[string]any{keyName: "Codex"})
 		}
-		return false, tr("UsageProviderNotDetected", map[string]any{"Name": "Codex"})
+		return false, tr("UsageProviderNotDetected", map[string]any{keyName: "Codex"})
 	case ProviderCodeBuddy:
 		if _, _, _, err := codeBuddyCredentials(); err == nil {
-			return true, tr("UsageProviderDetected", map[string]any{"Name": "CodeBuddy"})
+			return true, tr("UsageProviderDetected", map[string]any{keyName: "CodeBuddy"})
 		}
-		return false, tr("UsageProviderNotDetected", map[string]any{"Name": "CodeBuddy"})
+		return false, tr("UsageProviderNotDetected", map[string]any{keyName: "CodeBuddy"})
 	case ProviderOpenCodeGo:
 		if openCodeGoKey() != "" {
-			return true, tr("UsageProviderDetected", map[string]any{"Name": "OpenCode Go"})
+			return true, tr("UsageProviderDetected", map[string]any{keyName: "OpenCode Go"})
 		}
-		return false, tr("UsageProviderNotDetected", map[string]any{"Name": "OpenCode Go"})
+		return false, tr("UsageProviderNotDetected", map[string]any{keyName: "OpenCode Go"})
 	case ProviderKimi:
 		if kimiKey() != "" {
-			return true, tr("UsageProviderDetected", map[string]any{"Name": "Kimi Code"})
+			return true, tr("UsageProviderDetected", map[string]any{keyName: "Kimi Code"})
 		}
-		return false, tr("UsageProviderNotDetected", map[string]any{"Name": "Kimi Code"})
+		return false, tr("UsageProviderNotDetected", map[string]any{keyName: "Kimi Code"})
 	}
 	return false, ""
 }
@@ -154,6 +154,7 @@ func fptr(f *flexFloat) *float64 {
 }
 
 func httpJSON(ctx context.Context, method, url string, headers map[string]string, body []byte, out any) error {
+	//nolint:gosec // G704: url is built by this package's built-in adapters, not user input
 	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -169,14 +170,14 @@ func httpJSON(ctx context.Context, method, url string, headers map[string]string
 		req.Header.Set("User-Agent", "ClawBench")
 	}
 	client := &http.Client{Timeout: 20 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := client.Do(req) //nolint:gosec // G704: same as above — the target URL is a built-in provider endpoint
 	if err != nil {
-		return fmt.Errorf("%s", tr("UsageMonitorErrRequestFailed", map[string]any{"Err": err.Error()}))
+		return fmt.Errorf("%s", tr("UsageMonitorErrRequestFailed", map[string]any{keyErr: err.Error()}))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
 	if err != nil {
-		return fmt.Errorf("%s", tr("UsageMonitorErrReadResponse", map[string]any{"Err": err.Error()}))
+		return fmt.Errorf("%s", tr("UsageMonitorErrReadResponse", map[string]any{keyErr: err.Error()}))
 	}
 	if resp.StatusCode >= 400 {
 		msg := strings.TrimSpace(string(raw))
@@ -187,7 +188,7 @@ func httpJSON(ctx context.Context, method, url string, headers map[string]string
 	}
 	if out != nil {
 		if err := json.Unmarshal(raw, out); err != nil {
-			return fmt.Errorf("%s", tr("UsageMonitorErrInvalidJSON", map[string]any{"Err": err.Error()}))
+			return fmt.Errorf("%s", tr("UsageMonitorErrInvalidJSON", map[string]any{keyErr: err.Error()}))
 		}
 	}
 	return nil
@@ -410,7 +411,7 @@ func fetchClaude(ctx context.Context, m Monitor) (*Snapshot, error) {
 		} `json:"limits"`
 	}
 	headers := map[string]string{
-		"Authorization":     "Bearer " + token,
+		headerAuth:          "Bearer " + token,
 		"anthropic-beta":    "oauth-2025-04-20",
 		"anthropic-version": "2023-06-01",
 	}
@@ -440,7 +441,7 @@ func fetchClaude(ctx context.Context, m Monitor) (*Snapshot, error) {
 		}
 		seen[lower] = true
 		snap.Extras = append(snap.Extras, &Window{
-			Label: tr("UsageMonitorLabelModelWeek", map[string]any{"Name": name}), UsedPercent: fptr(lim.Percent), ResetsAt: lim.Resets,
+			Label: tr("UsageMonitorLabelModelWeek", map[string]any{keyName: name}), UsedPercent: fptr(lim.Percent), ResetsAt: lim.Resets,
 		})
 	}
 	return snap, nil
@@ -490,7 +491,7 @@ func fetchCodex(ctx context.Context, m Monitor) (*Snapshot, error) {
 	if token == "" {
 		return nil, fmt.Errorf("%s", tr("UsageMonitorErrNoCodexLogin"))
 	}
-	headers := map[string]string{"Authorization": "Bearer " + token}
+	headers := map[string]string{headerAuth: "Bearer " + token}
 	if accountID != "" {
 		headers["ChatGPT-Account-Id"] = accountID
 	}
@@ -526,28 +527,8 @@ func fetchCodex(ctx context.Context, m Monitor) (*Snapshot, error) {
 	now := time.Now()
 	snap := &Snapshot{Plan: resp.PlanType, Windows: NewEmptyWindows()}
 	if resp.RateLimit != nil {
-		for _, item := range []struct {
-			slot string
-			w    *codexWindow
-		}{
-			{Window5h, resp.RateLimit.PrimaryWindow},
-			{WindowWeek, resp.RateLimit.SecondaryWindow},
-		} {
-			w := codexToWindow(item.w, now)
-			if w == nil {
-				continue
-			}
-			kind := codexWindowKind(item.w)
-			if kind == "" {
-				kind = item.slot
-			}
-			if snap.Windows[kind] == nil {
-				snap.Windows[kind] = w
-			} else if kind != Window5h && kind != WindowWeek && kind != WindowMonth {
-				w.Label = tr("UsageMonitorLabelAdditionalWindow")
-				snap.Extras = append(snap.Extras, w)
-			}
-		}
+		codexAddWindow(snap, resp.RateLimit.PrimaryWindow, Window5h, now)
+		codexAddWindow(snap, resp.RateLimit.SecondaryWindow, WindowWeek, now)
 	}
 	for _, add := range resp.AdditionalRateLimits {
 		if add.RateLimit == nil {
@@ -564,6 +545,27 @@ func fetchCodex(ctx context.Context, m Monitor) (*Snapshot, error) {
 		snap.Balances = append(snap.Balances, &Window{Label: "Credits", Remaining: &bal, Unit: "usd"})
 	}
 	return snap, nil
+}
+
+// codexAddWindow puts one rate-limit window into its slot: the three fixed
+// windows fill their slot (first one wins), any other window goes to Extras.
+func codexAddWindow(snap *Snapshot, cw *codexWindow, slot string, now time.Time) {
+	w := codexToWindow(cw, now)
+	if w == nil {
+		return
+	}
+	kind := codexWindowKind(cw)
+	if kind == "" {
+		kind = slot
+	}
+	if snap.Windows[kind] == nil {
+		snap.Windows[kind] = w
+		return
+	}
+	if kind != Window5h && kind != WindowWeek && kind != WindowMonth {
+		w.Label = tr("UsageMonitorLabelAdditionalWindow")
+		snap.Extras = append(snap.Extras, w)
+	}
 }
 
 // ── CodeBuddy ──────────────────────────────────────────────────────────────
@@ -602,28 +604,18 @@ func fetchCodeBuddy(ctx context.Context, m Monitor) (*Snapshot, error) {
 		} `json:"data"`
 	}
 	headers := map[string]string{
-		"Authorization": "Bearer " + token,
-		"User-Agent":    "ClawBench",
+		headerAuth:   "Bearer " + token,
+		"User-Agent": "ClawBench",
 	}
 	if err := httpJSON(ctx, http.MethodPost, "https://"+domain+"/v2/billing/meter/get-user-resource", headers, body, &resp); err != nil {
 		return nil, err
 	}
 	if resp.Code != 0 {
-		return nil, fmt.Errorf("%s", tr("UsageMonitorErrCodeBuddyAPI", map[string]any{"Code": resp.Code, "Msg": resp.Msg}))
+		return nil, fmt.Errorf("%s", tr("UsageMonitorErrCodeBuddyAPI", map[string]any{keyCode: resp.Code, keyMsg: resp.Msg}))
 	}
 	snap := &Snapshot{Account: account, Windows: NewEmptyWindows()}
-	var total, remain, used float64
-	for _, a := range resp.Data.Response.Data.Accounts {
-		if a.CycleTotalCapacity != nil {
-			total += float64(*a.CycleTotalCapacity)
-		}
-		if a.CycleRemainCapacity != nil {
-			remain += float64(*a.CycleRemainCapacity)
-		}
-		if a.CycleUsedCapacity != nil {
-			used += float64(*a.CycleUsedCapacity)
-		}
-	}
+	accounts := resp.Data.Response.Data.Accounts
+	total, remain, used := codeBuddyTotals(accounts)
 	if total == 0 && resp.Data.Response.Data.TotalDosage != nil {
 		total = float64(*resp.Data.Response.Data.TotalDosage)
 	}
@@ -639,6 +631,27 @@ func fetchCodeBuddy(ctx context.Context, m Monitor) (*Snapshot, error) {
 		})
 	}
 	return snap, nil
+}
+
+// codeBuddyTotals sums the per-account capacity fields.
+func codeBuddyTotals(accounts []struct {
+	CycleTotalCapacity  *flexFloat `json:"CycleTotalCapacity"`
+	CycleRemainCapacity *flexFloat `json:"CycleRemainCapacity"`
+	CycleUsedCapacity   *flexFloat `json:"CycleUsedCapacity"`
+},
+) (total, remain, used float64) {
+	for _, a := range accounts {
+		if a.CycleTotalCapacity != nil {
+			total += float64(*a.CycleTotalCapacity)
+		}
+		if a.CycleRemainCapacity != nil {
+			remain += float64(*a.CycleRemainCapacity)
+		}
+		if a.CycleUsedCapacity != nil {
+			used += float64(*a.CycleUsedCapacity)
+		}
+	}
+	return total, remain, used
 }
 
 // ── OpenCode Go ────────────────────────────────────────────────────────────
@@ -670,7 +683,7 @@ func fetchOpenCodeGo(ctx context.Context, m Monitor) (*Snapshot, error) {
 			} `json:"monthly"`
 		} `json:"usage"`
 	}
-	headers := map[string]string{"Authorization": "Bearer " + key}
+	headers := map[string]string{headerAuth: "Bearer " + key}
 	if err := httpJSON(ctx, http.MethodGet, "https://opencode.ai/zen/go/v1/usage", headers, nil, &resp); err != nil {
 		return nil, err
 	}
@@ -681,7 +694,7 @@ func fetchOpenCodeGo(ctx context.Context, m Monitor) (*Snapshot, error) {
 		}
 		w := &Window{UsedPercent: fptr(pct), ResetsAt: resets}
 		if strings.EqualFold(status, "rate-limited") {
-			w.Status = "exhausted"
+			w.Status = statusExhausted
 		}
 		snap.Windows[kind] = w
 	}
@@ -749,7 +762,7 @@ func fetchKimi(ctx context.Context, m Monitor) (*Snapshot, error) {
 			Detail kimiDetail `json:"detail"`
 		} `json:"limits"`
 	}
-	headers := map[string]string{"Authorization": "Bearer " + key}
+	headers := map[string]string{headerAuth: "Bearer " + key}
 	if err := httpJSON(ctx, http.MethodGet, base+"/usages", headers, nil, &resp); err != nil {
 		return nil, err
 	}
@@ -762,38 +775,68 @@ func fetchKimi(ctx context.Context, m Monitor) (*Snapshot, error) {
 		if w == nil || item.Window.Duration == nil {
 			continue
 		}
-		d := float64(*item.Window.Duration)
-		unit := strings.ToUpper(item.Window.TimeUnit)
-		var minutes float64
-		switch {
-		case strings.Contains(unit, "MINUTE"):
-			minutes = d
-		case strings.Contains(unit, "HOUR"):
-			minutes = d * 60
-		case strings.Contains(unit, "DAY"):
-			minutes = d * 24 * 60
-		default:
+		minutes, ok := kimiWindowMinutes(float64(*item.Window.Duration), item.Window.TimeUnit)
+		if !ok {
 			continue
 		}
-		switch {
-		case minutes >= 290 && minutes <= 310:
-			snap.Windows[Window5h] = w
-		case minutes >= 10000 && minutes <= 10160:
-			if snap.Windows[WindowWeek] == nil {
-				snap.Windows[WindowWeek] = w
-			} else {
-				w.Label = tr("UsageMonitorLabelRollingWeek")
-				snap.Extras = append(snap.Extras, w)
-			}
-		default:
-			w.Label = tr("UsageMonitorLabelMinuteWindow", map[string]any{"Minutes": int(minutes)})
-			snap.Extras = append(snap.Extras, w)
-		}
+		kimiPlaceWindow(snap, w, minutes)
 	}
 	return snap, nil
 }
 
+// kimiWindowMinutes converts a duration + time unit into minutes.
+func kimiWindowMinutes(d float64, timeUnit string) (float64, bool) {
+	unit := strings.ToUpper(timeUnit)
+	switch {
+	case strings.Contains(unit, "MINUTE"):
+		return d, true
+	case strings.Contains(unit, "HOUR"):
+		return d * 60, true
+	case strings.Contains(unit, "DAY"):
+		return d * 24 * 60, true
+	default:
+		return 0, false
+	}
+}
+
+// kimiPlaceWindow puts one limit window into the fixed slot its length maps
+// to; anything else (or a second week window) goes to Extras.
+func kimiPlaceWindow(snap *Snapshot, w *Window, minutes float64) {
+	switch {
+	case minutes >= 290 && minutes <= 310:
+		snap.Windows[Window5h] = w
+	case minutes >= 10000 && minutes <= 10160:
+		if snap.Windows[WindowWeek] == nil {
+			snap.Windows[WindowWeek] = w
+		} else {
+			w.Label = tr("UsageMonitorLabelRollingWeek")
+			snap.Extras = append(snap.Extras, w)
+		}
+	default:
+		w.Label = tr("UsageMonitorLabelMinuteWindow", map[string]any{"Minutes": int(minutes)})
+		snap.Extras = append(snap.Extras, w)
+	}
+}
+
 // ── GLM / 智谱 ─────────────────────────────────────────────────────────────
+
+// glmResponse is the payload of the GLM usage quota endpoint.
+type glmResponse struct {
+	Success bool   `json:"success"`
+	Code    int    `json:"code"`
+	Msg     string `json:"msg"`
+	Data    *struct {
+		Level  string `json:"level"`
+		Limits []struct {
+			Type          string     `json:"type"`
+			Unit          *flexFloat `json:"unit"`
+			Percentage    *flexFloat `json:"percentage"`
+			NextResetTime *flexFloat `json:"nextResetTime"`
+			Usage         *flexFloat `json:"usage"`
+			CurrentValue  *flexFloat `json:"currentValue"`
+		} `json:"limits"`
+	} `json:"data"`
+}
 
 func fetchGLM(ctx context.Context, m Monitor) (*Snapshot, error) {
 	key := apiKeyFor(m, "ZAI_API_KEY", "GLM_API_KEY")
@@ -804,84 +847,60 @@ func fetchGLM(ctx context.Context, m Monitor) (*Snapshot, error) {
 	if base == "" {
 		base = "https://api.z.ai"
 	}
-	var resp struct {
-		Success bool   `json:"success"`
-		Code    int    `json:"code"`
-		Msg     string `json:"msg"`
-		Data    *struct {
-			Level  string `json:"level"`
-			Limits []struct {
-				Type          string     `json:"type"`
-				Unit          *flexFloat `json:"unit"`
-				Percentage    *flexFloat `json:"percentage"`
-				NextResetTime *flexFloat `json:"nextResetTime"`
-				Usage         *flexFloat `json:"usage"`
-				CurrentValue  *flexFloat `json:"currentValue"`
-			} `json:"limits"`
-		} `json:"data"`
-	}
+	var resp glmResponse
 	url := base + "/api/monitor/usage/quota/limit"
-	headers := map[string]string{"Authorization": "Bearer " + key}
+	headers := map[string]string{headerAuth: "Bearer " + key}
 	err := httpJSON(ctx, http.MethodGet, url, headers, nil, &resp)
 	if err != nil && (strings.Contains(err.Error(), "HTTP 401") || strings.Contains(err.Error(), "HTTP 403")) {
-		headers["Authorization"] = key
-		resp = struct {
-			Success bool   `json:"success"`
-			Code    int    `json:"code"`
-			Msg     string `json:"msg"`
-			Data    *struct {
-				Level  string `json:"level"`
-				Limits []struct {
-					Type          string     `json:"type"`
-					Unit          *flexFloat `json:"unit"`
-					Percentage    *flexFloat `json:"percentage"`
-					NextResetTime *flexFloat `json:"nextResetTime"`
-					Usage         *flexFloat `json:"usage"`
-					CurrentValue  *flexFloat `json:"currentValue"`
-				} `json:"limits"`
-			} `json:"data"`
-		}{}
+		// Some deployments accept the key without the Bearer prefix.
+		headers[headerAuth] = key
+		resp = glmResponse{}
 		err = httpJSON(ctx, http.MethodGet, url, headers, nil, &resp)
 	}
 	if err != nil {
 		return nil, err
 	}
 	if !resp.Success || (resp.Code != 0 && resp.Code != 200) {
-		return nil, fmt.Errorf("%s", tr("UsageMonitorErrGLMAPI", map[string]any{"Code": resp.Code, "Msg": resp.Msg}))
+		return nil, fmt.Errorf("%s", tr("UsageMonitorErrGLMAPI", map[string]any{keyCode: resp.Code, keyMsg: resp.Msg}))
 	}
 	if resp.Data == nil {
 		return nil, fmt.Errorf("%s", tr("UsageMonitorErrGLMMissingData"))
 	}
 	snap := &Snapshot{Plan: resp.Data.Level, Windows: NewEmptyWindows()}
 	for _, lim := range resp.Data.Limits {
-		pct := lim.Percentage
-		if pct == nil && lim.CurrentValue != nil && lim.Usage != nil && *lim.Usage > 0 {
-			v := (*lim.CurrentValue / *lim.Usage) * 100
-			pct = (*flexFloat)(&v)
-		}
-		if pct == nil {
-			continue
-		}
-		w := &Window{UsedPercent: fptr(pct), ResetsAt: timeFromUnixMilliPtr(fptr(lim.NextResetTime))}
-		if lim.Unit != nil {
-			switch int(*lim.Unit) {
-			case 3:
-				w.Label = ""
-				snap.Windows[Window5h] = w
-				continue
-			case 6:
-				snap.Windows[WindowWeek] = w
-				continue
-			}
-		}
-		if strings.EqualFold(lim.Type, "TIME_LIMIT") {
-			w.Label = tr("UsageMonitorLabelMCPMonthly")
-		} else if w.Label == "" {
-			w.Label = lim.Type
-		}
-		snap.Extras = append(snap.Extras, w)
+		glmAddWindow(snap, lim.Type, lim.Unit, lim.Percentage, lim.Usage, lim.CurrentValue, lim.NextResetTime)
 	}
 	return snap, nil
+}
+
+// glmAddWindow turns one GLM limit into a window: unit 3 is the 5h window,
+// unit 6 the week window, everything else goes to Extras.
+func glmAddWindow(snap *Snapshot, typ string, unit, percentage, usage, currentValue, nextResetTime *flexFloat) {
+	pct := percentage
+	if pct == nil && currentValue != nil && usage != nil && *usage > 0 {
+		v := (*currentValue / *usage) * 100
+		pct = &v
+	}
+	if pct == nil {
+		return
+	}
+	w := &Window{UsedPercent: fptr(pct), ResetsAt: timeFromUnixMilliPtr(fptr(nextResetTime))}
+	if unit != nil {
+		switch int(*unit) {
+		case 3:
+			snap.Windows[Window5h] = w
+			return
+		case 6:
+			snap.Windows[WindowWeek] = w
+			return
+		}
+	}
+	if strings.EqualFold(typ, "TIME_LIMIT") {
+		w.Label = tr("UsageMonitorLabelMCPMonthly")
+	} else if w.Label == "" {
+		w.Label = typ
+	}
+	snap.Extras = append(snap.Extras, w)
 }
 
 // ── MiniMax ────────────────────────────────────────────────────────────────
@@ -918,12 +937,12 @@ func fetchMiniMax(ctx context.Context, m Monitor) (*Snapshot, error) {
 			StatusMsg  string `json:"status_msg"`
 		} `json:"base_resp"`
 	}
-	headers := map[string]string{"Authorization": "Bearer " + key}
+	headers := map[string]string{headerAuth: "Bearer " + key}
 	if err := httpJSON(ctx, http.MethodGet, base+"/backend/account/token_plan/remains_percent", headers, nil, &resp); err != nil {
 		return nil, err
 	}
 	if resp.BaseResp.StatusCode != 0 {
-		return nil, fmt.Errorf("%s", tr("UsageMonitorErrMiniMaxAPI", map[string]any{"Code": resp.BaseResp.StatusCode, "Msg": resp.BaseResp.StatusMsg}))
+		return nil, fmt.Errorf("%s", tr("UsageMonitorErrMiniMaxAPI", map[string]any{keyCode: resp.BaseResp.StatusCode, "Msg": resp.BaseResp.StatusMsg}))
 	}
 	var row *struct {
 		ModelName              string     `json:"model_name"`
@@ -956,7 +975,7 @@ func fetchMiniMax(ctx context.Context, m Monitor) (*Snapshot, error) {
 		}
 		w := &Window{UsedPercent: parsePercentFlex(pct), ResetsAt: timeFromUnixMilliPtr(fptr(end))}
 		if status == 2 {
-			w.Status = "exhausted"
+			w.Status = statusExhausted
 		}
 		return w
 	}

@@ -693,31 +693,14 @@ func (b *Broker) Exec(ctx context.Context, sessionID, clientID, name string, arg
 		return Result{}, err
 	}
 	if !target.TabOpen {
-		if err := b.askOpenTab(ctx, target); err != nil {
-			return Result{}, err
+		if oerr := b.askOpenTab(ctx, target); oerr != nil {
+			return Result{}, oerr
 		}
 	}
 
-	// 自动切服务端模式：导航到回环 / 内网地址、而目标那台此刻是客户端模式时，
-	// 先把它切到服务端模式再导航（否则 127.0.0.1 指的是用户自己的机器，多半
-	// 打不开）。别的命令、公网地址都不动用户的模式。
-	//
-	// 这一步必须在拿这台设备的串行通道之前做：Exec 自己会占住那条通道，在
-	// 里面再调一次 Exec 会等自己。
-	note := ""
-	if name == "navigate" {
-		url, _ := args["url"].(string)
-		if browserproxy.IsServerSideAddress(url) && target.Mode != ModeServer {
-			// 传 target.ClientID（已经解析好的那台），不再走一遍 resolveTarget：
-			// 两次解析之间新连进来一台设备会让「只有一台在线」的兜底换目标。
-			if _, serr := b.Exec(ctx, sessionID, target.ClientID, "set_mode", map[string]any{"mode": ModeServer}); serr != nil {
-				// 用 %v 而不是 %w：writeExecError 的 errors.Is 会先命中
-				// ErrTimeout / ErrNoOwner 等哨兵，把「切模式失败」这句上下文
-				// 换成一句笼统的本地化文案，模型就看不出是哪一步出的错。
-				return Result{}, fmt.Errorf("已尝试切换到服务端模式（%s 是服务端那台机器的地址），但切换失败：%v", url, serr)
-			}
-			note = "（已自动切换到服务端模式：该地址从服务端发出，页面已刷新）\n"
-		}
+	note, err := b.maybeSwitchToServerMode(ctx, sessionID, target, name, args)
+	if err != nil {
+		return Result{}, err
 	}
 
 	timeout := b.commandTimeout(name)
@@ -740,9 +723,9 @@ func (b *Broker) Exec(ctx context.Context, sessionID, clientID, name string, arg
 
 	// 等这台设备前面的命令做完（按设备串行）。放在登记之后：即使这里被
 	// 取消，下面的 finish 也会把它摘掉，不留一个没人等的条目。
-	if err := b.waitTurn(ctx, target.ClientID, id); err != nil {
+	if werr := b.waitTurn(ctx, target.ClientID, id); werr != nil {
 		b.finish(target.ClientID, id)
-		return Result{}, err
+		return Result{}, werr
 	}
 	defer b.finish(target.ClientID, id)
 
@@ -761,7 +744,8 @@ func (b *Broker) Exec(ctx context.Context, sessionID, clientID, name string, arg
 	res, err := b.awaitResult(ctx, id, p, timeout)
 	if err != nil {
 		if note != "" {
-			return Result{}, fmt.Errorf("%s%v", note, err)
+			// 同理不包装 err：note 是给模型的上下文提示，包装后会被哨兵文案吞掉。
+			return Result{}, fmt.Errorf("%s%v", note, err) //nolint:errorlint // 同上，刻意不包装以免哨兵文案覆盖 note
 		}
 		return Result{}, err
 	}
@@ -774,6 +758,31 @@ func (b *Broker) Exec(ctx context.Context, sessionID, clientID, name string, arg
 		res.Text = note + res.Text
 	}
 	return res, nil
+}
+
+// maybeSwitchToServerMode 自动切服务端模式：导航到回环 / 内网地址、而目标那台
+// 此刻是客户端模式时，先把它切到服务端模式再导航（否则 127.0.0.1 指的是用户
+// 自己的机器，多半打不开）。别的命令、公网地址都不动用户的模式。
+//
+// 这一步必须在拿这台设备的串行通道之前做：Exec 自己会占住那条通道，在里面
+// 再调一次 Exec 会等自己。返回的 note 是成功后附在结果前面的提示。
+func (b *Broker) maybeSwitchToServerMode(ctx context.Context, sessionID string, target ClientInfo, name string, args map[string]any) (string, error) {
+	if name != "navigate" {
+		return "", nil
+	}
+	url, _ := args["url"].(string)
+	if !browserproxy.IsServerSideAddress(url) || target.Mode == ModeServer {
+		return "", nil
+	}
+	// 传 target.ClientID（已经解析好的那台），不再走一遍 resolveTarget：
+	// 两次解析之间新连进来一台设备会让「只有一台在线」的兜底换目标。
+	if _, serr := b.Exec(ctx, sessionID, target.ClientID, "set_mode", map[string]any{"mode": ModeServer}); serr != nil {
+		// 用 %v 而不是 %w：writeExecError 的 errors.Is 会先命中
+		// ErrTimeout / ErrNoOwner 等哨兵，把「切模式失败」这句上下文
+		// 换成一句笼统的本地化文案，模型就看不出是哪一步出的错。
+		return "", fmt.Errorf("已尝试切换到服务端模式（%s 是服务端那台机器的地址），但切换失败：%v", url, serr) //nolint:errorlint // 刻意不包装：%w 会让 writeExecError 命中哨兵，丢掉这句上下文
+	}
+	return "（已自动切换到服务端模式：该地址从服务端发出，页面已刷新）\n", nil
 }
 
 // askOpenTab 请目标那台设备打开浏览器页签，并等它认领（最多 claimWait）。

@@ -142,7 +142,7 @@ func TestHub_LimitPerDevice(t *testing.T) {
 	port := echoServer(t)
 	frames := make(chan Frame, 1024)
 	send := func(f Frame) bool { frames <- f; return true }
-	for i := 0; i < maxTunnelsPerDevice; i++ {
+	for i := range maxTunnelsPerDevice {
 		h.Open("dev-1", "dev-1", "t"+strconv.Itoa(i), "127.0.0.1", port, send)
 	}
 	h.Open("dev-1", "dev-1", "overflow", "127.0.0.1", port, send)
@@ -172,7 +172,7 @@ func TestHub_InvalidOpenRefused(t *testing.T) {
 	h.Open("dev-1", "dev-1", "t1", "", 80, send)
 	h.Open("dev-1", "dev-1", "t2", "127.0.0.1", 0, send)
 	h.Open("dev-1", "dev-1", "t3", "127.0.0.1", 70000, send)
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		f := waitFrame(t, frames, func(f Frame) bool { return f.Type == FrameReady })
 		if f.OK {
 			t.Fatalf("invalid open was accepted: %+v", f)
@@ -265,7 +265,7 @@ func TestHub_DeliverOverflowRemovesTunnel(t *testing.T) {
 	waitFrame(t, frames, func(f Frame) bool { return f.Type == FrameReady && f.OK })
 
 	// fromDevice 的容量是 32：灌 200 块一定会溢出。
-	for i := 0; i < 200; i++ {
+	for range 200 {
 		h.Deliver("dev-1", "t1", []byte("xxxxxxxxxxxxxxxx"))
 	}
 	deadline := time.Now().Add(2 * time.Second)

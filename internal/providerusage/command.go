@@ -77,9 +77,9 @@ func RunCommand(ctx context.Context, m Monitor) (*Snapshot, error) {
 			if len(msg) > 300 {
 				msg = msg[:300]
 			}
-			return nil, fmt.Errorf("%s", tr("UsageMonitorErrCommandExit", map[string]any{"Code": exitErr.ExitCode(), "Msg": msg}))
+			return nil, fmt.Errorf("%s", tr("UsageMonitorErrCommandExit", map[string]any{keyCode: exitErr.ExitCode(), keyMsg: msg}))
 		}
-		return nil, fmt.Errorf("%s", tr("UsageMonitorErrCommandFailed", map[string]any{"Err": err.Error()}))
+		return nil, fmt.Errorf("%s", tr("UsageMonitorErrCommandFailed", map[string]any{keyErr: err.Error()}))
 	}
 	if stdout.overflow {
 		return nil, fmt.Errorf("%s", tr("UsageMonitorErrCommandTooLarge", map[string]any{"Bytes": MaxOutputBytes}))

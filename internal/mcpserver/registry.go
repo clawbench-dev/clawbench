@@ -184,7 +184,6 @@ type toolMeta struct {
 //   - 桥接器与映射探测（device）单独一组，不塞进端口映射（proxy）：映射表本身
 //     归端口映射那组；这一组只管「有哪些桥接器」「让某台桥接器扫它的网段」
 //     「测某条映射的目标通不通」。
-//   - 用量与花费（usage）自成一类：它统计的是调用花费，既不是检索也不是任务。
 //   - 模型提供商清单（list_model_providers）归专家组：它唯一的用途就是给
 //     update_agent 的 provider_id 查 id。
 const (

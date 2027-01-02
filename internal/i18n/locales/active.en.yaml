@@ -918,3 +918,22 @@ UsageMonitorNotifyExhaustedBody: "Used {{.Pct}}%{{.Reset}}"
 UsageMonitorNotifyWarningTitle: "{{.Name}} {{.Window}} usage near the limit"
 UsageMonitorNotifyWarningBody: "Used {{.Pct}}%{{.Reset}}"
 UsageMonitorNotifyResetSuffix: ", resets at {{.Reset}}"
+ConfigCenterBadURL: Invalid config center URL
+ConfigCenterUnreachable: "Cannot reach the config center ({{.URL}})"
+ConfigCenterHTTPError: "Config center returned an error (HTTP {{.Status}}): {{.Body}}"
+ConfigCenterBadResponse: The config center response could not be parsed
+ConfigCenterEmptyConfig: The config center returned an empty config
+ConfigCenterInvalidConfig: Invalid config content
+ConfigCenterNullValue: "Config value {{.Path}} must not be null"
+ConfigCenterEmptyValue: Config must not be empty
+ConfigCenterNotInteger: "Config value {{.Path}} must be an integer, not a decimal"
+ConfigCenterInvalidEnterprise: Invalid enterprise login config
+ConfigCenterCredentialCorrupt: Instance credential file is corrupt
+ConfigCenterRegisterFailed: "Failed to register the instance (HTTP {{.Status}}): {{.Body}}"
+ConfigCenterRegisterBadResponse: The registration response could not be parsed
+ConfigCenterNoToken: The config center returned no instance token
+ConfigCenterHeartbeatFailed: "Failed to send the heartbeat (HTTP {{.Status}}): {{.Body}}"
+ConfigCenterProfileFailed: "Failed to report the user profile (HTTP {{.Status}}): {{.Body}}"
+ConfigCenterNotConfigured: No config center URL is configured yet
+ConfigCenterLocalPasswordRequired: Set a local admin password before enabling enterprise login
+ConfigCenterRegisterConflict: Instance registration conflict, retrying later

@@ -14,6 +14,9 @@ import (
 	"clawbench/internal/ws"
 )
 
+// jsonBodyKey 是通知事件里正文的键名（本文件多处拼装事件体）。
+const jsonBodyKey = "body"
+
 // StartUsageMonitors wires notifications and starts the background refresh
 // loop. Called from the stats plugin's Start.
 func StartUsageMonitors() {
@@ -26,7 +29,7 @@ func StartUsageMonitors() {
 				Event: service.UsageMonitorEventType,
 				Data: map[string]any{
 					"title":      title,
-					"body":       body,
+					jsonBodyKey:  body,
 					"status":     stage,
 					"monitor_id": mon.ID,
 					"monitor":    mon.Name,
@@ -143,58 +146,74 @@ func serveUsageMonitorCreate(w http.ResponseWriter, r *http.Request) {
 // sub-resources (/providers, /test, /{id}/refresh).
 func ServeUsageMonitorSubRoutes(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/usage/monitors/")
-	switch path {
-	case "providers":
-		if !httpx.RequireMethod(w, r, http.MethodGet) {
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"providers": providerusage.ListBuiltinProviders()})
-		return
-	case "test":
-		if !httpx.RequireMethod(w, r, http.MethodPost) {
-			return
-		}
-		var req providerusage.TestRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest", map[string]any{detailKey: "body"})
-			return
-		}
-		snap, err := providerusage.TestMonitor(r.Context(), req)
-		if err != nil {
-			httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "snapshot": snap})
+	if serveUsageMonitorFixedRoute(w, r, path) {
 		return
 	}
-
 	if idPart, sub, found := strings.Cut(path, "/"); found {
-		if sub != "refresh" {
-			httpx.WriteLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
-			return
-		}
-		id, err := strconv.ParseInt(idPart, 10, 64)
-		if err != nil || id <= 0 {
-			httpx.WriteLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
-			return
-		}
-		if !httpx.RequireMethod(w, r, http.MethodPost) {
-			return
-		}
-		view, err := providerusage.RefreshMonitor(r.Context(), id)
-		if err != nil {
-			writeMonitorError(w, r, err)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, view)
+		serveUsageMonitorRefresh(w, r, idPart, sub)
 		return
 	}
-
 	id, err := strconv.ParseInt(path, 10, 64)
 	if err != nil || id <= 0 {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
 		return
 	}
+	serveUsageMonitorByID(w, r, id)
+}
+
+// serveUsageMonitorFixedRoute handles the non-id routes (providers / test).
+func serveUsageMonitorFixedRoute(w http.ResponseWriter, r *http.Request, path string) bool {
+	switch path {
+	case "providers":
+		if !httpx.RequireMethod(w, r, http.MethodGet) {
+			return true
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"providers": providerusage.ListBuiltinProviders()})
+		return true
+	case "test":
+		if !httpx.RequireMethod(w, r, http.MethodPost) {
+			return true
+		}
+		var req providerusage.TestRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest", map[string]any{detailKey: "body"})
+			return true
+		}
+		snap, err := providerusage.TestMonitor(r.Context(), req)
+		if err != nil {
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return true
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "snapshot": snap})
+		return true
+	}
+	return false
+}
+
+// serveUsageMonitorRefresh handles /{id}/refresh (the only sub-resource).
+func serveUsageMonitorRefresh(w http.ResponseWriter, r *http.Request, idPart, sub string) {
+	if sub != "refresh" {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
+		return
+	}
+	id, err := strconv.ParseInt(idPart, 10, 64)
+	if err != nil || id <= 0 {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
+		return
+	}
+	if !httpx.RequireMethod(w, r, http.MethodPost) {
+		return
+	}
+	view, err := providerusage.RefreshMonitor(r.Context(), id)
+	if err != nil {
+		writeMonitorError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, view)
+}
+
+// serveUsageMonitorByID dispatches one monitor's GET/PUT/PATCH/DELETE.
+func serveUsageMonitorByID(w http.ResponseWriter, r *http.Request, id int64) {
 	switch r.Method {
 	case http.MethodGet:
 		view, err := providerusage.GetView(id)

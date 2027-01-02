@@ -228,16 +228,9 @@ func UpdateAt(configPath string, fn func(raw map[string]any) (bool, error)) (map
 	}
 	defer unlock()
 
-	raw := map[string]any{}
-	if data, err := os.ReadFile(configPath); err == nil && len(data) > 0 {
-		if err := yaml.Unmarshal(data, &raw); err != nil {
-			return nil, fmt.Errorf("failed to parse existing config.yaml: %w", err)
-		}
-		if raw == nil {
-			raw = map[string]any{}
-		}
-	} else if err != nil && !os.IsNotExist(err) {
-		return nil, fmt.Errorf("failed to read config.yaml: %w", err)
+	raw, err := readRawConfigForUpdate(configPath)
+	if err != nil {
+		return nil, err
 	}
 
 	write, err := fn(raw)
@@ -251,27 +244,66 @@ func UpdateAt(configPath string, fn func(raw map[string]any) (bool, error)) (map
 	// Keep the same hygiene as Patch: drop write-only control keys and never
 	// write/backup a leaked plaintext auto password.
 	dropTransientHelperModelKeys(raw)
-	strippedAuto := false
-	if pw, _ := raw["password"].(string); pw != "" {
-		if saved, readErr := os.ReadFile(filepath.Join(model.DataDir, "auto-password")); readErr == nil &&
-			strings.TrimSpace(string(saved)) == pw {
-			delete(raw, "password")
-			strippedAuto = true
-		}
+	backup(configPath, bakPath, raw, stripLeakedAutoPassword(raw))
+	if err := writeRawAtomic(tmpPath, configPath, raw); err != nil {
+		return nil, err
 	}
-	backup(configPath, bakPath, raw, strippedAuto)
+	return raw, nil
+}
+
+// readRawConfigForUpdate loads the config file into a generic map; a missing
+// or empty file yields an empty map.
+func readRawConfigForUpdate(configPath string) (map[string]any, error) {
+	raw := map[string]any{}
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return raw, nil
+		}
+		return nil, fmt.Errorf("failed to read config.yaml: %w", err)
+	}
+	if len(data) == 0 {
+		return raw, nil
+	}
+	if uerr := yaml.Unmarshal(data, &raw); uerr != nil {
+		return nil, fmt.Errorf("failed to parse existing config.yaml: %w", uerr)
+	}
+	if raw == nil {
+		raw = map[string]any{}
+	}
+	return raw, nil
+}
+
+// stripLeakedAutoPassword deletes the plaintext password when it is the
+// auto-generated one already stored in the auto-password file, reporting
+// whether it was removed.
+func stripLeakedAutoPassword(raw map[string]any) bool {
+	pw, _ := raw["password"].(string)
+	if pw == "" {
+		return false
+	}
+	saved, readErr := os.ReadFile(filepath.Join(model.DataDir, "auto-password"))
+	if readErr != nil || strings.TrimSpace(string(saved)) != pw {
+		return false
+	}
+	delete(raw, "password")
+	return true
+}
+
+// writeRawAtomic marshals raw and replaces configPath through a temp file.
+func writeRawAtomic(tmpPath, configPath string, raw map[string]any) error {
 	data, err := yaml.Marshal(raw)
 	if err != nil {
-		return nil, fmt.Errorf("failed to marshal config: %w", err)
+		return fmt.Errorf("failed to marshal config: %w", err)
 	}
 	if err := writeFile0600(tmpPath, data); err != nil {
-		return nil, fmt.Errorf("failed to write temp config: %w", err)
+		return fmt.Errorf("failed to write temp config: %w", err)
 	}
 	if err := os.Rename(tmpPath, configPath); err != nil {
 		_ = os.Remove(tmpPath)
-		return nil, fmt.Errorf("failed to rename config file: %w", err)
+		return fmt.Errorf("failed to rename config file: %w", err)
 	}
-	return raw, nil
+	return nil
 }
 
 func writeFile0600(path string, data []byte) error {

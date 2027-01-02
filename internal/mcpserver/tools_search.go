@@ -86,7 +86,6 @@ func toolsSearch(srv *mcp.Server, gw *Gateway) {
 		Name:        "list_kb_documents",
 		Description: "List the documents in one collection (title, status, chunk count).",
 	}, env.listKBDocuments)
-
 }
 
 // ── 通用小工具 ────────────────────────────────────────────────────────────────

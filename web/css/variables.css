@@ -329,6 +329,11 @@
        every theme instead of falling back to a hard-coded hex. ── */
     --color-danger: var(--color-red);
     --color-warning: var(--color-yellow);
+    /* 用量/状态短名：用量监控与工作流状态徽章按 ok / warn / bad 读写，
+       由上面三条主题色派生，改主题色它们跟着变。 */
+    --color-ok: var(--color-success);
+    --color-warn: var(--color-warning);
+    --color-bad: var(--color-danger);
     --border-strong: var(--text-muted);
 
     /* ── Diff row tints. Every diff surface in the app (git history, the

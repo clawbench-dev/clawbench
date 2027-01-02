@@ -53,52 +53,7 @@ func pullConfigCenterAtStartup(raw map[string]any, cliURL, configPath string) (m
 		return recordStartupSyncFailure(configPath, raw, centerURL, err), nil
 	}
 	merged, err := cfgwrite.UpdateAt(configPath, func(current map[string]any) (bool, error) {
-		oldMeta, _ := current["config_center"].(map[string]any)
-		oldURL, _ := oldMeta["url"].(string)
-		oldVersion := intValue(oldMeta["last_version"])
-		oldError, _ := oldMeta["last_error"].(string)
-		oldSyncAt, _ := oldMeta["last_sync_at"].(string)
-		merged, _ := configcenter.Merge(current, boot.Config)
-		// Keep local hand-added market sources, same as manual sync.
-		if remoteMarkets, ok := boot.Config["markets"].(map[string]any); ok {
-			localMarkets, _ := current["markets"].(map[string]any)
-			merged["markets"] = configcenter.MergeMarkets(localMarkets, remoteMarkets)
-		}
-		if err := configcenter.Validate(merged); err != nil {
-			return false, err
-		}
-		if err := configcenter.ValidateEnterprise(merged); err != nil {
-			return false, err
-		}
-		if err := handler.ValidateRemoteConfigCenterPatch(configcenter.StripProtected(boot.Config)); err != nil {
-			return false, err
-		}
-		// Compute change against the current file before touching metadata.
-		changed := !configcenter.Equal(current, merged)
-		now := time.Now().Format(time.RFC3339)
-		meta := map[string]any{}
-		for k, v := range oldMeta {
-			meta[k] = v
-		}
-		meta["url"] = centerURL
-		meta["last_version"] = boot.Version
-		delete(meta, "last_error")
-		write := changed || oldURL != centerURL || oldVersion != boot.Version || strings.TrimSpace(oldError) != ""
-		if write || oldSyncAt == "" {
-			meta["last_sync_at"] = now
-		} else {
-			meta["last_sync_at"] = oldSyncAt
-		}
-		merged["config_center"] = meta
-		// Hand the merged view back through UpdateAt's return value whether or
-		// not the file needs rewriting, so the caller's typed decode sees it.
-		for k := range current {
-			delete(current, k)
-		}
-		for k, v := range merged {
-			current[k] = v
-		}
-		return write, nil
+		return applyStartupConfigCenter(current, centerURL, boot)
 	})
 	if err != nil {
 		if !synced {
@@ -109,6 +64,58 @@ func pullConfigCenterAtStartup(raw map[string]any, cliURL, configPath string) (m
 		return recordStartupSyncFailure(configPath, raw, centerURL, err), nil
 	}
 	return merged, nil
+}
+
+// applyStartupConfigCenter merges the bootstrap config into the current raw
+// config under the config lock: validates the result, updates the
+// config_center metadata and hands the merged view back through current.
+func applyStartupConfigCenter(current map[string]any, centerURL string, boot configcenter.Bootstrap) (bool, error) {
+	oldMeta, _ := current["config_center"].(map[string]any)
+	oldURL, _ := oldMeta["url"].(string)
+	oldVersion := intValue(oldMeta["last_version"])
+	oldError, _ := oldMeta["last_error"].(string)
+	oldSyncAt, _ := oldMeta["last_sync_at"].(string)
+	merged, _ := configcenter.Merge(current, boot.Config)
+	// Keep local hand-added market sources, same as manual sync.
+	if remoteMarkets, ok := boot.Config["markets"].(map[string]any); ok {
+		localMarkets, _ := current["markets"].(map[string]any)
+		merged["markets"] = configcenter.MergeMarkets(localMarkets, remoteMarkets)
+	}
+	if err := configcenter.Validate(merged); err != nil {
+		return false, err
+	}
+	if err := configcenter.ValidateEnterprise(merged); err != nil {
+		return false, err
+	}
+	if err := handler.ValidateRemoteConfigCenterPatch(configcenter.StripProtected(boot.Config)); err != nil {
+		return false, err
+	}
+	// Compute change against the current file before touching metadata.
+	changed := !configcenter.Equal(current, merged)
+	now := time.Now().Format(time.RFC3339)
+	meta := map[string]any{}
+	for k, v := range oldMeta {
+		meta[k] = v
+	}
+	meta["url"] = centerURL
+	meta["last_version"] = boot.Version
+	delete(meta, "last_error")
+	write := changed || oldURL != centerURL || oldVersion != boot.Version || strings.TrimSpace(oldError) != ""
+	if write || oldSyncAt == "" {
+		meta["last_sync_at"] = now
+	} else {
+		meta["last_sync_at"] = oldSyncAt
+	}
+	merged["config_center"] = meta
+	// Hand the merged view back through UpdateAt's return value whether or
+	// not the file needs rewriting, so the caller's typed decode sees it.
+	for k := range current {
+		delete(current, k)
+	}
+	for k, v := range merged {
+		current[k] = v
+	}
+	return write, nil
 }
 
 // previouslySynced reports whether this instance already completed at least

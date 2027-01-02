@@ -164,3 +164,7 @@ func TestSettings_DefaultsAndConfig(t *testing.T) {
 	require.Equal(t, DefaultRunTimeout, s.RunTimeout)
 	require.Equal(t, DefaultCronWaitTimeout, s.CronWaitTimeout)
 }
+
+func TestRunElapsed_NilStateIsZero(t *testing.T) {
+	require.Equal(t, time.Duration(0), runElapsed(nil, true, time.Now()))
+}

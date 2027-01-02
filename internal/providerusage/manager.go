@@ -371,32 +371,13 @@ func checkNotifications(mon *Monitor, snap *Snapshot) {
 		if w == nil || w.UsedPercent == nil {
 			return
 		}
-		label := kind
-		switch kind {
-		case Window5h:
-			label = tr("UsageMonitorWindow5h")
-		case WindowWeek:
-			label = tr("UsageMonitorWindowWeek")
-		case WindowMonth:
-			label = tr("UsageMonitorWindowMonth")
-		}
-		if w.Label != "" {
-			label = w.Label
-		}
-		key := kind + "|" + w.ResetsAt
-		if w.ResetsAt == "" {
-			key = kind
-		}
-		stage := ""
-		if *w.UsedPercent >= 100 {
-			stage = "exhausted"
-		} else if mon.NotifyThreshold > 0 && *w.UsedPercent >= float64(mon.NotifyThreshold) {
-			stage = "warning"
-		}
+		label := notificationLabel(kind, w.Label)
+		key := notificationKey(kind, w.ResetsAt)
+		stage := notificationStage(mon, *w.UsedPercent)
 		if stage == "" {
 			return
 		}
-		if state[key] == "exhausted" || state[key] == stage {
+		if state[key] == statusExhausted || state[key] == stage {
 			next[key] = state[key]
 			return
 		}
@@ -424,15 +405,52 @@ func checkNotifications(mon *Monitor, snap *Snapshot) {
 	}
 }
 
+// notificationLabel resolves the display label for a window kind.
+func notificationLabel(kind, custom string) string {
+	if custom != "" {
+		return custom
+	}
+	switch kind {
+	case Window5h:
+		return tr("UsageMonitorWindow5h")
+	case WindowWeek:
+		return tr("UsageMonitorWindowWeek")
+	case WindowMonth:
+		return tr("UsageMonitorWindowMonth")
+	}
+	return kind
+}
+
+// notificationKey identifies a window across resets: a new reset period is a
+// new notification key.
+func notificationKey(kind, resetsAt string) string {
+	if resetsAt == "" {
+		return kind
+	}
+	return kind + "|" + resetsAt
+}
+
+// notificationStage returns the stage to notify for a percentage, or "" when
+// it is below both the exhausted and warning thresholds.
+func notificationStage(mon *Monitor, pct float64) string {
+	if pct >= 100 {
+		return statusExhausted
+	}
+	if mon.NotifyThreshold > 0 && pct >= float64(mon.NotifyThreshold) {
+		return "warning"
+	}
+	return ""
+}
+
 func notificationText(name, window, stage string, pct float64, resetsAt string) (string, string) {
 	resetSuffix := ""
 	if resetsAt != "" {
 		resetSuffix = tr("UsageMonitorNotifyResetSuffix", map[string]any{"Reset": resetsAt})
 	}
-	if stage == "exhausted" {
-		return tr("UsageMonitorNotifyExhaustedTitle", map[string]any{"Name": name, "Window": window}),
+	if stage == statusExhausted {
+		return tr("UsageMonitorNotifyExhaustedTitle", map[string]any{keyName: name, keyWindow: window}),
 			tr("UsageMonitorNotifyExhaustedBody", map[string]any{"Pct": int(math.Round(pct)), "Reset": resetSuffix})
 	}
-	return tr("UsageMonitorNotifyWarningTitle", map[string]any{"Name": name, "Window": window}),
+	return tr("UsageMonitorNotifyWarningTitle", map[string]any{keyName: name, keyWindow: window}),
 		tr("UsageMonitorNotifyWarningBody", map[string]any{"Pct": int(math.Round(pct)), "Reset": resetSuffix})
 }

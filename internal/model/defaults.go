@@ -711,7 +711,6 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 		}
 	}
 
-
 	return autoPassword
 }
 

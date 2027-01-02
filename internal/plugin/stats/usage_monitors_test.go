@@ -16,7 +16,7 @@ func TestServeUsageMonitors_CreateListRefreshDelete(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
-	// Empty list also returns the built-in provider catalogue.
+	// Empty list also returns the built-in provider catalog.
 	w := callHandler(ServeUsageMonitors, handlertest.NewRequest(t, http.MethodGet, "/api/usage/monitors", nil))
 	require.Equal(t, http.StatusOK, w.Code)
 	var list struct {

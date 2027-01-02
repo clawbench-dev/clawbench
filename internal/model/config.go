@@ -327,8 +327,8 @@ type Config struct {
 	// It is a top-level block rather than part of SkillsConfig because it
 	// governs BEHAVIOR (when to run, what may be written), not skill discovery.
 	SelfImprove SelfImproveConfig `yaml:"self_improve"`
-	Drawio      DrawioConfig      `yaml:"drawio"`      // On-demand draw.io editor (downloaded, not embedded)
-	WebDAV      WebDAVConfig      `yaml:"webdav"`      // WebDAV share of one server-side directory
+	Drawio      DrawioConfig      `yaml:"drawio"` // On-demand draw.io editor (downloaded, not embedded)
+	WebDAV      WebDAVConfig      `yaml:"webdav"` // WebDAV share of one server-side directory
 	// PdfTrans controls the PDF reading view's translation rail: per-page
 	// Chinese blocks beside the original page, selectable for 引用/讨论.
 	// Defaults to ON (see plugin/config/pdftrans.go) — unlike most features,

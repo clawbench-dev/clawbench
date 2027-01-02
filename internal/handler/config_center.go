@@ -13,10 +13,17 @@ import (
 
 	"clawbench/internal/agentstore"
 	"clawbench/internal/configcenter"
+	"clawbench/internal/i18n"
 	"clawbench/internal/model"
 	"clawbench/internal/plugins"
 
 	"gopkg.in/yaml.v3"
+)
+
+// config_center 响应体里与其它端点共用的 JSON 键名。
+const (
+	jsonVersion    = "version"
+	jsonLastSyncAt = "last_sync_at"
 )
 
 // ServeConfigCenter handles GET (status) and POST (manual sync) for the
@@ -28,17 +35,17 @@ func ServeConfigCenter(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPost:
 		serveConfigCenterSync(w, r)
 	default:
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{strReqError: "method_not_allowed"})
 	}
 }
 
 func configCenterStatusView() map[string]any {
 	cc := model.ConfigInstance.ConfigCenter
 	return map[string]any{
-		"url":          cc.URL,
-		"last_sync_at": cc.LastSyncAt,
+		jsonURL:        cc.URL,
+		jsonLastSyncAt: cc.LastSyncAt,
 		"last_version": cc.LastVersion,
-		"last_error":   cc.LastError,
+		jsonLastError:  cc.LastError,
 	}
 }
 
@@ -54,13 +61,13 @@ func serveConfigCenterSync(w http.ResponseWriter, r *http.Request) {
 	centerURL := strings.TrimSpace(model.ConfigInstance.ConfigCenter.URL)
 	configMutex.RUnlock()
 	if centerURL == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "not_configured", "message": "还没有配置企业配置中心地址"})
+		writeJSON(w, http.StatusBadRequest, map[string]any{strReqError: "not_configured", messageKey: T(r, "ConfigCenterNotConfigured")})
 		return
 	}
 	boot, err := configcenter.FetchBootstrap(r.Context(), centerURL, configcenter.DefaultTimeout)
 	if err != nil {
 		recordConfigCenterError(centerURL, err)
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "fetch_failed", "message": err.Error()})
+		writeJSON(w, http.StatusBadGateway, map[string]any{strReqError: "fetch_failed", messageKey: err.Error()})
 		return
 	}
 
@@ -76,24 +83,24 @@ func serveConfigCenterSync(w http.ResponseWriter, r *http.Request) {
 			if werr := writeConfigYAML(map[string]any{"config_center": meta}); werr != nil {
 				slog.Warn("config center: failed to clear last_error", "err", werr)
 			} else {
-				model.ConfigInstance.ConfigCenter.LastSyncAt = meta["last_sync_at"].(string)
+				model.ConfigInstance.ConfigCenter.LastSyncAt, _ = meta[jsonLastSyncAt].(string)
 				model.ConfigInstance.ConfigCenter.LastError = ""
 			}
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"changed": false, "version": boot.Version})
+		writeJSON(w, http.StatusOK, map[string]any{"changed": false, jsonVersion: boot.Version})
 		return
 	}
 
 	// Validate the merged result against the current local file before writing.
 	raw, err := readLocalRawConfig()
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "read_failed", "message": err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]any{strReqError: "read_failed", messageKey: err.Error()})
 		return
 	}
 	merged, _ := configcenter.Merge(raw, boot.Config)
 	if err := configcenter.Validate(merged); err != nil {
 		recordConfigCenterErrorLocked(centerURL, err)
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_config", "message": err.Error()})
+		writeJSON(w, http.StatusBadRequest, map[string]any{strReqError: "invalid_config", messageKey: err.Error()})
 		return
 	}
 	patch := configcenter.StripProtected(boot.Config)
@@ -106,7 +113,7 @@ func serveConfigCenterSync(w http.ResponseWriter, r *http.Request) {
 	// the user's active override untouched.
 	if err := validateConfigCenterPatch(patch); err != nil {
 		recordConfigCenterErrorLocked(centerURL, err)
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_config", "message": err.Error()})
+		writeJSON(w, http.StatusBadRequest, map[string]any{strReqError: "invalid_config", messageKey: err.Error()})
 		return
 	}
 	prevUserBaseline, prevUserPatch, prevUserApplied := userConfigBaseline, userConfigPatch, userConfigApplied
@@ -130,7 +137,7 @@ func serveConfigCenterSync(w http.ResponseWriter, r *http.Request) {
 	if err := applyConfigCenterPatch(patch); err != nil {
 		rollback()
 		recordConfigCenterErrorLocked(centerURL, err)
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_config", "message": err.Error()})
+		writeJSON(w, http.StatusBadRequest, map[string]any{strReqError: "invalid_config", messageKey: err.Error()})
 		return
 	}
 	// Complete the write the same way the settings PATCH does: fields the
@@ -141,7 +148,7 @@ func serveConfigCenterSync(w http.ResponseWriter, r *http.Request) {
 	if err := writeConfigYAML(writePatch); err != nil {
 		rollback()
 		slog.Error("config center: failed to write config.yaml", "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "write_failed", "message": err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]any{strReqError: "write_failed", messageKey: err.Error()})
 		return
 	}
 	// Persisted config changed: run the same post-write side effects as the
@@ -167,7 +174,7 @@ func serveConfigCenterSync(w http.ResponseWriter, r *http.Request) {
 	userConfigPatch = nil
 	model.ConfigInstance.ConfigCenter.URL = centerURL
 	model.ConfigInstance.ConfigCenter.LastVersion = boot.Version
-	model.ConfigInstance.ConfigCenter.LastSyncAt = meta["last_sync_at"].(string)
+	model.ConfigInstance.ConfigCenter.LastSyncAt, _ = meta[jsonLastSyncAt].(string)
 	model.ConfigInstance.ConfigCenter.LastError = ""
 	model.PublishMCPSnapshot(model.ConfigInstance.MCP)
 	model.PublishCompactionSnapshot(model.ConfigInstance.Chat.Compaction)
@@ -176,8 +183,8 @@ func serveConfigCenterSync(w http.ResponseWriter, r *http.Request) {
 	startUserConfigFetchLocked(enterpriseIdentityKey(&identity), centerURL)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"changed":             true,
-		"version":             boot.Version,
-		"last_sync_at":        model.ConfigInstance.ConfigCenter.LastSyncAt,
+		jsonVersion:           boot.Version,
+		jsonLastSyncAt:        model.ConfigInstance.ConfigCenter.LastSyncAt,
 		"restart_required":    len(coldFields) > 0,
 		"changed_cold_fields": coldFields,
 		"warnings":            warnings,
@@ -220,10 +227,10 @@ func configCenterColdFields(patch map[string]any) []string {
 
 func configCenterMeta(centerURL string, version int, lastError string) map[string]any {
 	return map[string]any{
-		"url":          centerURL,
-		"last_sync_at": time.Now().Format(time.RFC3339),
+		jsonURL:        centerURL,
+		jsonLastSyncAt: time.Now().Format(time.RFC3339),
 		"last_version": version,
-		"last_error":   lastError,
+		jsonLastError:  lastError,
 	}
 }
 
@@ -235,10 +242,10 @@ func recordConfigCenterError(centerURL string, cause error) {
 
 func recordConfigCenterErrorLocked(centerURL string, cause error) {
 	meta := map[string]any{
-		"url":          centerURL,
-		"last_sync_at": model.ConfigInstance.ConfigCenter.LastSyncAt,
+		jsonURL:        centerURL,
+		jsonLastSyncAt: model.ConfigInstance.ConfigCenter.LastSyncAt,
 		"last_version": model.ConfigInstance.ConfigCenter.LastVersion,
-		"last_error":   cause.Error(),
+		jsonLastError:  cause.Error(),
 	}
 	model.ConfigInstance.ConfigCenter.LastError = cause.Error()
 	_ = writeConfigYAML(map[string]any{"config_center": meta})
@@ -311,7 +318,7 @@ func validateConfigCenterPatchWithOptions(patch map[string]any, checkPassword bo
 			return err
 		}
 		if checkPassword && ent.Enabled && !model.LocalPasswordConfigured() {
-			return errors.New("开启企业登录前必须先设置本地密码")
+			return errors.New(i18n.BackgroundText("ConfigCenterLocalPasswordRequired"))
 		}
 	}
 	if marketsPatch, ok := patch["markets"].(map[string]any); ok {
@@ -400,7 +407,7 @@ var (
 )
 
 func snapshotConfigLocked() *model.Config {
-	data, err := yaml.Marshal(&model.ConfigInstance)
+	data, err := yaml.Marshal(&model.ConfigInstance) //nolint:gosec // G117: in-memory config snapshot, never logged or sent out
 	if err != nil {
 		return nil
 	}
@@ -415,7 +422,7 @@ func snapshotConfigLocked() *model.Config {
 }
 
 func configMapOf(cfg *model.Config) map[string]any {
-	data, err := yaml.Marshal(cfg)
+	data, err := yaml.Marshal(cfg) //nolint:gosec // G117: in-memory config snapshot, never logged or sent out
 	if err != nil {
 		return nil
 	}
@@ -562,14 +569,7 @@ func fetchUserConfigWithGen(identityKey, centerURL string, gen uint64) {
 	if centerURL == "" || identityKey == "" {
 		// No fetch will happen, but the previous user's override must not stay
 		// active for this login.
-		configMutex.Lock()
-		defer configMutex.Unlock()
-		if gen != userConfigGen {
-			return
-		}
-		if restoreUserConfigBaselineLocked() {
-			republishConfigLocked()
-		}
+		restoreUserConfigIfCurrent(gen)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -577,31 +577,39 @@ func fetchUserConfigWithGen(identityKey, centerURL string, gen uint64) {
 	cfg, err := configcenter.FetchUserConfig(ctx, centerURL, identityKey, 3*time.Second)
 	if err != nil {
 		slog.Warn("config center: fetch user config failed", "identity", identityKey, "err", err)
-		configMutex.Lock()
-		defer configMutex.Unlock()
-		if gen != userConfigGen {
-			return // a newer login superseded this fetch
-		}
 		// A failed fetch must not leave the previous user's override active.
-		if restoreUserConfigBaselineLocked() {
-			republishConfigLocked()
-		}
+		restoreUserConfigIfCurrent(gen)
 		return
 	}
 	patch := configcenter.StripProtected(cfg)
 	if len(patch) > 0 {
-		if err := configcenter.Validate(patch); err != nil {
-			slog.Warn("config center: invalid user config", "identity", identityKey, "err", err)
-			configMutex.Lock()
-			defer configMutex.Unlock()
-			if gen == userConfigGen && restoreUserConfigBaselineLocked() {
-				republishConfigLocked()
-			}
+		if verr := configcenter.Validate(patch); verr != nil {
+			slog.Warn("config center: invalid user config", "identity", identityKey, "err", verr)
+			restoreUserConfigIfCurrent(gen)
 			return
 		}
 	}
 	configMutex.Lock()
 	defer configMutex.Unlock()
+	applyUserConfigLocked(patch, identityKey, gen)
+}
+
+// restoreUserConfigIfCurrent drops the previous user's override unless a
+// newer login has superseded this fetch (gen mismatch).
+func restoreUserConfigIfCurrent(gen uint64) {
+	configMutex.Lock()
+	defer configMutex.Unlock()
+	if gen != userConfigGen {
+		return
+	}
+	if restoreUserConfigBaselineLocked() {
+		republishConfigLocked()
+	}
+}
+
+// applyUserConfigLocked installs one user's override; the caller holds
+// configMutex. A generation mismatch means a newer login superseded the fetch.
+func applyUserConfigLocked(patch map[string]any, identityKey string, gen uint64) {
 	if gen != userConfigGen {
 		return
 	}

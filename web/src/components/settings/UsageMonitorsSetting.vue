@@ -35,15 +35,13 @@
           </div>
         </div>
         <div class="um-row-actions">
-          <button
-            type="button"
-            class="um-switch"
-            :class="{ on: m.enabled }"
+          <SwitchControl
+            :model-value="m.enabled"
             :title="m.enabled ? t('usageMonitor.enable') : t('usageMonitor.disabled')"
             :aria-label="m.enabled ? t('usageMonitor.enable') : t('usageMonitor.disabled')"
             :data-action="`toggle-monitor-${m.id}`"
-            @click="toggleEnabled(m)"
-          ></button>
+            @update:model-value="toggleEnabled(m)"
+          />
           <button
             type="button"
             class="um-icon-btn"
@@ -210,6 +208,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Pencil, Plus, Sparkles, Trash2 } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
+import SwitchControl from '@/components/common/SwitchControl.vue'
 import UsageProviderIcon from '@/components/common/UsageProviderIcon.vue'
 import '@/assets/modal-footer-btn.css'
 import '@/assets/form-controls.css'
@@ -442,10 +441,6 @@ async function removeMonitor(m: UsageMonitor) {
 .um-mini-window { font-size: var(--font-size-2xs); color: var(--text-secondary); background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: var(--radius-xs); padding: 1px 6px; font-variant-numeric: tabular-nums; }
 .um-mini-window.warn { color: var(--color-warn, #d9730d); border-color: color-mix(in srgb, var(--color-warn, #d9730d) 35%, transparent); background: color-mix(in srgb, var(--color-warn, #d9730d) 13%, transparent); }
 .um-row-actions { display: flex; align-items: center; gap: 4px; flex: none; }
-.um-switch { position: relative; width: 34px; height: 20px; border-radius: 99px; border: none; background: var(--border-color); cursor: pointer; padding: 0; flex: none; }
-.um-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
-.um-switch.on { background: var(--accent-color); }
-.um-switch.on::after { transform: translateX(14px); }
 .um-icon-btn { border: 1px solid transparent; background: transparent; color: var(--text-muted); width: 28px; height: 28px; border-radius: var(--radius-sm); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .um-icon-btn:hover { background: color-mix(in srgb, var(--text-primary) 8%, transparent); color: var(--text-primary); }
 .um-form { padding: var(--space-5) var(--space-7) var(--space-6); display: flex; flex-direction: column; gap: var(--space-4); }

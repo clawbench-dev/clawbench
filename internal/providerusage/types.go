@@ -48,6 +48,17 @@ const (
 	WindowMonth = "month"
 )
 
+// Shared JSON/template keys and status literals used across this package.
+const (
+	keyName         = "Name"
+	keyErr          = "Err"
+	keyCode         = "Code"
+	keyWindow       = "Window"
+	keyMsg          = "Msg"
+	statusExhausted = "exhausted"
+	headerAuth      = "Authorization"
+)
+
 // Monitor is one configured usage source.
 type Monitor struct {
 	ID              int64  `json:"id"`
@@ -59,9 +70,9 @@ type Monitor struct {
 	Enabled         bool   `json:"enabled"`
 	NotifyThreshold int    `json:"notifyThreshold"`
 	NotifyExhausted bool   `json:"notifyExhausted"`
-	HasSecret bool   `json:"hasSecret"`
-	CreatedAt string `json:"createdAt,omitempty"`
-	UpdatedAt string `json:"updatedAt,omitempty"`
+	HasSecret       bool   `json:"hasSecret"`
+	CreatedAt       string `json:"createdAt,omitempty"`
+	UpdatedAt       string `json:"updatedAt,omitempty"`
 
 	// Secret is write-only: never serialized into an API response.
 	Secret string `json:"-"`
@@ -191,18 +202,7 @@ func (w *Window) Normalize() error {
 			w.ResetsAt = t.UTC().Format(time.RFC3339)
 		}
 	}
-	if w.UsedPercent == nil && w.Used != nil && w.Limit != nil && *w.Limit > 0 {
-		p := (*w.Used / *w.Limit) * 100
-		w.UsedPercent = &p
-	}
-	if w.Remaining == nil && w.Used != nil && w.Limit != nil {
-		r := *w.Limit - *w.Used
-		w.Remaining = &r
-	}
-	if w.Used == nil && w.Remaining != nil && w.Limit != nil {
-		u := *w.Limit - *w.Remaining
-		w.Used = &u
-	}
+	w.fillDerived()
 	if w.UsedPercent == nil {
 		if w.Used == nil && w.Remaining == nil && w.Status != "" {
 			// Status-only window (e.g. unlimited or unavailable) is allowed.
@@ -214,16 +214,41 @@ func (w *Window) Normalize() error {
 		return fmt.Errorf("%s", tr("UsageMonitorErrNotFinite"))
 	}
 	if w.Status == "" {
-		switch {
-		case *w.UsedPercent >= 100:
-			w.Status = "exhausted"
-		case *w.UsedPercent >= 80:
-			w.Status = "warning"
-		default:
-			w.Status = "ok"
-		}
+		w.Status = statusForPercent(*w.UsedPercent)
 	}
 	return nil
+}
+
+// fillDerived derives whichever of UsedPercent / Remaining / Used is missing
+// from the other two when Limit is known.
+func (w *Window) fillDerived() {
+	if w.Limit == nil {
+		return
+	}
+	if w.UsedPercent == nil && w.Used != nil && *w.Limit > 0 {
+		p := (*w.Used / *w.Limit) * 100
+		w.UsedPercent = &p
+	}
+	if w.Remaining == nil && w.Used != nil {
+		r := *w.Limit - *w.Used
+		w.Remaining = &r
+	}
+	if w.Used == nil && w.Remaining != nil {
+		u := *w.Limit - *w.Remaining
+		w.Used = &u
+	}
+}
+
+// statusForPercent maps a used percentage to its display status.
+func statusForPercent(pct float64) string {
+	switch {
+	case pct >= 100:
+		return statusExhausted
+	case pct >= 80:
+		return "warning"
+	default:
+		return "ok"
+	}
 }
 
 // Normalize fills the three fixed window keys, derives percent/remaining and
@@ -258,7 +283,7 @@ func ParseCommandOutput(data []byte, monitorID int64, now time.Time) (*Snapshot,
 	var raw commandOutput
 	dec := json.NewDecoder(bytes.NewReader(data))
 	if err := dec.Decode(&raw); err != nil {
-		return nil, fmt.Errorf("%s", tr("UsageMonitorErrInvalidJSON", map[string]any{"Err": err.Error()}))
+		return nil, fmt.Errorf("%s", tr("UsageMonitorErrInvalidJSON", map[string]any{keyErr: err.Error()}))
 	}
 	// Reject trailing garbage so a command that prints logs after the JSON is
 	// caught instead of silently accepting a partial result.
@@ -287,18 +312,18 @@ func ParseCommandOutput(data []byte, monitorID int64, now time.Time) (*Snapshot,
 			continue
 		}
 		if err := w.Normalize(); err != nil {
-			return nil, fmt.Errorf("%s", tr("UsageMonitorErrWindowInvalid", map[string]any{"Key": key, "Err": err.Error()}))
+			return nil, fmt.Errorf("%s", tr("UsageMonitorErrWindowInvalid", map[string]any{"Key": key, keyErr: err.Error()}))
 		}
 		snap.Windows[kind] = w
 	}
 	for _, w := range snap.Extras {
 		if err := w.Normalize(); err != nil {
-			return nil, fmt.Errorf("%s", tr("UsageMonitorErrExtraInvalid", map[string]any{"Label": w.Label, "Err": err.Error()}))
+			return nil, fmt.Errorf("%s", tr("UsageMonitorErrExtraInvalid", map[string]any{"Label": w.Label, keyErr: err.Error()}))
 		}
 	}
 	for _, b := range snap.Balances {
 		if err := b.Normalize(); err != nil {
-			return nil, fmt.Errorf("%s", tr("UsageMonitorErrBalanceInvalid", map[string]any{"Label": b.Label, "Err": err.Error()}))
+			return nil, fmt.Errorf("%s", tr("UsageMonitorErrBalanceInvalid", map[string]any{"Label": b.Label, keyErr: err.Error()}))
 		}
 	}
 	return snap, nil
@@ -336,8 +361,6 @@ func ParseTime(s string) (time.Time, error) {
 	}
 	return time.Time{}, fmt.Errorf("unrecognized time %q", s)
 }
-
-func floatPtr(v float64) *float64 { return &v }
 
 func timeFromUnixPtr(sec *float64) string {
 	if sec == nil || *sec <= 0 {
