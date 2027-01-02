@@ -1289,6 +1289,10 @@ type ACPConn struct {
 	// pending conn.Prompt call that would otherwise hang indefinitely.
 	promptCancel context.CancelFunc
 
+	// promptChain lets a mid-turn message join the running prompt as a follow-up
+	// session/prompt (see acp_prompt_chain.go). Set and cleared with promptCancel.
+	promptChain *promptChain
+
 	// unsupportedConfigs tracks config IDs that the agent reported as unknown.
 	unsupportedConfigs map[string]bool
 

@@ -52,6 +52,10 @@ func init() {
 			LoginCmd:  "agy acp --login",
 			SortOrder: 14,
 		},
+		// Mid-turn injection is a second session/prompt (see midturn.go). agy
+		// echoes no marker where the message entered the turn, so the reply is
+		// merged, not split: MidTurnSplitsReply stays false.
+		MidTurn: midTurn,
 		// No ModelSource: `agy models` needs a signed-in CLI, so before the
 		// first ACP handshake it could only ever fall through to a stale
 		// built-in list — and once signed in, the ACP adapter reports the same
