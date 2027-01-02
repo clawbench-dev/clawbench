@@ -84,6 +84,38 @@ tags:
     description: 凭证管理（值只写不读）
   - name: Browser
     description: 客户端内嵌浏览器（AI 通过内置 MCP 的 browser_* 工具驱动它）
+  - name: Cards
+    description: 会话卡片（提问 / 需确认）的动作记录与作答
+  - name: MCP
+    description: 内置 MCP 工具清单与启用开关
+  - name: Notifications
+    description: 通知中心日志
+  - name: LiveShare
+    description: 屏幕实时共享
+  - name: Skills
+    description: 技能发现与技能源（git 仓库）管理
+  - name: Providers
+    description: 模型提供商与权威模型目录
+  - name: WebDAV
+    description: WebDAV 共享
+  - name: Todo
+    description: 项目待办
+  - name: KnowledgeBase
+    description: 知识库与文档
+  - name: Desktop
+    description: 桌面客户端下载
+  - name: Group
+    description: 群聊与群成员
+  - name: Mail
+    description: 邮箱账号与邮件
+  - name: Voiceprint
+    description: 声纹录入与识别
+  - name: SelfImprove
+    description: 自我提升（记忆整理）面板
+  - name: Connections
+    description: 连接管理与桥接器（设备登记、配对、扫描与程序下载）
+  - name: Workflows
+    description: 工作流编排与运行
 
 security:
   - cookieAuth: []
@@ -10035,6 +10067,7 @@ paths:
           description: 名称已被占用（`AgentNameTaken`），或等于群聊用户称谓（`AgentNameReserved`）
     patch:
       tags: [Agents]
+      summary: 部分更新 agent（改名 / 模型 / 人设 / 工具授权等）
       # The full field contract below is for whoever reads the API docs. A prompt
       # that runs /cb-agent or /cb-mcp needs the write shape and the few rules
       # that change behaviour, not the avatar/ACP-ownership/name-uniqueness prose
@@ -16002,6 +16035,7 @@ paths:
   /api/connections/device/heartbeat:
     post:
       tags: [Connections]
+      operationId: connectionsDeviceHeartbeat
       summary: 独立桥接器登记在线心跳
       description: 独立桥接器（kind=connector）用 Authorization Bearer 设备凭据调用；服务端检查凭据及设备代次，并刷新最近在线时间。原生客户端（本机/桌面/安卓/鸿蒙）走登录会话自动登记，不需要心跳调用配对凭据之外的接口。
       security:
@@ -16013,6 +16047,7 @@ paths:
   /api/connections/device/ws:
     get:
       tags: [Connections]
+      operationId: connectionsDeviceWS
       summary: 设备命令通道（WebSocket）
       description: |
         桥接器与服务器之间的长连接，两种认证方式：
@@ -16055,6 +16090,7 @@ paths:
   /api/connections/devices:
     get:
       tags: [Connections]
+      operationId: connectionsDevicesList
       summary: 列出桥接器
       description: |
         列出本安装实例的全部桥接器：`kind=native`（本机服务端与每个用登录会话连上的原生客户端，
@@ -16071,6 +16107,7 @@ paths:
               schema: { type: object, properties: { devices: { type: array, items: { type: object } } } }
     put:
       tags: [Connections]
+      operationId: connectionsDeviceRename
       summary: 修改桥接器显示名
       description: |
         请求体 `{device_id, name}`。只改显示名（`name` 是纯标签：设备 id、凭据、已有映射与活动通道都不变），
@@ -16096,6 +16133,7 @@ paths:
           description: 桥接器不存在
     delete:
       tags: [Connections]
+      operationId: connectionsDeviceDelete
       summary: 删除设备
       description: |
         查询参数 `device_id`。把 `revoked` 置 1、`generation` 加一并立刻断开其活动命令通道，
@@ -16117,6 +16155,7 @@ paths:
   /api/connections/devices/reconnect:
     post:
       tags: [Connections]
+      operationId: connectionsDeviceReconnect
       summary: 让桥接器重连
       description: |
         请求体 `{device_id}`。主动断开该桥接器当前的命令通道，令客户端重新拨号建连
@@ -16143,6 +16182,7 @@ paths:
   /api/connections/devices/interfaces:
     post:
       tags: [Connections]
+      operationId: connectionsDeviceInterfaces
       summary: 让指定桥接器上报自己的网卡
       description: |
         请求体 `{device_id}`。只读、不扫描：经该设备的命令通道派发 `list_interfaces`，
@@ -16167,6 +16207,7 @@ paths:
   /api/connections/devices/listen-ports:
     post:
       tags: [Connections]
+      operationId: connectionsDeviceListenPorts
       summary: 让指定桥接器列出自己本机正在监听的端口
       description: |
         请求体 `{device_id}`。只读、只读该设备自己的系统套接字表：经该设备的命令通道派发
@@ -16192,6 +16233,7 @@ paths:
   /api/connections/test:
     post:
       tags: [Connections]
+      operationId: connectionsTest
       summary: 按映射测试目标 TCP 连通性
       description: |
         请求体 `{local_port}` 是某条已启用映射的监听端口。按对端类型分别测试：
@@ -16224,6 +16266,7 @@ paths:
   /api/connections/pairing-codes:
     post:
       tags: [Connections]
+      operationId: connectionsPairingCodeCreate
       summary: 生成一次性配对码
       description: |
         已登录用户生成短时（10 分钟）单次使用的配对码，用于给独立部署的桥接器配对。
@@ -16241,6 +16284,7 @@ paths:
   /api/connections/pair:
     post:
       tags: [Connections]
+      operationId: connectionsPair
       summary: 用配对码登记独立桥接器
       description: |
         公开接口（新下载的独立桥接器没有会话 Cookie，配对码即凭证）。配对码单次有效，
@@ -16269,6 +16313,7 @@ paths:
   /api/connections/scan:
     post:
       tags: [Connections]
+      operationId: connectionsScan
       summary: 由指定桥接器执行局域网扫描
       description: |
         请求体 `{device_id, cidr?}`。必须指定在线桥接器 ID，且该设备声明 `lan_scan` 能力位；
@@ -16296,6 +16341,7 @@ paths:
   /api/connections/bridge/release:
     get:
       tags: [Connections]
+      operationId: connectionsBridgeRelease
       summary: 列出当前服务端可下载的桥接器程序
       description: |
         公开接口。本地存在的构建返回 `source=local`、`url=/api/connections/bridge/download?platform=…`
@@ -16309,6 +16355,7 @@ paths:
   /api/connections/bridge/download:
     get:
       tags: [Connections]
+      operationId: connectionsBridgeDownload
       summary: 下载桥接器程序
       description: 公开接口；按平台返回数据目录中固定的桥接器文件（不拼接请求路径）。
       security: []
@@ -16342,6 +16389,8 @@ paths:
         "400":
           description: 图或作用域不合法
   /api/workflows/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     get:
       tags: [Workflows]
       summary: 工作流详情（含图）
@@ -16382,6 +16431,8 @@ paths:
         "200":
           description: 删除成功
   /api/workflows/{id}/check:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     get:
       tags: [Workflows]
       summary: 检查清单（结构 + 配置缺失）
@@ -16390,6 +16441,8 @@ paths:
         "200":
           description: 问题清单
   /api/workflows/{id}/snapshots:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     get:
       tags: [Workflows]
       summary: 运行快照列表（按图内容去重，最近用过的在前）
@@ -16402,6 +16455,8 @@ paths:
         "200":
           description: 快照列表（snapshots）
   /api/workflows/{id}/run:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     post:
       tags: [Workflows]
       summary: 手动运行
@@ -16423,6 +16478,8 @@ paths:
         "200":
           description: 运行已创建并开始（runId + sessionId）
   /api/workflows/{id}/layout:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     post:
       tags: [Workflows]
       summary: 自动排版（只算坐标，不落库）
@@ -16437,6 +16494,8 @@ paths:
         "400":
           description: 缺少图
   /api/workflows/{id}/generate-name:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     post:
       tags: [Workflows]
       summary: AI 自动命名工作流（返回候选名称，不落库）；优先参考第一次运行的用户输入，没跑过时用流程定义
@@ -16453,6 +16512,8 @@ paths:
         "200":
           description: 运行列表
   /api/workflow-runs/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     get:
       tags: [Workflows]
       summary: 运行详情（含节点记录与进度分解）
@@ -16465,6 +16526,8 @@ paths:
         "200":
           description: 运行详情
   /api/workflow-runs/{id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     post:
       tags: [Workflows]
       summary: 取消运行
@@ -16473,6 +16536,8 @@ paths:
         "200":
           description: 已取消
   /api/workflow-runs/{id}/pause:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     post:
       tags: [Workflows]
       summary: 暂停运行（可继续）
@@ -16481,6 +16546,8 @@ paths:
         "200":
           description: 已暂停
   /api/workflow-runs/{id}/resume:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     post:
       tags: [Workflows]
       summary: 暂停后继续
@@ -16489,6 +16556,8 @@ paths:
         "200":
           description: 已继续
   /api/workflow-runs/{id}/unattended:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     post:
       tags: [Workflows]
       summary: 切换本次运行的无人值守模式
@@ -16513,6 +16582,8 @@ paths:
         "409":
           description: 运行已结束
   /api/workflow-runs/{id}/answer:
+    parameters:
+      - $ref: "#/components/parameters/Id"
     post:
       tags: [Workflows]
       summary: 回答节点提问
@@ -16521,6 +16592,9 @@ paths:
         "200":
           description: 已回答
   /api/workflow-runs/{id}/nodes/{nodeId}/stop:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/NodeId"
     post:
       tags: [Workflows]
       summary: 单节点暂停（节点视图的终止按钮）
@@ -16544,6 +16618,9 @@ paths:
         "409":
           description: 这一步不在执行中
   /api/workflow-runs/{id}/nodes/{nodeId}/resume:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/NodeId"
     post:
       tags: [Workflows]
       summary: 单节点继续（暂停后接着跑）
@@ -16567,6 +16644,9 @@ paths:
         "409":
           description: 运行还在跑 / 这一步不在暂停状态
   /api/workflow-runs/{id}/nodes/{nodeId}/handoff:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/NodeId"
     post:
       tags: [Workflows]
       summary: 启动交接（催模型写交接卡跑一轮）
@@ -16590,6 +16670,9 @@ paths:
         "409":
           description: 运行已结束 / 这一步不在暂停状态
   /api/workflow-runs/{id}/nodes/{nodeId}/chat:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/NodeId"
     post:
       tags: [Workflows]
       summary: 在节点会话里追问该步骤的智能体
@@ -16650,6 +16733,13 @@ components:
       name: id
       in: path
       required: true
+      schema:
+        type: string
+    NodeId:
+      name: nodeId
+      in: path
+      required: true
+      description: 工作流运行里节点的稳定 id
       schema:
         type: string
     FilePath:
