@@ -3796,6 +3796,45 @@ describe('switchSession', () => {
 
     expect(inputDisabled.value).toBe(true)
   })
+
+  it('同 id 切换（重开当前会话）后补一次重新订阅，订阅不会被白白退掉', async () => {
+    // Regression: switchSession always tears the stream down first
+    // (onDisconnectStream → unsubscribe), while watch(currentSessionId) does not
+    // fire when the id did not change. A same-id switch therefore left the
+    // server with ZERO subscribers for the session, and every live event
+    // (user_message / stream_start / done) was dropped with
+    // reason=no_subscribers — the reported "card answer's user message never
+    // shows, only the assistant bubble, until you switch away and back".
+    const { session, options } = createSessionInternal()
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({
+        sessionId: 'current-s1', messages: [], total: 0, backend: 'claude',
+        agentId: 'agent1', modelId: '', thinkingEffort: '', running: false,
+      }),
+    })
+
+    await session.switchSession('current-s1')
+
+    expect(options.onDisconnectStream).toHaveBeenCalled()
+    expect(options.onResubscribeStream).toHaveBeenCalledTimes(1)
+    expect(options.onResubscribeStream).toHaveBeenCalledWith('current-s1')
+  })
+
+  it('切到别的会话不额外重订阅（新 id 由 watch(currentSessionId) 负责）', async () => {
+    const { session, options } = createSessionInternal()
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({
+        sessionId: 's2', messages: [], total: 0, backend: 'claude',
+        agentId: 'agent1', modelId: '', thinkingEffort: '', running: false,
+      }),
+    })
+
+    await session.switchSession('s2')
+
+    expect(options.onResubscribeStream).not.toHaveBeenCalled()
+  })
 })
 
 // ───────────────────────────────────────────────────────────

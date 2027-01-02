@@ -1203,6 +1203,17 @@ export function useChatSession(options: UseChatSessionOptions) {
 
   async function switchSession(sessionId: string, projectPath?: string, opts?: { includeArchived?: boolean }) {
     jankMark('switchSession', sessionId)
+    // Switching to the session that is ALREADY open (a notification click on
+    // the finished session, the Android foreground return, the refresh button)
+    // is still a full teardown + rebuild below: onDisconnectStream() sends a
+    // REAL unsubscribe, while watch(currentSessionId) never fires for a value
+    // that did not change — so without an explicit re-subscribe the server
+    // keeps zero subscribers for this session and drops every event
+    // (user_message / stream_start / done) with reason=no_subscribers. The
+    // card-answer flow hit exactly that: the answer message never rendered
+    // until the user switched away and back. Remember the fact here, before
+    // clearSessionIdentity writes the same id back.
+    const reopeningSameSession = sessionId === currentSessionId.value
     // 「读归档会话」的标记：只读壳打开归档会话时由调用方传 includeArchived，
     // 首次加载历史就用它拼 include_archived=1（此时 currentSessionArchived 还没
     // 从响应写回来）。
@@ -1271,6 +1282,17 @@ export function useChatSession(options: UseChatSessionOptions) {
     )
     await loadHistory(!stillHasMemory, true, false, true)
 
+    // A same-id switch tore the subscription down and watch(currentSessionId)
+    // did not re-subscribe (the id never changed), so re-establish it here.
+    // resubscribe() re-sends subscribe unconditionally: the server re-runs
+    // OnSubscribe, re-emits a running turn's stream state, and from then on
+    // delivers live events again. Guarded on the id still matching: if the
+    // user switched away during the load, that switch owns its subscription
+    // and re-subscribing here would flip it back onto this session.
+    if (reopeningSameSession && currentSessionId.value === sessionId) {
+      onResubscribeStream?.(sessionId)
+    }
+
     // Mark the session as read. Loading history (loadHistory → GET /api/ai/chat)
     // no longer marks a session read on the backend — only an explicit user
     // action of opening the session should clear its unread badge. Automatic
@@ -1325,11 +1347,9 @@ export function useChatSession(options: UseChatSessionOptions) {
    * convention, and it is why this also marks the session read and refreshes
    * the session list.
    *
-   * A same-id switch does NOT re-establish the WS subscription:
-   * clearSessionIdentity writes currentSessionId only once, at the end, so
-   * assigning the same value is a no-op for watch(currentSessionId) — the
-   * subscription was already torn down by switchSession's onDisconnectStream().
-   * The explicit resubscribe repairs it: the backend does not dedupe subscribe
+   * A same-id switch tears the subscription down (onDisconnectStream) without
+   * retriggering watch(currentSessionId), so switchSession itself re-subscribes
+   * after the reload. The backend does not dedupe subscribe
    * (events.go handleSubscribe re-runs OnSubscribe unconditionally), so a repeat
    * subscribe re-emits the running stream's state (stream_start) exactly like
    * switching away and back.
@@ -1342,17 +1362,10 @@ export function useChatSession(options: UseChatSessionOptions) {
     // the old list is still mounted. It also arms the restore, so the refetched
     // history returns the reader to where they were instead of the top.
     onBeforeRebuild?.()
+    // switchSession sees the same id and re-subscribes the stream itself (the
+    // teardown inside it unsubscribes and the id watcher does not fire) — the
+    // stale-session guard lives there too, so nothing to re-do here.
     await switchSession(sid)
-    // The user may have switched sessions while the reload was in flight.
-    // resubscribe() sends a real unsubscribe for whatever is currently
-    // subscribed, so applying it here would flip their NEW session's
-    // subscription onto the OLD one. Drop the stale result — the new session's
-    // own open already ran its own switchSession.
-    if (currentSessionId.value !== sid) {
-      appLog.i(TAG, `reopen: session changed during reload (${sid} -> ${currentSessionId.value}), skipping resubscribe`)
-      return
-    }
-    onResubscribeStream?.(sid)
   }
 
   /**
