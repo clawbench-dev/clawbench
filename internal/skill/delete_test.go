@@ -61,8 +61,10 @@ func TestDeleteSkill_RefusesReadOnlySources(t *testing.T) {
 	dir := filepath.Join(model.DataDir, "user")
 	writeSkill(t, dir, "managed", "---\nname: managed\ndescription: M\n---\n")
 
-	s := Skill{Name: "managed", Path: filepath.Join(dir, "managed", "SKILL.md"),
-		Source: Source{Kind: SourceUserDir, Dir: dir, Managed: true}}
+	s := Skill{
+		Name: "managed", Path: filepath.Join(dir, "managed", "SKILL.md"),
+		Source: Source{Kind: SourceUserDir, Dir: dir, Managed: true},
+	}
 	Global().mu.Lock()
 	Global().bySource["user:"+dir] = []Skill{s}
 	Global().mu.Unlock()

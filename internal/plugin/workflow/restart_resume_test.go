@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -249,4 +250,81 @@ func TestStartRestartResume_ResumesRunToCompletion(t *testing.T) {
 			require.Equal(t, 0, called)
 		})
 	}
+}
+
+// StartRestartResume 是启动入口（固定延迟）：没有被打断的运行就直接返回 nil。
+func TestStartRestartResume_NoInterruptedRuns(t *testing.T) {
+	useFixtureDB(t)
+	withAutoContinue(t, true)
+	require.Nil(t, StartRestartResume())
+}
+
+// 续跑链路里的几个失败分支：续跑函数报错只记日志、panic 被拦下、
+// 关闭中不再起新的运行。
+func TestResumeRunSafely_ErrorAndPanicAreContained(t *testing.T) {
+	useFixtureDB(t)
+
+	// resume 返回错误：不向上抛。
+	resumeRunSafely("r_err", func(string) (*Run, error) { return nil, errors.New("boom") })
+
+	// resume 直接 panic：被拦下，后续的运行还能继续。
+	ran := false
+	resumeRunSafely("r_panic", func(string) (*Run, error) { panic("kaboom") })
+	resumeRunSafely("r_after", func(string) (*Run, error) { ran = true; return nil, nil })
+	require.True(t, ran, "一个运行 panic 不能带走后面的运行")
+}
+
+// 关闭中：startRestartResume 的循环在起下一个运行前中止。
+func TestStartRestartResume_AbortsOnShutdown(t *testing.T) {
+	useFixtureDB(t)
+	withAutoContinue(t, true)
+
+	for _, id := range []string{"r_a", "r_b"} {
+		run := &Run{ID: id, WorkflowID: "wf", Snapshot: agentGraph("a"), Status: RunPaused, SessionID: "s_" + id, WaitReason: WaitReasonRestart}
+		require.NoError(t, insertRun(run))
+	}
+
+	prev := service.ResetShuttingDownForTest()
+	t.Cleanup(func() {
+		service.ResetShuttingDownForTest()
+		if prev {
+			service.MarkShuttingDown()
+		}
+	})
+	service.MarkShuttingDown()
+
+	called := 0
+	var mu sync.Mutex
+	ids := startRestartResume(time.Millisecond, func(id string) (*Run, error) {
+		mu.Lock()
+		called++
+		mu.Unlock()
+		return nil, nil
+	})
+	require.Len(t, ids, 2)
+	time.Sleep(30 * time.Millisecond)
+	mu.Lock()
+	require.Equal(t, 0, called, "关闭中一个都不该起")
+	mu.Unlock()
+}
+
+// 读库出错（没有 workflow_runs 表）→ 返回 nil，不 panic。
+func TestRestartInterruptedRunIDs_QueryFailure(t *testing.T) {
+	useFixtureDB(t)
+	_, err := writeExec(`DROP TABLE workflow_runs`)
+	require.NoError(t, err)
+	require.Nil(t, restartInterruptedRunIDs())
+}
+
+// reopenTaskExecution：空 id 直接返回；写库报错（不是 no such table）只告警。
+func TestReopenTaskExecution_EdgeBranches(t *testing.T) {
+	useFixtureDB(t)
+	reopenTaskExecution("") // 空 id 直接返回
+	_, err := writeExec(`CREATE TABLE task_executions (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, status TEXT NOT NULL,
+		restart_interrupted INTEGER NOT NULL DEFAULT 0, workflow_run_id TEXT NOT NULL DEFAULT '')`)
+	require.NoError(t, err)
+	_, err = writeExec(`CREATE TRIGGER block_upd BEFORE UPDATE ON task_executions BEGIN SELECT RAISE(ABORT, 'blocked'); END`)
+	require.NoError(t, err)
+	reopenTaskExecution("r_x") // 更新失败（非 no such table）只告警，不 panic
 }

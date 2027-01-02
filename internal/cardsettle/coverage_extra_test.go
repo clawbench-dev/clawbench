@@ -126,3 +126,51 @@ func TestBroadcastCardUpdateWithManager(t *testing.T) {
 
 	BroadcastCardUpdate("s1", "c1", "ask", "标题", "settled", []model.CardAnswer{{ID: "q", Selected: []string{"a"}}})
 }
+
+// AnnotateCardStatesBySession 的退化分支：空列表 / 没有 DB 时原样返回；
+// 没有 SessionID 的消息用 fallback；不是 card 块的消息跳过；查询失败时
+// 不报错、原样返回。
+func TestAnnotateCardStatesBySessionEdgeBranches(t *testing.T) {
+	// 空列表直接返回（不碰 DB）。
+	if got := AnnotateCardStatesBySession("s", nil); len(got) != 0 {
+		t.Fatalf("empty list must pass through: %v", got)
+	}
+
+	setupCardSettleDB(t)
+	card := `{"blocks":[{"type":"card","id":"card-1","name":"ask","input":{"questions":[]},"text":"等"}]}`
+	if _, err := SettleCardAnswer("fb", "card-1", "ask", "问", []model.CardAnswer{{ID: "q1", Selected: []string{"A"}}}, "settled"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 没有 SessionID 的消息按 fallback 会话结算；普通文本与没有会话可落的跳过。
+	msgs := []model.ChatMessage{
+		{ID: 1, Content: card},
+		{ID: 2, Content: "plain text"},
+	}
+	out := AnnotateCardStatesBySession("fb", msgs)
+	if !strings.Contains(out[0].Content, `"state":"settled"`) {
+		t.Fatalf("fallback session's card must be settled: %s", out[0].Content)
+	}
+	if out[1].Content != "plain text" {
+		t.Fatalf("non-card messages must stay untouched")
+	}
+	if got := AnnotateCardStatesBySession("", []model.ChatMessage{{ID: 1, Content: card}}); got[0].Content != card {
+		t.Fatalf("no session and no fallback must skip: %s", got[0].Content)
+	}
+
+	// 结算表读失败（表被删）→ 不报错，内容原样返回。
+	if _, err := store.WriteExec(`DROP TABLE card_settlements`); err != nil {
+		t.Fatal(err)
+	}
+	got := AnnotateCardStatesBySession("fb", []model.ChatMessage{{ID: 1, SessionID: "fb", Content: card}})
+	if got[0].Content != card {
+		t.Fatalf("query failure must leave content untouched: %s", got[0].Content)
+	}
+
+	// 没有 DB 时原样返回。
+	restore := store.SetDBForTest(nil, nil)
+	defer restore()
+	if got := AnnotateCardStatesBySession("fb", []model.ChatMessage{{ID: 1, SessionID: "fb", Content: card}}); got[0].Content != card {
+		t.Fatalf("no DB must pass through: %s", got[0].Content)
+	}
+}

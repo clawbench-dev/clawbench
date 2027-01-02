@@ -124,37 +124,7 @@ func listTodos(projectID int64, query todoListQuery) ([]Todo, error) {
 	if err := validateTodoListQuery(query); err != nil {
 		return nil, err
 	}
-	status, q := query.Status, strings.TrimSpace(query.Q)
-	var conds []string
-	var args []any
-	if projectID > 0 {
-		// 当前项目的待办 + 全局待办（project_id = 0）：全局的那条哪个项目都看得到。
-		conds = append(conds, "(t.project_id = ? OR t.project_id = 0)")
-		args = append(args, projectID)
-	}
-	switch strings.ToLower(strings.TrimSpace(query.Scope)) {
-	case scopeProject:
-		if projectID > 0 {
-			conds = append(conds, "t.project_id = ?")
-			args = append(args, projectID)
-		} else {
-			conds = append(conds, "t.project_id != 0")
-		}
-	case scopeGlobal:
-		conds = append(conds, "t.project_id = 0")
-	}
-	if cb := strings.ToLower(strings.TrimSpace(query.CreatedBy)); cb != "" {
-		conds = append(conds, "t.created_by = ?")
-		args = append(args, cb)
-	}
-	if q != "" {
-		conds = append(conds, `(LOWER(t.title) LIKE ? ESCAPE '\' OR LOWER(t.detail) LIKE ? ESCAPE '\')`)
-		pat := "%" + strings.ToLower(escapeLike(q)) + "%"
-		args = append(args, pat, pat)
-	} else if s := strings.ToLower(strings.TrimSpace(status)); s == statusOpen || s == statusDone {
-		conds = append(conds, "t.status = ?")
-		args = append(args, s)
-	}
+	conds, args := todoListConds(projectID, query)
 	querySQL := `SELECT t.id, t.project_id, COALESCE(p.path, ''), t.title, t.detail, t.status,
 			t.due_date, t.created_by, t.created_at, t.updated_at, t.done_at
 		FROM todos t
@@ -185,6 +155,42 @@ func listTodos(projectID int64, query todoListQuery) ([]Todo, error) {
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// todoListConds 把列表筛选（项目 / 归属范围 / 创建类型 / 关键词 / 状态）拼成
+// WHERE 子句的片段与参数。关键词命中时忽略状态筛选。
+func todoListConds(projectID int64, query todoListQuery) ([]string, []any) {
+	var conds []string
+	var args []any
+	if projectID > 0 {
+		// 当前项目的待办 + 全局待办（project_id = 0）：全局的那条哪个项目都看得到。
+		conds = append(conds, "(t.project_id = ? OR t.project_id = 0)")
+		args = append(args, projectID)
+	}
+	switch strings.ToLower(strings.TrimSpace(query.Scope)) {
+	case scopeProject:
+		if projectID > 0 {
+			conds = append(conds, "t.project_id = ?")
+			args = append(args, projectID)
+		} else {
+			conds = append(conds, "t.project_id != 0")
+		}
+	case scopeGlobal:
+		conds = append(conds, "t.project_id = 0")
+	}
+	if cb := strings.ToLower(strings.TrimSpace(query.CreatedBy)); cb != "" {
+		conds = append(conds, "t.created_by = ?")
+		args = append(args, cb)
+	}
+	if q := strings.TrimSpace(query.Q); q != "" {
+		conds = append(conds, `(LOWER(t.title) LIKE ? ESCAPE '\' OR LOWER(t.detail) LIKE ? ESCAPE '\')`)
+		pat := "%" + strings.ToLower(escapeLike(q)) + "%"
+		args = append(args, pat, pat)
+	} else if s := strings.ToLower(strings.TrimSpace(query.Status)); s == statusOpen || s == statusDone {
+		conds = append(conds, "t.status = ?")
+		args = append(args, s)
+	}
+	return conds, args
 }
 
 func projectBaseName(p string) string {

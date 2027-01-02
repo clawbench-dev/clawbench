@@ -104,8 +104,8 @@ func rawObjectList(raw json.RawMessage) ([]map[string]json.RawMessage, bool) {
 // 幂等：洗过之后没有可改的行。解析不了的行跳过并告警（不硬失败，免得整库起不来）。
 func MigrateWorkflowGraphCleanup() bool {
 	ok := true
-	ok = cleanupWorkflowJSONTable("workflows", "graph_json", "id") && ok
-	ok = cleanupWorkflowJSONTable("workflow_runs", "snapshot_json", "id") && ok
+	ok = cleanupWorkflowJSONTable("workflows", "graph_json") && ok
+	ok = cleanupWorkflowJSONTable("workflow_runs", "snapshot_json") && ok
 	ok = cleanupWorkflowStateJSON() && ok
 	if _, err := store.WriteExec(
 		`UPDATE workflow_runs SET status = 'paused' WHERE status IN ('waiting_input','failed','interrupted')`,
@@ -123,13 +123,13 @@ func MigrateWorkflowGraphCleanup() bool {
 }
 
 // cleanupWorkflowJSONTable 清洗一张表里某列的图 JSON。
-func cleanupWorkflowJSONTable(table, column, idColumn string) bool {
-	updates, ok := collectWorkflowGraphUpdates(table, column, idColumn)
+func cleanupWorkflowJSONTable(table, column string) bool {
+	updates, ok := collectWorkflowGraphUpdates(table, column)
 	if !ok {
 		return false
 	}
 	for _, u := range updates {
-		if _, werr := store.WriteExec(`UPDATE `+table+` SET `+column+` = ? WHERE `+idColumn+` = ?`, u.raw, u.id); werr != nil {
+		if _, werr := store.WriteExec(`UPDATE `+table+` SET `+column+` = ? WHERE id = ?`, u.raw, u.id); werr != nil {
 			slog.Error("workflow graph cleanup: update failed", "table", table, "id", u.id, "err", werr)
 			return false
 		}
@@ -141,8 +141,8 @@ type workflowGraphUpdate struct{ id, raw string }
 
 // collectWorkflowGraphUpdates 读出并清洗一张表的图 JSON 列，返回待写回的更新。
 // 读连接在函数返回时关闭，写回在关闭之后才做（避免读锁压住写事务）。
-func collectWorkflowGraphUpdates(table, column, idColumn string) ([]workflowGraphUpdate, bool) {
-	rows, err := store.ReadDB().Query(`SELECT ` + idColumn + `, ` + column + ` FROM ` + table)
+func collectWorkflowGraphUpdates(table, column string) ([]workflowGraphUpdate, bool) {
+	rows, err := store.ReadDB().Query(`SELECT id, ` + column + ` FROM ` + table)
 	if err != nil {
 		slog.Error("workflow graph cleanup: read failed", "table", table, "err", err)
 		return nil, false

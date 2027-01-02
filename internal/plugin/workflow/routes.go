@@ -368,64 +368,78 @@ func writeWorkflowCheck(w http.ResponseWriter, g Graph) {
 func handleWorkflowSub(w http.ResponseWriter, r *http.Request, project string, wf *Workflow, sub string) {
 	switch sub {
 	case "check":
-		// GET 查库里保存的图；POST 查请求体里带来的图（画布上还没保存的修改）。
-		// 检查只有服务端一份（checkWorkflow），前端不再自己算一份再合并——
-		// 两份措辞稍有出入就会把同一件事显示成两行。
-		switch r.Method {
-		case http.MethodGet:
-			writeWorkflowCheck(w, wf.Graph)
-		case http.MethodPost:
-			var in workflowInput
-			if !httpx.DecodeJSON(w, r, &in) {
-				return
-			}
-			if in.Graph == nil {
-				writeWorkflowError(w, r, errInvalidGraph(Issue{Message: "缺少图"}))
-				return
-			}
-			writeWorkflowCheck(w, in.Graph.normalized())
-		default:
-			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
-		}
+		serveWorkflowCheck(w, r, wf)
 	case "snapshots":
-		if r.Method != http.MethodGet {
-			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
-			return
-		}
-		projectID, err := store.ProjectIDForPath(project)
-		if err != nil {
-			writeWorkflowError(w, r, err)
-			return
-		}
-		snaps, err := listWorkflowSnapshots(projectID, wf.ID)
-		if err != nil {
-			writeWorkflowError(w, r, err)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"snapshots": snaps})
+		serveWorkflowSnapshots(w, r, project, wf)
 	case "run":
-		if r.Method != http.MethodPost {
-			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+		if !requireWorkflowMethod(w, r, http.MethodPost) {
 			return
 		}
 		startWorkflowRun(w, r, project, wf)
 	case "generate-name":
-		if r.Method != http.MethodPost {
-			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+		if !requireWorkflowMethod(w, r, http.MethodPost) {
 			return
 		}
 		generateWorkflowNameRoute(w, r, wf)
 	case "layout":
 		// 画布「自动重排」：只算坐标、不落库，结构不改。请求体是一张图（前端
 		// 当前的未保存图），返回 id → 坐标。
-		if r.Method != http.MethodPost {
-			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+		if !requireWorkflowMethod(w, r, http.MethodPost) {
 			return
 		}
 		relayoutWorkflowRoute(w, r)
 	default:
 		writeWorkflowError(w, r, &GraphError{Status: http.StatusNotFound, Msg: "not found"})
 	}
+}
+
+// requireWorkflowMethod 校验请求方法；不对时写好 405 并返回 false。
+func requireWorkflowMethod(w http.ResponseWriter, r *http.Request, method string) bool {
+	if r.Method == method {
+		return true
+	}
+	httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+	return false
+}
+
+// serveWorkflowCheck 处理 /check：GET 查库里保存的图；POST 查请求体里带来的图
+// （画布上还没保存的修改）。检查只有服务端一份（checkWorkflow），前端不再自己
+// 算一份再合并——两份措辞稍有出入就会把同一件事显示成两行。
+func serveWorkflowCheck(w http.ResponseWriter, r *http.Request, wf *Workflow) {
+	switch r.Method {
+	case http.MethodGet:
+		writeWorkflowCheck(w, wf.Graph)
+	case http.MethodPost:
+		var in workflowInput
+		if !httpx.DecodeJSON(w, r, &in) {
+			return
+		}
+		if in.Graph == nil {
+			writeWorkflowError(w, r, errInvalidGraph(Issue{Message: "缺少图"}))
+			return
+		}
+		writeWorkflowCheck(w, in.Graph.normalized())
+	default:
+		httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+	}
+}
+
+// serveWorkflowSnapshots 处理 GET /snapshots：列出这条流程保存过的图快照。
+func serveWorkflowSnapshots(w http.ResponseWriter, r *http.Request, project string, wf *Workflow) {
+	if !requireWorkflowMethod(w, r, http.MethodGet) {
+		return
+	}
+	projectID, err := store.ProjectIDForPath(project)
+	if err != nil {
+		writeWorkflowError(w, r, err)
+		return
+	}
+	snaps, err := listWorkflowSnapshots(projectID, wf.ID)
+	if err != nil {
+		writeWorkflowError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"snapshots": snaps})
 }
 
 func updateWorkflowRoute(w http.ResponseWriter, r *http.Request, project string, wf *Workflow, replaceGraph bool) {

@@ -12,8 +12,8 @@ const migWorkflowEdgeDefault = "migWorkflowEdgeDefault"
 // 幂等：洗过之后没有可改的行。
 func MigrateWorkflowEdgeDefault() bool {
 	ok := true
-	ok = cleanupWorkflowJSONTable("workflows", "graph_json", "id") && ok
-	ok = cleanupWorkflowJSONTable("workflow_runs", "snapshot_json", "id") && ok
+	ok = cleanupWorkflowJSONTable("workflows", "graph_json") && ok
+	ok = cleanupWorkflowJSONTable("workflow_runs", "snapshot_json") && ok
 	if !ok {
 		slog.Error("workflow edge default migration failed")
 	}

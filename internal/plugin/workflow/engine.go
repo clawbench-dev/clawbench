@@ -555,13 +555,13 @@ func (e *engine) takeEdges(run *Run, state *runState, n Node, row *RunNode, out 
 	sig := edgeSignal{routes: out.Routes}
 	taken, gerr := evaluateEdges(e.idx, n.ID, sig)
 	if gerr != nil {
-		e.markNoEdgeHit(run, state, n, row, gerr)
+		e.markNoEdgeHit(run, state, n, row)
 		return false, runResult{}
 	}
 
 	// 走了的边：计数、判定留痕、激活下游。
 	for _, edge := range taken {
-		if err := e.takeEdge(run, state, edge); err != nil {
+		if err := e.takeEdge(state, edge); err != nil {
 			reason := err.Error()
 			var ge *GraphError
 			if errors.As(err, &ge) && ge.Reason != "" {
@@ -575,7 +575,7 @@ func (e *engine) takeEdges(run *Run, state *runState, n Node, row *RunNode, out 
 
 // markNoEdgeHit 处理「一个出边都没命中」：节点落 paused，原因写「交出的走向
 // 没有命中任何连线」，出边记为没走（下游不会被判跳过：paused 的上游不算已结束）。
-func (e *engine) markNoEdgeHit(run *Run, state *runState, n Node, row *RunNode, gerr *GraphError) {
+func (e *engine) markNoEdgeHit(run *Run, state *runState, n Node, row *RunNode) {
 	state.NodeStatuses[n.ID] = NodePaused
 	// row 为 nil 时（SubmitHandoff 从等待态直接判边）没有可改写的记录行。
 	if row != nil {
@@ -591,7 +591,7 @@ func (e *engine) markNoEdgeHit(run *Run, state *runState, n Node, row *RunNode, 
 }
 
 // takeEdge 记录一条走了的边，可能激活下游或被循环上限拦下。
-func (e *engine) takeEdge(run *Run, state *runState, edge *Edge) error {
+func (e *engine) takeEdge(state *runState, edge *Edge) error {
 	if state.Verdicts == nil {
 		state.ensure()
 	}

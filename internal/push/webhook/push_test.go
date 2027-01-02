@@ -37,10 +37,10 @@ func noBackoff(t *testing.T) {
 	t.Cleanup(func() { retryBackoff = orig })
 }
 
-func setClientOnline(t *testing.T, online bool) {
+func setClientOnline(t *testing.T) {
 	t.Helper()
 	orig := clientChecker
-	clientChecker = fakeChecker(online)
+	clientChecker = fakeChecker(true)
 	t.Cleanup(func() { clientChecker = orig })
 }
 
@@ -305,7 +305,7 @@ func TestPushMessage_SkippedWhenClientOnline(t *testing.T) {
 	defer srv.Close()
 
 	setupWebhook(t, model.WebhookConfig{URL: srv.URL})
-	setClientOnline(t, true)
+	setClientOnline(t)
 
 	if PushMessage("hello", "world") {
 		t.Error("expected false when a client is online")
@@ -321,7 +321,7 @@ func TestPushMessage_PushAlwaysOverridesClientOnline(t *testing.T) {
 	defer srv.Close()
 
 	setupWebhook(t, model.WebhookConfig{URL: srv.URL})
-	setClientOnline(t, true)
+	setClientOnline(t)
 	orig := model.ConfigInstance.PushAlways
 	model.ConfigInstance.PushAlways = true
 	t.Cleanup(func() { model.ConfigInstance.PushAlways = orig })
@@ -509,7 +509,7 @@ func TestTestSend_UsesFormValuesAndIgnoresGates(t *testing.T) {
 		model.ConfigInstance.PushMode = origMode
 		model.ConfigInstance.Webhook = origCfg
 	})
-	setClientOnline(t, true)
+	setClientOnline(t)
 
 	err := TestSend(context.Background(), model.WebhookConfig{URL: srv.URL})
 	if err != nil {

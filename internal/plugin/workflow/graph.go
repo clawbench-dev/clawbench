@@ -252,12 +252,16 @@ func validateEdges(g Graph, seenNode map[string]bool, issues *[]Issue) {
 			seenPair[pair] = e.ID
 		}
 		if !seenNode[e.From] {
-			*issues = append(*issues, Issue{NodeID: e.From, EdgeID: e.ID,
-				Message: fmt.Sprintf("连线 %s 的起点不存在（节点 %s 已被删掉？）", e.ID, e.From)})
+			*issues = append(*issues, Issue{
+				NodeID: e.From, EdgeID: e.ID,
+				Message: fmt.Sprintf("连线 %s 的起点不存在（节点 %s 已被删掉？）", e.ID, e.From),
+			})
 		}
 		if !seenNode[e.To] {
-			*issues = append(*issues, Issue{NodeID: e.To, EdgeID: e.ID,
-				Message: fmt.Sprintf("连线 %s 的终点不存在（节点 %s 已被删掉？）", e.ID, e.To)})
+			*issues = append(*issues, Issue{
+				NodeID: e.To, EdgeID: e.ID,
+				Message: fmt.Sprintf("连线 %s 的终点不存在（节点 %s 已被删掉？）", e.ID, e.To),
+			})
 		}
 		*issues = append(*issues, validateEdgeShape(g, e)...)
 	}

@@ -601,21 +601,9 @@ func activeRunsForTask(triggerRef string) (int, error) {
 // 还写着 running，就绪判定（只认 pending）找不到任何就绪节点，整条运行会被
 // 判成「调度卡住：没有任何节点可以推进」。
 func markRunningRunsPaused() (int64, error) { //nolint:gocyclo // 查询 + 逐行扫描 + 批量更新
-	rows, err := readDB().Query(`SELECT id FROM workflow_runs WHERE status = 'running'`)
+	ids, err := runningRunIDs()
 	if err != nil {
 		return 0, err
-	}
-	var ids []string
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var id string
-		if serr := rows.Scan(&id); serr != nil {
-			return 0, serr
-		}
-		ids = append(ids, id)
-	}
-	if rerr := rows.Err(); rerr != nil {
-		return 0, rerr
 	}
 	if len(ids) == 0 {
 		return 0, nil
@@ -624,13 +612,8 @@ func markRunningRunsPaused() (int64, error) { //nolint:gocyclo // 查询 + 逐�
 	// 有节点在等用户处理的运行单独记成 node（等人，不是被打断）。
 	waiting := map[string]bool{}
 	for _, id := range ids {
-		if run, rerr := getRun(id); rerr == nil && run != nil {
-			for _, st := range run.State.NodeStatuses {
-				if st == NodePaused {
-					waiting[id] = true
-					break
-				}
-			}
+		if runHasWaitingNode(id) {
+			waiting[id] = true
 		}
 	}
 	restartIDs := make([]string, 0, len(ids))
@@ -661,43 +644,44 @@ func markRunningRunsPaused() (int64, error) { //nolint:gocyclo // 查询 + 逐�
 		return 0, nil
 	}
 	if len(restartIDs) > 0 {
-		wa := make([]any, 0, len(restartIDs)+1)
-		wa = append(wa, WaitReasonRestart)
-		for _, id := range restartIDs {
-			wa = append(wa, id)
-		}
-		if _, werr := writeExec(
-			`UPDATE workflow_runs SET wait_reason = ? WHERE id IN (`+placeholders(len(restartIDs))+`)`, wa...,
-		); werr != nil {
+		if werr := setRunWaitReason(WaitReasonRestart, restartIDs); werr != nil {
 			return n, werr
 		}
 	}
 	if len(waiting) > 0 {
-		wa := make([]any, 0, len(waiting)+1)
-		wa = append(wa, WaitReasonNode)
+		waitingIDs := make([]string, 0, len(waiting))
 		for id := range waiting {
-			wa = append(wa, id)
+			waitingIDs = append(waitingIDs, id)
 		}
-		if _, werr := writeExec(
-			`UPDATE workflow_runs SET wait_reason = ? WHERE id IN (`+placeholders(len(waiting))+`)`, wa...,
-		); werr != nil {
+		if werr := setRunWaitReason(WaitReasonNode, waitingIDs); werr != nil {
 			return n, werr
 		}
 	}
-	// 被中断的运行里还在跑的节点记录标 paused（按 run_id 收口）；已经 paused
-	// 的节点不动（原因保留）。
+	if err := pauseRunningRunNodes(ids, ts); err != nil {
+		return n, err
+	}
+	syncPausedLedger(ids)
+	return n, nil
+}
+
+// pauseRunningRunNodes 把被中断的运行里还在跑的节点记录标 paused（按 run_id
+// 收口）；已经 paused 的节点不动（原因保留）。
+func pauseRunningRunNodes(ids []string, ts string) error {
 	nodeArgs := make([]any, 0, len(ids)+1)
 	nodeArgs = append(nodeArgs, ts)
 	for _, id := range ids {
 		nodeArgs = append(nodeArgs, id)
 	}
-	if _, err := writeExec(
+	_, err := writeExec(
 		`UPDATE workflow_run_nodes SET status = 'paused', error = ?, finished_at = ? WHERE status = 'running' AND run_id IN (`+placeholders(len(ids))+`)`,
 		append([]any{reasonRestart}, nodeArgs...)...,
-	); err != nil {
-		return n, err
-	}
-	// 账本同步：把 running 改成 paused（「继续」时按 paused 口径回 pending 重跑）。
+	)
+	return err
+}
+
+// syncPausedLedger 把账本里 running 的节点改成 paused（「继续」时按 paused 口径
+// 回 pending 重跑）。
+func syncPausedLedger(ids []string) {
 	for _, id := range ids {
 		run, rerr := getRun(id)
 		if rerr != nil || run == nil {
@@ -717,7 +701,54 @@ func markRunningRunsPaused() (int64, error) { //nolint:gocyclo // 查询 + 逐�
 			slog.Warn("workflow: persist paused state failed", "run", id, "err", uerr)
 		}
 	}
-	return n, nil
+}
+
+// runningRunIDs 列出所有 status = running 的运行 id。
+func runningRunIDs() ([]string, error) {
+	rows, err := readDB().Query(`SELECT id FROM workflow_runs WHERE status = 'running'`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if serr := rows.Scan(&id); serr != nil {
+			return nil, serr
+		}
+		ids = append(ids, id)
+	}
+	if rerr := rows.Err(); rerr != nil {
+		return nil, rerr
+	}
+	return ids, nil
+}
+
+// runHasWaitingNode 报告这条运行里有没有节点本来就停在等用户处理（部分暂停）。
+func runHasWaitingNode(id string) bool {
+	run, err := getRun(id)
+	if err != nil || run == nil {
+		return false
+	}
+	for _, st := range run.State.NodeStatuses {
+		if st == NodePaused {
+			return true
+		}
+	}
+	return false
+}
+
+// setRunWaitReason 给一批运行写同一个 wait_reason。
+func setRunWaitReason(reason string, ids []string) error {
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, reason)
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	_, err := writeExec(
+		`UPDATE workflow_runs SET wait_reason = ? WHERE id IN (`+placeholders(len(ids))+`)`, args...,
+	)
+	return err
 }
 
 func scanRun(s sqlScanner) (*Run, error) {

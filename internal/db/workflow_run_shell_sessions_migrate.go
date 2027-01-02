@@ -3,6 +3,7 @@ package db
 import (
 	"log/slog"
 
+	"clawbench/internal/dbschema"
 	"clawbench/internal/store"
 )
 
@@ -63,7 +64,7 @@ func MigrateWorkflowRunShellSessions() bool {
 	}
 
 	// 其余按 session_id 挂的派生表（存在才删：测试用的精简 schema 未必都有）。
-	for _, table := range []string{"chat_tool_calls", "chat_thinking", "card_settlements", "btw_questions", "chat_recommendations", "queued_messages"} {
+	for _, table := range []string{"chat_tool_calls", "chat_thinking", "card_settlements", dbschema.TableBtwQuestions, dbschema.TableChatRecommendations, dbschema.TableQueuedMessages} {
 		if !tableExists(table) {
 			continue
 		}
