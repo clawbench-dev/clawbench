@@ -7,6 +7,7 @@ import { syncServerLanguage, hasStoredLocaleChoice } from '@/utils/serverLanguag
 import { resolveThemeId, applyThemeAttributes, onSystemColorSchemeChange } from '@/utils/themeMeta'
 import { applyFontConfig } from '@/utils/fontConfig'
 import { resolveUIScale, computeAutoUIScale, currentScreenShortEdge, applyUIScale, readAppliedUIScale } from '@/utils/uiScale'
+import { applyContentFontScales } from '@/utils/contentFontScale'
 import { setLayoutScopeMode } from '@/utils/panelState'
 import { setDefaultBlockWrap } from '@/utils/blockWrapPref'
 import { applyServerLimits } from '@/stores/app.ts'
@@ -414,6 +415,23 @@ const legacyKeys: Record<string, {
       applyEffectiveUIScale()
     },
   },
+  // Independent reading sizes for chat bodies / file previews. Both write the
+  // same pair of CSS variables, so changing either also re-applies the other
+  // and they can never drift apart.
+  chatFontSize: {
+    key: '',
+    format: 'raw',
+    sideEffect() {
+      applyContentFontScales(localConfig.chatFontSize, localConfig.fileFontSize)
+    },
+  },
+  fileFontSize: {
+    key: '',
+    format: 'raw',
+    sideEffect() {
+      applyContentFontScales(localConfig.chatFontSize, localConfig.fileFontSize)
+    },
+  },
   fontMono: {
     key: '',
     format: 'raw',
@@ -655,6 +673,11 @@ const localDefaults: Record<string, LocalValue> = {
   // computes one from the screen on demand and writes it here (autoFitUIScale),
   // so nothing re-derives it at startup.
   uiScale: 1,
+  // Reading-size factors for chat message bodies and file preview content.
+  // Independent of `uiScale`: they multiply only the content typography tokens
+  // (css/content.css), leaving controls and other pages on the global scale.
+  chatFontSize: 1,
+  fileFontSize: 1,
   recentFilesCount: 10,
   headerShortcutTips: true,
   // Default ON so existing users keep seeing the completion card. Only gates the
@@ -776,6 +799,9 @@ for (const key of Object.keys(localDefaults)) {
 // it arrives. Until then, project-scoped reads fall back to defaults, which is
 // exactly the pre-load behaviour.
 setLayoutScopeMode(localConfig.layoutMemory === 'project' ? 'project' : 'global')
+// Publish the stored reading sizes before the app mounts so chat / file
+// previews render at the right size on the first frame.
+applyContentFontScales(localConfig.chatFontSize, localConfig.fileFontSize)
 /**
  * Adopt the screenshot hotkey the shell actually registered.
  *

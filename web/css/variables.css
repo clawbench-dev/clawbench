@@ -57,6 +57,13 @@
        pre-paint bootstrap in index.html). 1 = the 15px design base. */
     --ui-scale: 1;
 
+    /* Independent reading-size factors for chat message bodies and file
+       preview content. Written by applyContentFontScales(); the scoped token
+       overrides live in css/content.css. They multiply the --font-size-*
+       tokens ONLY inside those surfaces, so UI chrome keeps the global scale. */
+    --chat-font-scale: 1;
+    --file-font-scale: 1;
+
     /* One design pixel, in rem. `1rem` is set by `html { font-size }` below,
        so this follows the scale automatically — nothing else may define it. */
     --dp: calc(1rem / 15);

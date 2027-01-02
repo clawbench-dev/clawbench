@@ -387,6 +387,25 @@ describe('settingsFieldMap', () => {
     expect(stale).toBeUndefined()
   })
 
+  it('offers independent chat and file font size sliders next to UI scale', () => {
+    const entries = categoryItems['appearance']
+    const scaleIdx = entries.findIndex(e => e.type === 'item' && e.spec.key === 'uiScale')
+    for (const key of ['chatFontSize', 'fileFontSize']) {
+      const entry = entries.find(e => e.type === 'item' && e.spec.key === key)
+      expect(entry, `${key} must exist`).toBeDefined()
+      if (entry!.type !== 'item') throw new Error(`expected item entry for ${key}`)
+      expect(entry.spec.source).toBe('local')
+      expect(entry.spec.type).toBe('slider')
+      expect(entry.spec.min).toBe(0.5)
+      expect(entry.spec.max).toBe(2)
+      expect(entry.spec.step).toBe(0.1)
+      expect(entry.spec.defaultValue).toBe(1)
+      expect(entry.spec.displayFormat).toBe('percent')
+      expect(entry.spec.sectionHeader).toBe('settings.items.appearanceDisplaySection')
+      expect(entries.indexOf(entry!)).toBeGreaterThan(scaleIdx)
+    }
+  })
+
   it('the scale slider step grid matches UI_SCALE_STEP and is anchored at min', () => {
     // The auto factor is snapped to UI_SCALE_STEP so the slider can represent
     // it exactly. That only holds while the slider's own `step` is the same

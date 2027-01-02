@@ -12,6 +12,7 @@
 import type { Component } from 'vue'
 import { getNative } from '@/utils/clawbenchNative'
 import { UI_SCALE_STEP, UI_SCALE_MANUAL_MIN, UI_SCALE_MANUAL_MAX } from '@/utils/uiScale'
+import { CONTENT_FONT_SCALE_STEP, CONTENT_FONT_SCALE_MIN, CONTENT_FONT_SCALE_MAX, CONTENT_FONT_SCALE_DEFAULT } from '@/utils/contentFontScale'
 import { buildFontStack, DEFAULT_MONO_STACK, DEFAULT_UI_STACK, MONO_FONT_CHOICES, UI_FONT_CHOICES, MONO_FALLBACK_CHOICES, type FontChoice } from '@/utils/fontConfig'
 
 /** Raw (untranslated) font option descriptor used by the settings pickers. */
@@ -297,6 +298,11 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     // Hidden on Android, whose layout is already density-adapted by the WebView.
     { type: 'item', spec: { labelKey: 'settings.items.uiScaleAutoFit', descriptionKey: 'settings.items.uiScaleAutoFitDesc', key: 'uiScaleAutoFit', type: 'action', source: 'local', hideInAndroidApp: true, sectionHeader: 'settings.items.appearanceDisplaySection' } },
     { type: 'item', spec: { labelKey: 'settings.items.uiScale', descriptionKey: 'settings.items.uiScaleDesc', key: 'uiScale', type: 'slider', source: 'local', min: UI_SCALE_MANUAL_MIN, max: UI_SCALE_MANUAL_MAX, step: UI_SCALE_STEP, defaultValue: 1, displayFormat: 'percent', sectionHeader: 'settings.items.appearanceDisplaySection' } },
+    // Independent reading sizes: chat message bodies and file preview content
+    // only. Both live next to the UI scale because they are per-device display
+    // preferences and combine with it (100% keeps the current look).
+    { type: 'item', spec: { labelKey: 'settings.items.chatFontSize', descriptionKey: 'settings.items.chatFontSizeDesc', key: 'chatFontSize', type: 'slider', source: 'local', min: CONTENT_FONT_SCALE_MIN, max: CONTENT_FONT_SCALE_MAX, step: CONTENT_FONT_SCALE_STEP, defaultValue: CONTENT_FONT_SCALE_DEFAULT, displayFormat: 'percent', sectionHeader: 'settings.items.appearanceDisplaySection' } },
+    { type: 'item', spec: { labelKey: 'settings.items.fileFontSize', descriptionKey: 'settings.items.fileFontSizeDesc', key: 'fileFontSize', type: 'slider', source: 'local', min: CONTENT_FONT_SCALE_MIN, max: CONTENT_FONT_SCALE_MAX, step: CONTENT_FONT_SCALE_STEP, defaultValue: CONTENT_FONT_SCALE_DEFAULT, displayFormat: 'percent', sectionHeader: 'settings.items.appearanceDisplaySection' } },
     { type: 'item', spec: { labelKey: 'settings.items.headerShortcutTips', descriptionKey: 'settings.items.headerShortcutTipsDesc', key: 'headerShortcutTips', type: 'switch', source: 'local', sectionHeader: 'settings.items.appearanceDisplaySection' } },
     // How panel geometry is remembered: one record for every project, or one
     // per project. Placed in Display rather than a new card because it is the

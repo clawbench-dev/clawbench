@@ -255,3 +255,53 @@
     background: transparent;
     position: relative;
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Independent reading font scales (Settings → Appearance → Display)
+
+   `--chat-font-scale` and `--file-font-scale` are written on <html> by
+   applyContentFontScales(). They re-declare the --font-size-* tokens ONLY on
+   the reading content, so chat bubbles and file previews resize without
+   touching the input bar, toolbars, sidebars or settings (which keep following
+   the global --ui-scale root font size). The scopes below are deliberately
+   narrow: DataTable's head/bar and tool cards stay at UI size; only the grid,
+   markdown body, code editor scroller and diff body follow the preference.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.chat-message .md-seg,
+.chat-message .thinking-inline-content,
+.chat-message .table-block-wrapper .dt-scroll {
+    --font-size-2xs: calc(10 * var(--dp) * var(--chat-font-scale, 1));
+    --font-size-xs: calc(11 * var(--dp) * var(--chat-font-scale, 1));
+    --font-size-sm: calc(12 * var(--dp) * var(--chat-font-scale, 1));
+    --font-size-md: calc(13 * var(--dp) * var(--chat-font-scale, 1));
+    --font-size-lg: calc(14 * var(--dp) * var(--chat-font-scale, 1));
+    --font-size-xl: calc(15 * var(--dp) * var(--chat-font-scale, 1));
+    --font-size-2xl: calc(16 * var(--dp) * var(--chat-font-scale, 1));
+}
+
+/* `.chat-message` sets its own font-size on the row; the text block must take
+   the scaled token itself or it would inherit the unscaled computed value. */
+.chat-message .md-seg {
+    font-size: var(--font-size-md);
+}
+
+.chat-message .at-command-rest {
+    font-size: calc(13 * var(--dp) * var(--chat-font-scale, 1));
+}
+
+.markdown-preview,
+.md-preview-content,
+.code-preview-content,
+.cm-viewer .cm-scroller,
+.table-preview .dt-scroll,
+.git-diff-scroll,
+.file-translate-text {
+    --font-size-2xs: calc(10 * var(--dp) * var(--file-font-scale, 1));
+    --font-size-xs: calc(11 * var(--dp) * var(--file-font-scale, 1));
+    --font-size-sm: calc(12 * var(--dp) * var(--file-font-scale, 1));
+    --font-size-md: calc(13 * var(--dp) * var(--file-font-scale, 1));
+    --font-size-lg: calc(14 * var(--dp) * var(--file-font-scale, 1));
+    --font-size-xl: calc(15 * var(--dp) * var(--file-font-scale, 1));
+    --font-size-2xl: calc(16 * var(--dp) * var(--file-font-scale, 1));
+}
