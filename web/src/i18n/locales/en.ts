@@ -731,7 +731,7 @@ export default {
     },
     settingsHint: 'Multiple monitors can be configured at once; the page, header capsule and settings share the same selection.',
     monitorCount: '{n} monitors',
-    noMonitors: 'No monitors yet. Add one from the top right.',
+    noMonitors: 'No monitors yet — use “Add monitor” in the footer to create one.',
     enable: 'Enable',
     disabled: 'Disabled',
     edit: 'Edit',

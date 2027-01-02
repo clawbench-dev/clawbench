@@ -4,10 +4,6 @@
 
     <div class="um-settings-toolbar">
       <span class="um-settings-count">{{ t('usageMonitor.monitorCount', { n: monitors.length }) }}</span>
-      <button type="button" class="um-primary-btn" data-action="add-usage-monitor" @click="openCreate">
-        <Plus :size="14" />
-        {{ t('usageMonitor.addMonitor') }}
-      </button>
     </div>
 
     <div v-if="loaded && monitors.length === 0" class="um-settings-empty">
@@ -71,6 +67,17 @@
         </div>
       </div>
     </div>
+
+    <!-- Add button lives in the settings page's persistent footer, matching the
+         other list pages; outside the settings shell it falls back inline. -->
+    <Teleport :to="panelFooterTarget || 'body'" :disabled="!panelFooterTarget">
+      <div class="um-settings__footer-actions">
+        <button type="button" class="fbtn fbtn--lg fbtn-primary" data-action="add-usage-monitor" @click="openCreate">
+          <Plus :size="14" />
+          {{ t('usageMonitor.addMonitor') }}
+        </button>
+      </div>
+    </Teleport>
 
     <!-- Add / edit drawer -->
     <Teleport to="body">
@@ -199,12 +206,15 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Pencil, Plus, Trash2, X } from 'lucide-vue-next'
+import '@/assets/modal-footer-btn.css'
 import {
   useUsageMonitors, type MonitorPayload, type TestResult, type UsageMonitor, type UsageWindow,
 } from '@/composables/useUsageMonitors'
 import { WINDOW_KINDS, formatPercent, providerGlyph, windowStatus, type WindowKind } from '@/utils/usageMonitor'
+import { useSettingsPanelFooter } from '@/composables/useSettingsPanelFooter'
 
 const { t } = useI18n()
+const { target: panelFooterTarget } = useSettingsPanelFooter()
 const {
   monitors, providers, loaded, load, createMonitor, updateMonitor, deleteMonitor, testMonitor,
 } = useUsageMonitors()
@@ -366,11 +376,12 @@ async function removeMonitor(m: UsageMonitor) {
 </script>
 
 <style scoped>
-.um-settings { display: flex; flex-direction: column; gap: 10px; }
+.um-settings { padding: var(--space-6) var(--space-7); display: flex; flex-direction: column; gap: var(--space-4); }
 .um-settings-hint { margin: 0; font-size: var(--font-size-sm); color: var(--text-muted); line-height: 1.7; }
 .um-settings-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.um-settings__footer-actions { display: flex; align-items: center; gap: var(--space-4); }
 .um-settings-count { font-size: var(--font-size-xs); color: var(--text-muted); }
-.um-settings-empty { padding: 18px 4px; color: var(--text-muted); font-size: var(--font-size-sm); }
+.um-settings-empty { padding: 4px 0 8px; color: var(--text-muted); font-size: var(--font-size-sm); }
 .um-settings-list { display: flex; flex-direction: column; }
 .um-settings-row { display: flex; align-items: center; gap: 12px; padding: 12px 2px; border-top: 1px solid var(--border-color); }
 .um-settings-row:first-child { border-top: none; }

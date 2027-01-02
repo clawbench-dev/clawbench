@@ -736,7 +736,7 @@ export default {
     },
     settingsHint: '可以同时配置多个监控源；页面、顶部胶囊和这里共用同一个当前选中。',
     monitorCount: '{n} 个监控源',
-    noMonitors: '还没有监控源，点右上角添加一个。',
+    noMonitors: '还没有监控源，点底部的「添加监控源」新建一个。',
     enable: '启用',
     disabled: '已停用',
     edit: '编辑',
