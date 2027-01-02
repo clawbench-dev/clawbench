@@ -145,19 +145,18 @@ describe('ToastNotification', () => {
     )
   })
 
-  // Each context gets its own style: capsule for the light ones, a rounded
-  // rectangle with a left bar for warning / error. Pinned at source level
-  // because jsdom resolves neither var() nor layout.
-  it('gives warning and error the rounded-rect + left-bar shape, distinct from the capsule', () => {
+  // Each context gets its own colour, but every type keeps the same capsule
+  // shape — no rounded-rect, no left bar. Pinned at source level because jsdom
+  // resolves neither var() nor layout.
+  it('colours warning and error without changing the capsule shape', () => {
     const source = readWebFile('src/components/common/ToastNotification.vue')
     for (const cls of ['toast-warning', 'toast-error']) {
       const rule = source.match(new RegExp(`\\.${cls}\\s*\\{([\\s\\S]*?)\\n\\s*\\}`))
       expect(rule, `.${cls} rule should exist`).not.toBeNull()
-      expect(rule![1]).toMatch(/border-radius:\s*var\(--radius-md\)/)
-      const bar = source.match(new RegExp(`\\.${cls}::before\\s*\\{([\\s\\S]*?)\\n\\s*\\}`))
-      expect(bar, `.${cls}::before bar should exist`).not.toBeNull()
-      expect(bar![1]).toMatch(/position:\s*absolute/)
-      expect(bar![1]).toMatch(/background:/)
+      expect(rule![1]).not.toMatch(/border-radius:/)
+      expect(source, `.${cls} must not draw a left bar`).not.toMatch(
+        new RegExp(`\\.${cls}::before`),
+      )
     }
     // warning is the amber recipe; error the solid red one.
     const warning = source.match(/\.toast-warning\s*\{([\s\S]*?)\n\s*\}/)![1]

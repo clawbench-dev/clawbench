@@ -85,9 +85,8 @@ function handleClick() {
     transition: opacity var(--duration-fast), transform var(--duration-fast);
 }
 
-/* Context styles. Colour AND shape carry the type, so it reads at a glance
-   even for colour-blind users: success / info / loading stay the light
-   capsule; warning / error become a rounded rectangle with a left bar. */
+/* Context styles. Colour and icon carry the type; every type keeps the same
+   capsule shape with no left bar. */
 .toast-success {
     background: color-mix(in srgb, var(--color-success, #22c55e) 14%, var(--bg-elevated));
     border-color: color-mix(in srgb, var(--color-success, #22c55e) 35%, transparent);
@@ -105,45 +104,20 @@ function handleClick() {
     color: var(--color-info, var(--accent-color));
 }
 
-/* Warning: rounded rectangle, amber left bar, amber icon. Heavier than the
-   capsule, lighter than the solid red error. */
+/* Warning: amber capsule, amber icon. */
 .toast-warning {
-    border-radius: var(--radius-md);
-    padding-left: calc(18 * var(--dp));
     background: color-mix(in srgb, var(--color-yellow, #eab308) 16%, var(--bg-elevated));
     border-color: color-mix(in srgb, var(--color-yellow, #eab308) 40%, transparent);
-    overflow: hidden;
-}
-.toast-warning::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    width: calc(3 * var(--dp));
-    background: var(--color-yellow, #eab308);
 }
 .toast-warning .toast-icon {
     color: var(--color-yellow, #eab308);
 }
 
-/* Error: the heaviest — solid red with white text, same left bar shape. */
+/* Error: the heaviest — solid red with white text. */
 .toast-error {
-    border-radius: var(--radius-md);
-    padding-left: calc(18 * var(--dp));
     background: color-mix(in srgb, var(--color-red, #ef4444) 82%, var(--bg-tertiary));
     border-color: transparent;
     color: #fff;
-    overflow: hidden;
-}
-.toast-error::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    width: calc(3 * var(--dp));
-    background: rgba(0, 0, 0, 0.28);
 }
 .toast-error .toast-icon {
     color: #fff;
