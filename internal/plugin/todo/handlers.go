@@ -135,8 +135,6 @@ func resolveCreateBy(r *http.Request, raw string) (string, error) {
 func ServeTodoByID(w http.ResponseWriter, r *http.Request) {
 	// 待办按项目分开：单条读写一律校验归属，拿不到项目或不是本项目的待办
 	// 一律拒绝（照 tasks/workflow 的写法）。
-	// 待办按项目分开：单条读写一律校验归属，拿不到项目或不是本项目的待办
-	// 一律拒绝（照 tasks/workflow 的写法）。
 	// 读路径不建项目行（跟通知中心同口径）：从没登记过的项目不可能有待办。
 	projectPath, ok := httpx.RequireProject(w, r)
 	if !ok {
@@ -162,13 +160,8 @@ func ServeTodoByID(w http.ResponseWriter, r *http.Request) {
 		serveClearDone(w, r, projectID)
 		return
 	}
-	if idStr == "" || strings.Contains(idStr, "/") {
-		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "TodoIdInvalid")
-		return
-	}
-	id, err := strconv.ParseInt(idStr, 10, 64)
-	if err != nil || id <= 0 {
-		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "TodoIdInvalid")
+	id, ok := parseTodoID(w, r, idStr)
+	if !ok {
 		return
 	}
 	t, ok := loadOwnedTodo(w, r, id, projectID)
@@ -189,6 +182,20 @@ func ServeTodoByID(w http.ResponseWriter, r *http.Request) {
 	default:
 		httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
 	}
+}
+
+// parseTodoID 解析 /api/todos/{id} 里的 id；不合法时写好 400 并返回 false。
+func parseTodoID(w http.ResponseWriter, r *http.Request, idStr string) (int64, bool) {
+	if idStr == "" || strings.Contains(idStr, "/") {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "TodoIdInvalid")
+		return 0, false
+	}
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil || id <= 0 {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "TodoIdInvalid")
+		return 0, false
+	}
+	return id, true
 }
 
 // clearDonePath 是 /api/todos/ 下的「清空已完成」子路径（POST）。

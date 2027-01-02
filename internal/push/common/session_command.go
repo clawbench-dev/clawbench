@@ -162,16 +162,9 @@ func classifyCommandWord(cmd, arg, stickySessionID string) (Route, bool) {
 			return Route{Kind: RouteListSessions}, true
 		}
 	case SessionShowCommand:
-		if arg == "" && stickySessionID == "" {
-			// No argument and no sticky target: there is nothing to show.
-			return Route{Kind: RouteNoTarget}, true
-		}
-		return Route{Kind: RouteShowLastReply, Arg: arg}, true
+		return sessionTargetCommand(RouteShowLastReply, arg, stickySessionID), true
 	case SessionStopCommand:
-		if arg == "" && stickySessionID == "" {
-			return Route{Kind: RouteNoTarget}, true
-		}
-		return Route{Kind: RouteStopSession, Arg: arg}, true
+		return sessionTargetCommand(RouteStopSession, arg, stickySessionID), true
 	case SessionNewCommand:
 		return Route{Kind: RouteNewSession, Arg: arg}, true
 	case SessionHelpCommand:
@@ -197,6 +190,15 @@ func classifyCommandWord(cmd, arg, stickySessionID string) (Route, bool) {
 		return Route{Kind: RoutePushAlways, Arg: arg}, true
 	}
 	return Route{}, false
+}
+
+// sessionTargetCommand 处理「要指定一个会话」的命令（/show、/stop）：没给参数
+// 也没粘着会话时没有可操作的目标，回 RouteNoTarget；否则带上参数走该命令。
+func sessionTargetCommand(kind RouteKind, arg, stickySessionID string) Route {
+	if arg == "" && stickySessionID == "" {
+		return Route{Kind: RouteNoTarget}
+	}
+	return Route{Kind: kind, Arg: arg}
 }
 
 // splitCommand splits a trimmed message into its leading command word and the

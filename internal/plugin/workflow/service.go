@@ -413,8 +413,7 @@ func executeRun(ctx context.Context, run *Run, cmds chan runCommand) { //nolint:
 	}
 
 	e.persistProgress(run, &run.State)
-	switch res.status {
-	case RunPaused:
+	if res.status == RunPaused {
 		// 已暂停不是终态：等你处理 / 等你继续，不结束、不发 done。
 		finishPausedRun(run, res.waitReason, res.errMsg)
 		return
@@ -1184,7 +1183,7 @@ func settleSubmittedCard(sessionID, cardID string) {
 // submitHandoffPaused 是「运行正停在这一步」的提交：这一步成功、判定出边。
 //
 // 先写者闸门是 setRunStatusIf(paused → running)：抢到的那一次才继续。
-func submitHandoffPaused(run *Run, nodeID string, n Node, content string, routes []string, sessionID, cardID string) string { //nolint:gocyclo // 先写者闸门 + 逐条出边判定 + 落库广播，是一条线性流程
+func submitHandoffPaused(run *Run, nodeID string, n Node, content string, routes []string, sessionID, cardID string) string {
 	// 先写者闸门：把运行从 paused 抢成 running 的那一个才继续。
 	ok, err := setRunStatusIf(run.ID, []RunStatus{RunPaused, RunCancelled}, RunRunning, runUpdate{WaitReason: strPtr(""), Error: strPtr(""), FinishedAt: strPtr("")})
 	if err != nil {
