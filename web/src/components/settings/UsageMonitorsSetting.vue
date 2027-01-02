@@ -123,6 +123,10 @@
         </div>
 
         <div v-if="form.provider === 'command'" class="form-group">
+          <div class="um-skill-banner" role="note" data-role="command-skill-banner">
+            <Sparkles :size="15" class="um-skill-banner__icon" aria-hidden="true" />
+            <span>{{ t('usageMonitor.commandSkillBanner') }}</span>
+          </div>
           <label class="form-label">{{ t('usageMonitor.command') }}</label>
           <textarea
             v-model="form.command"
@@ -216,7 +220,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Pencil, Plus, Star, Trash2 } from 'lucide-vue-next'
+import { Pencil, Plus, Sparkles, Star, Trash2 } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import UsageProviderIcon from '@/components/common/UsageProviderIcon.vue'
 import '@/assets/modal-footer-btn.css'
@@ -459,6 +463,8 @@ async function removeMonitor(m: UsageMonitor) {
 .um-icon-btn:hover { background: color-mix(in srgb, var(--text-primary) 8%, transparent); color: var(--text-primary); }
 .um-star-btn.active { color: var(--color-warn, #d9730d); }
 .um-form { padding: var(--space-5) var(--space-7) var(--space-6); display: flex; flex-direction: column; gap: var(--space-4); }
+.um-skill-banner { display: flex; align-items: center; gap: var(--space-2); padding: 9px 12px; border-radius: var(--radius-md); border: 1px solid color-mix(in srgb, var(--accent-color) 45%, transparent); background: color-mix(in srgb, var(--accent-color) 12%, transparent); color: var(--text-primary); font-size: var(--font-size-sm); line-height: 1.5; }
+.um-skill-banner__icon { color: var(--accent-color); flex: none; }
 .um-provider-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .um-provider-option { display: flex; align-items: center; gap: 8px; padding: 8px 9px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-primary); cursor: pointer; font: inherit; font-size: var(--font-size-sm); color: var(--text-secondary); text-align: left; }
 .um-provider-option:hover { background: color-mix(in srgb, var(--text-primary) 6%, transparent); }
