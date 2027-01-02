@@ -540,8 +540,10 @@ defineExpose({ reload: load })
 
 .workflow-cards {
   display: grid;
-  /* 单列：一行一张卡片，卡片占满整行宽度（原来按 300dp 最小列宽分列，看着还是挤）。 */
-  grid-template-columns: 1fr;
+  /* 单列：一行一张卡片，卡片占满整行宽度（原来按 300dp 最小列宽分列，看着还是挤）。
+     列必须写 minmax(0, 1fr) 而不是 1fr：1fr 的下限是 auto，等于卡片的最小内容宽度
+     （标题 + 不换行的作用域胶囊），手机上会把卡片撑到 400dp+ 横向溢出。 */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
 }
 
