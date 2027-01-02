@@ -120,7 +120,9 @@ describe('workflow run overview: controls split by kind (state / view / command 
     expect(src).toContain("'workflow-run-resume'")
     expect(src).toContain("'workflow-run-cancel'")
     expect(src).toContain('data-role="workflow-run-commands"')
-    expect(src).toContain('class="fbtn fbtn--lg')
+    expect(src).toContain('class="fbtn"')
+    // 底栏按钮一律小档（.fbtn 24dp），不再用 --lg。
+    expect(src).not.toContain('fbtn--lg')
     // 流程快照入口在头部，不在底栏。
     expect(src).not.toContain('data-action="workflow-view-snapshot"')
     // 无人值守开关在底栏命令组最右端。

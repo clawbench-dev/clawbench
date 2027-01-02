@@ -8,14 +8,16 @@ vi.mock('vue-i18n', async (importOriginal) => {
   return { ...actual, useI18n: () => ({ t: (key: string) => key }) }
 })
 
-const { mockPauseRun, mockResumeRun, mockCancelRun, mockSetRunUnattended, mockToastShow } = vi.hoisted(() => ({
+const { mockPauseRun, mockResumeRun, mockCancelRun, mockSetRunUnattended, mockToastShow, mockDialogConfirm } = vi.hoisted(() => ({
   mockPauseRun: vi.fn(),
   mockResumeRun: vi.fn(),
   mockCancelRun: vi.fn(),
   mockSetRunUnattended: vi.fn(),
   mockToastShow: vi.fn(),
+  mockDialogConfirm: vi.fn(),
 }))
 vi.mock('@/composables/useToast', () => ({ useToast: () => ({ show: mockToastShow }) }))
+vi.mock('@/composables/useDialog', () => ({ useDialog: () => ({ confirm: mockDialogConfirm }) }))
 vi.mock('@/components/workflow/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/components/workflow/api')>()
   return {
@@ -51,6 +53,7 @@ describe('WorkflowRunFooter (bottom bar)', () => {
     mockResumeRun.mockResolvedValue(undefined)
     mockCancelRun.mockResolvedValue(undefined)
     mockSetRunUnattended.mockResolvedValue(undefined)
+    mockDialogConfirm.mockResolvedValue(true)
   })
 
   it('renders nothing once a node session is open (the node view has its own composer)', () => {
@@ -74,11 +77,20 @@ describe('WorkflowRunFooter (bottom bar)', () => {
     wrapper.unmount()
   })
 
-  it('asks for the large pill so it lines up with the .fbtn--lg commands beside it', () => {
+  it('uses the small pill so it lines up with the small .fbtn commands beside it', () => {
     const wrapper = mountFooter({ run: runningRun })
     const pill = wrapper.find('[data-action="session"]')
-    expect(pill.classes()).toContain('chat-primary-pill--lg')
+    expect(pill.classes()).not.toContain('chat-primary-pill--lg')
     wrapper.unmount()
+  })
+
+  // 概览底栏的按钮一律小档（.fbtn，24dp）：命令、更多、无人值守开关同档，别混排。
+  it('keeps every footer button at the small .fbtn size (no --lg)', () => {
+    const src = mountFooter({ run: runningRun })
+    const buttons = src.findAll('[data-role="workflow-run-footer"] button')
+    expect(buttons.length).toBeGreaterThan(0)
+    for (const b of buttons) expect(b.classes(), b.html()).not.toContain('fbtn--lg')
+    src.unmount()
   })
 
   it('forwards the unread / running state to the session-list pill (same as the composer)', async () => {
@@ -104,7 +116,7 @@ describe('WorkflowRunFooter (bottom bar)', () => {
     const chip = src.find('[data-action="workflow-unattended"]')
     expect(chip.exists()).toBe(true)
     expect(chip.classes()).toContain('fbtn')
-    expect(chip.classes()).toContain('fbtn--lg')
+    expect(chip.classes()).not.toContain('fbtn--lg')
     expect(chip.attributes('aria-pressed')).toBe('false')
     // 在最右端：排在所有命令之后。
     const html = src.find('[data-role="workflow-run-footer"]').html()
@@ -225,6 +237,67 @@ describe('WorkflowRunFooter (bottom bar)', () => {
     expect(mockCancelRun).toHaveBeenCalledWith('run-1')
     document.body.innerHTML = ''
     wrapper.unmount()
+  })
+
+  // 归档 / 删除收进「更多」菜单（不平铺在底栏上），确认后 emit 给宿主。
+  it('offers archive and delete in the "more" menu (session actions, not flat buttons)', async () => {
+    const wrapper = mountFooter({ run: runningRun })
+    // 底栏上不直接出现这两颗：只在「更多」菜单里。
+    expect(wrapper.find('[data-action="workflow-session-archive"]').exists()).toBe(false)
+    expect(wrapper.find('[data-action="workflow-session-destroy"]').exists()).toBe(false)
+    expect(wrapper.find('[data-action="workflow-run-more"]').isVisible()).toBe(true)
+    await wrapper.find('[data-action="workflow-run-more"]').trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('[data-menu-action="workflow-session-archive"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-menu-action="workflow-session-destroy"]')).not.toBeNull()
+    document.body.innerHTML = ''
+    wrapper.unmount()
+  })
+
+  it('confirms before archiving, and the confirm box says archiving ends the run', async () => {
+    const wrapper = mountFooter({ run: runningRun })
+    await wrapper.find('[data-action="workflow-run-more"]').trigger('click')
+    await flushPromises()
+    ;(document.body.querySelector('[data-menu-action="workflow-session-archive"]') as HTMLElement).click()
+    await flushPromises()
+    expect(mockDialogConfirm).toHaveBeenCalledWith('workflow.run.archiveSessionConfirm', expect.objectContaining({ confirmText: 'workflow.run.archiveSession' }))
+    expect(wrapper.emitted('archive-session')).toHaveLength(1)
+    document.body.innerHTML = ''
+    wrapper.unmount()
+  })
+
+  it('does not archive when the confirm is cancelled', async () => {
+    mockDialogConfirm.mockResolvedValueOnce(false)
+    const wrapper = mountFooter({ run: runningRun })
+    await wrapper.find('[data-action="workflow-run-more"]').trigger('click')
+    await flushPromises()
+    ;(document.body.querySelector('[data-menu-action="workflow-session-archive"]') as HTMLElement).click()
+    await flushPromises()
+    expect(wrapper.emitted('archive-session')).toBeUndefined()
+    document.body.innerHTML = ''
+    wrapper.unmount()
+  })
+
+  it('asks a running-aware question before deleting a run session', async () => {
+    const running = mountFooter({ run: runningRun })
+    await running.find('[data-action="workflow-run-more"]').trigger('click')
+    await flushPromises()
+    ;(document.body.querySelector('[data-menu-action="workflow-session-destroy"]') as HTMLElement).click()
+    await flushPromises()
+    expect(mockDialogConfirm).toHaveBeenCalledWith('workflow.run.destroySessionConfirmRunning', expect.objectContaining({ dangerous: true }))
+    expect(running.emitted('destroy-session')).toHaveLength(1)
+    document.body.innerHTML = ''
+    running.unmount()
+
+    mockDialogConfirm.mockClear()
+    const done = mountFooter({ run: { ...runningRun, status: 'succeeded' } })
+    await done.find('[data-action="workflow-run-more"]').trigger('click')
+    await flushPromises()
+    ;(document.body.querySelector('[data-menu-action="workflow-session-destroy"]') as HTMLElement).click()
+    await flushPromises()
+    expect(mockDialogConfirm).toHaveBeenCalledWith('workflow.run.destroySessionConfirm', expect.objectContaining({ dangerous: true }))
+    document.body.innerHTML = ''
+    done.unmount()
   })
 
   it('keeps the session-list entry and unattended chip once the run is finished (no commands)', () => {
