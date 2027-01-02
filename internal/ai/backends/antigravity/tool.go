@@ -44,10 +44,7 @@ func canonicalToolInput(raw json.RawMessage) (string, json.RawMessage, bool) {
 		}
 	}
 	out, err := json.Marshal(in)
-	if err != nil {
-		return "", nil, false
-	}
-	return name, out, true
+	return name, out, err == nil
 }
 
 // canonicalize renames in's fields in place and returns the canonical tool
@@ -198,13 +195,10 @@ func resolveToolOutput(output string) string {
 		return output
 	}
 	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return output
-	}
 	body, err := io.ReadAll(io.LimitReader(f, ai.MaxToolOutputBytes))
-	if err != nil {
-		return output
+	info, statErr := f.Stat()
+	if err != nil || statErr != nil {
+		return output // a directory ends up here: it opens but cannot be read
 	}
 	text := strings.ToValidUTF8(string(body), "")
 	if info.Size() > int64(len(body)) {

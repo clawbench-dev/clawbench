@@ -69,6 +69,18 @@ func TestParseToolCall_CanonicalNameAndInput(t *testing.T) {
 			"mcp__probe__big", `{}`,
 		},
 		{
+			"mcp with null arguments", "MCP Tool big", "execute", `{"Arguments":null,"ServerName":"probe","ToolName":"big"}`,
+			"mcp__probe__big", `{}`,
+		},
+		{
+			"mcp without a tool name is left alone", "MCP Tool", "execute", `{"ServerName":"probe","ToolName":""}`,
+			"Bash", `{"ServerName":"probe","ToolName":""}`,
+		},
+		{
+			"steps of an unknown shape are left alone", "Run update_steps", "other", `{"steps":"later"}`,
+			"Run update_steps", `{"steps":"later"}`,
+		},
+		{
 			"unmapped tool keeps its own shape", "Run manage_task", "other", `{"Action":"status","TaskId":"t-4"}`,
 			"Run manage_task", `{"Action":"status","TaskId":"t-4"}`,
 		},
@@ -109,6 +121,12 @@ func TestParseToolCallUpdate_Output(t *testing.T) {
 			  "rawInput":{"CommandLine":"Write-Output hi"},"rawOutput":{"output":"hi\r\n","exit_code":0}}`,
 			"Bash", "success", "hi\r\n",
 		},
+		{
+			"unmapped tool",
+			`{"sessionUpdate":"tool_call_update","toolCallId":"c","status":"completed","kind":"other","title":"Run manage_task",
+			  "rawInput":{"Action":"status"},"rawOutput":"running"}`,
+			"", "success", "running",
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -118,6 +136,13 @@ func TestParseToolCallUpdate_Output(t *testing.T) {
 			assert.Equal(t, c.wantStatus, tool.Status)
 			assert.Equal(t, c.wantOutput, tool.Output)
 		})
+	}
+}
+
+func TestCanonicalToolInput_Unusable(t *testing.T) {
+	for _, raw := range []string{"", "{}", "[1]", "not json"} {
+		_, _, ok := canonicalToolInput(json.RawMessage(raw))
+		assert.False(t, ok, raw)
 	}
 }
 
@@ -142,6 +167,10 @@ func TestResolveToolOutput(t *testing.T) {
 	long := resolveToolOutput(fileURI(stored))
 	assert.Contains(t, long, "[truncated: original 51210 bytes")
 	assert.Less(t, len(long), ai.MaxToolOutputBytes+1000)
+
+	dir := filepath.Join(filepath.Dir(step), "8", "output.txt")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	assert.Equal(t, fileURI(dir), resolveToolOutput(fileURI(dir)))
 
 	// Anything that is not agy's own step output is left alone.
 	secret := filepath.Join(root, "secret.txt")
