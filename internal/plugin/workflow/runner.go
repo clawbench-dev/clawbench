@@ -375,15 +375,7 @@ func (e *engine) nudgeHandoff(ctx context.Context, st nodeStart, nodeSess string
 	spec := e.routeLabels(st.Node.ID)
 	var lastHandoff *handoffInfo
 	for range maxHandoffNudges {
-		var nudge string
-		switch {
-		case routeMiss:
-			nudge = handoffRouteNudgeText(spec)
-		case nudgeReason != "":
-			nudge = handoffRepairNudgeText(nudgeReason)
-		default:
-			nudge = handoffNudgeText()
-		}
+		nudge := handoffNudgeFor(spec, routeMiss, nudgeReason)
 		promptMsgID := emitNodeUser(st.ProjectPath, st.RunSessionID, nodeSess, nudge)
 		// 与节点轮同一条规则：用户在节点会话里改过的模型 / 思考深度 / 模式优先。
 		modelID, effort, modeID := nodeTurnConfig(nodeSess, st.Node)
@@ -456,6 +448,19 @@ func (e *engine) nudgeHandoff(ctx context.Context, st nodeStart, nodeSess string
 		pauseReason = handoffParseReason(lastParse.Code)
 	}
 	return nodeOutcome{Status: NodePaused, Error: pauseReason, MsgID: lastMsgID}
+}
+
+// handoffNudgeFor 选这一轮催卡要说的话：走向没命中 → 让它重选；上一轮写了
+// 但解析失败 → 带上原因让它修；否则就是「写一张交接卡」的常规说明。
+func handoffNudgeFor(spec routeSpec, routeMiss bool, nudgeReason string) string {
+	switch {
+	case routeMiss:
+		return handoffRouteNudgeText(spec)
+	case nudgeReason != "":
+		return handoffRepairNudgeText(nudgeReason)
+	default:
+		return handoffNudgeText()
+	}
 }
 
 // routeMissed 报告这张交接卡的 routes 在本节点的出边里一条都没命中（又没有

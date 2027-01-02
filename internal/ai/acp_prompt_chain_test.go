@@ -13,6 +13,8 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"clawbench/internal/model"
 )
 
 const chainTestTimeout = 5 * time.Second
@@ -351,4 +353,72 @@ func TestACPConn_SteerPrompt_IdleConnectionDeclines(t *testing.T) {
 	joined, err := conn.SteerPrompt(context.Background(), "hi")
 	require.NoError(t, err)
 	assert.False(t, joined)
+}
+
+// The steer whose own prompt is answered before the earlier one ends counts as
+// joined: the run picks up that answer next.
+func TestPromptChain_SteerAnsweredAheadOfTheEarlierPrompt(t *testing.T) {
+	h, first := startChain(t)
+	s := h.steer("second")
+	second := recvWithin(t, h.sent, "the second prompt")
+	second.end(acp.StopReasonEndTurn)
+	assert.Equal(t, steerOutcome{joined: true}, recvWithin(t, s, "the early answer"))
+	h.requireRunning(t)
+	first.end(acp.StopReasonEndTurn)
+	require.NoError(t, recvWithin(t, h.result, "the turn").err)
+}
+
+// sumPromptUsage / sumInt64Ptr: nil on either side passes the other through;
+// both present adds the counters and does not mutate the inputs.
+func TestSumPromptUsage(t *testing.T) {
+	u := &acp.Usage{InputTokens: 10, OutputTokens: 2, TotalTokens: 12}
+	assert.Same(t, u, sumPromptUsage(nil, u))
+	assert.Same(t, u, sumPromptUsage(u, nil))
+	assert.Nil(t, sumPromptUsage(nil, nil))
+
+	a := &acp.Usage{InputTokens: 100, OutputTokens: 10, TotalTokens: 110, CachedReadTokens: ptrInt64(5)}
+	b := &acp.Usage{InputTokens: 20, OutputTokens: 5, TotalTokens: 25, CachedReadTokens: ptrInt64(40), ThoughtTokens: ptrInt64(3)}
+	sum := sumPromptUsage(a, b)
+	require.NotNil(t, sum)
+	assert.Equal(t, int64(120), sum.InputTokens)
+	assert.Equal(t, int64(15), sum.OutputTokens)
+	assert.Equal(t, int64(135), sum.TotalTokens)
+	assert.Equal(t, int64(45), *sum.CachedReadTokens, "both sides add")
+	assert.Equal(t, int64(5), *a.CachedReadTokens, "inputs are not modified")
+	assert.Equal(t, int64(3), *sum.ThoughtTokens, "one side nil passes the other")
+
+	assert.Same(t, a.CachedReadTokens, sumInt64Ptr(a.CachedReadTokens, nil))
+	assert.Same(t, b.CachedReadTokens, sumInt64Ptr(nil, b.CachedReadTokens))
+}
+
+func ptrInt64(v int64) *int64 { return &v }
+
+// noteHandedOverPrompt: a handed-over prompt without usage leaves the banked
+// total alone; one with usage clears the per-turn accumulator and adds it.
+func TestACPConn_NoteHandedOverPrompt(t *testing.T) {
+	conn := newACPConn(&model.Agent{ID: "note-test", Backend: "codebuddy"}, "note-test")
+	conn.metaMu.Lock()
+	conn.metaAccum = &MetaExtraction{Usage: &MetaTokenUsage{InputTokens: 1}}
+	conn.metaMu.Unlock()
+
+	banked := &acp.Usage{InputTokens: 5, OutputTokens: 1, TotalTokens: 6}
+	got := conn.noteHandedOverPrompt(banked, acp.PromptResponse{})
+	assert.Same(t, banked, got, "no usage on the handed-over response keeps the bank")
+
+	got = conn.noteHandedOverPrompt(banked, acp.PromptResponse{Usage: &acp.Usage{InputTokens: 7, OutputTokens: 2, TotalTokens: 9}})
+	require.NotNil(t, got)
+	assert.Equal(t, int64(12), got.InputTokens)
+	assert.Equal(t, int64(15), got.TotalTokens)
+	conn.metaMu.Lock()
+	assert.Nil(t, conn.metaAccum.Usage, "accumulator cleared so the next snapshot is not mistaken for the total")
+	conn.metaMu.Unlock()
+}
+
+// setACPToolOutput: an empty rawOutput object must not hide the content blocks.
+func TestSetACPToolOutput_EmptyRawObjectFallsBackToContent(t *testing.T) {
+	tool := &ToolCall{}
+	setACPToolOutput(tool, map[string]any{}, []acp.ToolCallContent{
+		{Content: &acp.ToolCallContentContent{Content: acp.ContentBlock{Text: &acp.ContentBlockText{Text: "edited ok"}}}},
+	})
+	assert.Equal(t, "edited ok", tool.Output)
 }

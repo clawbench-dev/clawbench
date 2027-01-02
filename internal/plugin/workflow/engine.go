@@ -561,7 +561,7 @@ func (e *engine) takeEdges(run *Run, state *runState, n Node, row *RunNode, out 
 
 	// 走了的边：计数、判定留痕、激活下游。
 	for _, edge := range taken {
-		if err := e.takeEdge(run, state, edge); err != nil {
+		if err := e.takeEdge(state, edge); err != nil {
 			reason := err.Error()
 			var ge *GraphError
 			if errors.As(err, &ge) && ge.Reason != "" {
@@ -591,7 +591,7 @@ func (e *engine) markNoEdgeHit(run *Run, state *runState, n Node, row *RunNode, 
 }
 
 // takeEdge 记录一条走了的边，可能激活下游或被循环上限拦下。
-func (e *engine) takeEdge(run *Run, state *runState, edge *Edge) error {
+func (e *engine) takeEdge(state *runState, edge *Edge) error {
 	if state.Verdicts == nil {
 		state.ensure()
 	}

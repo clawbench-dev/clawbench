@@ -369,7 +369,7 @@ func executeRun(ctx context.Context, run *Run, cmds chan runCommand) { //nolint:
 	// （部分暂停）时不改成 restart**：那是等人，不是被打断，重启后不该自动拉起来。
 	paused := false
 	restartPause := false
-	if service.IsShuttingDown() && !res.status.IsTerminal() && !hasWaitingNode(e, run) {
+	if service.IsShuttingDown() && !res.status.IsTerminal() && !hasWaitingNode(run) {
 		paused = true
 		restartPause = true
 		res = runResult{status: RunPaused, waitReason: WaitReasonRestart}
@@ -428,7 +428,7 @@ func executeRun(ctx context.Context, run *Run, cmds chan runCommand) { //nolint:
 // 判据看节点的暂停原因：只有「服务重启中断」（reasonRestart）是这次关停造成的，
 // 其它原因（asked / no_handoff / 手动终止…）都是关停前就在等人，这类运行不该
 // 被当成被打断的自动续跑。
-func hasWaitingNode(e *engine, run *Run) bool {
+func hasWaitingNode(run *Run) bool {
 	for id, st := range run.State.NodeStatuses {
 		if st != NodePaused {
 			continue

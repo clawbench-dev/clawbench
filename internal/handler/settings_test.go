@@ -4306,7 +4306,7 @@ func TestServeConfig_TodoRetentionRoundTrip(t *testing.T) {
 	assert.Equal(t, 14, model.ConfigInstance.Todo.RetentionDays)
 
 	// GET 要把这两项回下来（设置页读 /api/config 回显）。
-	req = httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/config", http.NoBody)
 	withAuthCookie(req, model.SessionToken)
 	w = callHandler(ServeConfig, req)
 	assert.Equal(t, http.StatusOK, w.Code)

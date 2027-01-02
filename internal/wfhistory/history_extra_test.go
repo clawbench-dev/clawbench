@@ -74,3 +74,46 @@ func TestGetWorkflowRunHistoryPaged_QueryErrors(t *testing.T) {
 	assert.Empty(t, msgs)
 	assert.Equal(t, 0, total)
 }
+
+// 项目 id 解析失败（库已关）→ 聚合查询直接把错误报出来，不返回半截数据。
+func TestGetWorkflowRunHistoryPaged_ProjectIDError(t *testing.T) {
+	setupDB(t)
+	runSid := helperCreateSessionWithType(t, "workflow")
+	nodeA := helperCreateSessionWithType(t, "workflow_node")
+	helperCreateWorkflowRunTables(t, runSid, []string{nodeA})
+	store.Close()
+
+	msgs, total, err := wfhistory.GetWorkflowRunHistoryPaged("/brand-new-project", runSid, 0, 0)
+	require.Error(t, err)
+	assert.Empty(t, msgs)
+	assert.Equal(t, 0, total)
+}
+
+// 节点会话有消息、但读消息本身失败（chat_history 表被删）→ 三条查询路径都
+// 把错误报出来（不带 limit / 带 limit / 带游标）。
+func TestGetWorkflowRunHistoryPaged_MessageQueryErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		limit, beforeID int
+	}{
+		{"no limit", 0, 0},
+		{"first page", 10, 0},
+		{"cursor page", 10, 100},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupDB(t)
+			runSid := helperCreateSessionWithType(t, "workflow")
+			nodeA := helperCreateSessionWithType(t, "workflow_node")
+			helperCreateWorkflowRunTables(t, runSid, []string{nodeA})
+			// 先把项目 id 解析进缓存，再删 chat_history，让计数与查询都失败。
+			_, err := store.ProjectIDForPath("/project")
+			require.NoError(t, err)
+			_, err = store.WriteExec(`DROP TABLE chat_history`)
+			require.NoError(t, err)
+
+			msgs, _, err := wfhistory.GetWorkflowRunHistoryPaged("/project", runSid, tc.limit, tc.beforeID)
+			require.Error(t, err)
+			assert.Empty(t, msgs)
+		})
+	}
+}
