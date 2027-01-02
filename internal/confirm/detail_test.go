@@ -94,3 +94,44 @@ func TestDescribeMcpToolSwitchesThroughRule(t *testing.T) {
 	assert.Contains(t, desc, "关闭内置工具：memory_write")
 	assert.LessOrEqual(t, len([]rune(desc)), maxDetailRunes)
 }
+
+func TestDescribeStartChat(t *testing.T) {
+	body, err := json.Marshal(map[string]any{"title": "周报整理", "agentId": "a1"})
+	require.NoError(t, err)
+	req, err := http.NewRequest(http.MethodPost, "/api/ai/sessions", bytes.NewReader(body))
+	require.NoError(t, err)
+	rule, ok := Match(http.MethodPost, "/api/ai/sessions")
+	require.True(t, ok)
+	desc := Describe(rule, req)
+	assert.Contains(t, desc, "会话「周报整理」")
+	assert.Contains(t, desc, "a1", "查不到专家名时退回 id")
+
+	// 没写名字：说「新会话」，不报错。
+	body, err = json.Marshal(map[string]any{})
+	require.NoError(t, err)
+	req, err = http.NewRequest(http.MethodPost, "/api/ai/sessions", bytes.NewReader(body))
+	require.NoError(t, err)
+	assert.Contains(t, Describe(rule, req), "新会话")
+}
+
+func TestDescribeWorkflowRun(t *testing.T) {
+	orig := workflowNameLookup
+	workflowNameLookup = func(id string) (string, bool) {
+		if id == "wf1" {
+			return "发布流程", true
+		}
+		return "", false
+	}
+	t.Cleanup(func() { workflowNameLookup = orig })
+
+	rule, ok := Match(http.MethodPost, "/api/workflows/wf1/run")
+	require.True(t, ok)
+	req, err := http.NewRequest(http.MethodPost, "/api/workflows/wf1/run", bytes.NewReader([]byte(`{}`)))
+	require.NoError(t, err)
+	assert.Contains(t, Describe(rule, req), "工作流「发布流程」")
+
+	// 查不到名字退回 id。
+	req, err = http.NewRequest(http.MethodPost, "/api/workflows/wf-x/run", bytes.NewReader([]byte(`{}`)))
+	require.NoError(t, err)
+	assert.Contains(t, Describe(rule, req), "wf-x")
+}

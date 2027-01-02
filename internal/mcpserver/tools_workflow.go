@@ -196,6 +196,7 @@ func toolsWorkflow(srv *mcp.Server, gw *Gateway) {
 	registerCreateWorkflow(srv, gw)
 	registerUpdateWorkflow(srv, gw)
 	registerDeleteWorkflow(srv, gw)
+	registerStartWorkflow(srv, gw)
 }
 
 // ---------- list_workflows ----------
@@ -368,6 +369,56 @@ func registerUpdateWorkflow(srv *mcp.Server, gw *Gateway) {
 			return nil, nil, putErr
 		}
 		res, err := textResult(toWorkflowDetailOut(d))
+		return res, nil, err
+	})
+}
+
+// ---------- start_workflow ----------
+
+type startWorkflowArgs struct {
+	ID    string `json:"id" jsonschema:"要运行的工作流 id（从 list_workflows 取）"`
+	Input string `json:"input,omitempty" jsonschema:"本次运行的初始输入（节点里 {{input}} 的来源）；可空"`
+	Name  string `json:"name,omitempty" jsonschema:"运行会话的标题；不填沿用流程名（同项目重名自动加序号）"`
+}
+
+type startWorkflowOut struct {
+	RunID     string `json:"run_id" jsonschema:"运行 id"`
+	SessionID string `json:"session_id" jsonschema:"运行会话 id"`
+	Title     string `json:"title,omitempty" jsonschema:"运行会话标题（指定了 name 时是改名后的标题）"`
+}
+
+func registerStartWorkflow(srv *mcp.Server, gw *Gateway) {
+	addTool(srv, &mcp.Tool{
+		Name: "start_workflow",
+		Description: "运行一个工作流（流程）：立即建一次运行并开始跑，返回 run_id 与运行会话 session_id。" +
+			"用 id 指定流程（先 list_workflows 查，或 check_workflow 确认 runnable）；input 是节点里 {{input}} 的来源，可空。" +
+			"可用 name 指定运行会话的标题，不填沿用流程名。" +
+			"执行前会弹确认卡让用户点允许。",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args startWorkflowArgs) (*mcp.CallToolResult, any, error) {
+		path, err := workflowIDPath(args.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		body := map[string]any{}
+		if input := strings.TrimSpace(args.Input); input != "" {
+			body["input"] = input
+		}
+		var started struct {
+			RunID     string `json:"runId"`
+			SessionID string `json:"sessionId"`
+		}
+		if postErr := gw.Post(ctx, path+"/run", body, &started); postErr != nil {
+			return nil, nil, postErr
+		}
+		out := startWorkflowOut{RunID: started.RunID, SessionID: started.SessionID}
+		if name := strings.TrimSpace(args.Name); name != "" && started.SessionID != "" {
+			if patchErr := gw.Patch(ctx, "/api/ai/session/update",
+				map[string]any{"sessionId": started.SessionID, "title": name}, nil); patchErr != nil {
+				return nil, nil, patchErr
+			}
+			out.Title = name
+		}
+		res, err := textResult(out)
 		return res, nil, err
 	})
 }

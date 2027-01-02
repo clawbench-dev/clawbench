@@ -189,6 +189,7 @@ type toolMeta struct {
 //     update_agent 的 provider_id 查 id。
 const (
 	GroupHistory  = "history"  // 对话记录：搜会话、项目清单、导出
+	GroupSession  = "session"  // 会话：启动一条新单聊会话并开始对话
 	GroupKB       = "kb"       // 知识库：检索 + 写入
 	GroupUsage    = "usage"    // 用量与花费
 	GroupTask     = "task"     // 定时任务（含事件任务要先查的仓库绑定）
@@ -208,7 +209,7 @@ const (
 // Groups 返回分组顺序，也是设置页弹窗里的展示顺序。
 func Groups() []string {
 	return []string{
-		GroupHistory, GroupKB, GroupUsage, GroupTask, GroupTodo, GroupWorkflow, GroupAgent, GroupSkill,
+		GroupHistory, GroupSession, GroupKB, GroupUsage, GroupTask, GroupTodo, GroupWorkflow, GroupAgent, GroupSkill,
 		GroupMemory, GroupMCP, GroupProfile, GroupSecret, GroupDevice, GroupProxy,
 		GroupBrowser,
 	}
@@ -230,6 +231,9 @@ var toolMetas = map[string]toolMeta{
 	"list_projects":        {Label: "列出项目", Group: GroupHistory, ReadOnly: true},
 	"get_message":          {Label: "读取历史消息", Group: GroupHistory, ReadOnly: true},
 	"export_session":       {Label: "导出历史会话", Group: GroupHistory, ReadOnly: true},
+
+	// ---- 会话：启动新单聊会话（写操作，执行前弹确认） ----
+	"start_chat": {Label: "启动单聊会话", Group: GroupSession, NeedsConfirm: true},
 
 	// ---- 知识库：检索、清单与写入全在一组（写入仍需确认，见 NeedsConfirm） ----
 	"search_knowledge_base": {Label: "搜索知识库", Group: GroupKB, ReadOnly: true},
@@ -269,6 +273,7 @@ var toolMetas = map[string]toolMeta{
 	"create_workflow":      {Label: "新建工作流", Group: GroupWorkflow},
 	"update_workflow":      {Label: "修改工作流", Group: GroupWorkflow},
 	"delete_workflow":      {Label: "删除工作流", Group: GroupWorkflow, NeedsConfirm: true},
+	"start_workflow":       {Label: "运行工作流", Group: GroupWorkflow, NeedsConfirm: true},
 	"list_agents":          {Label: "列出专家", Group: GroupAgent, ReadOnly: true},
 	"get_agent":            {Label: "查看专家", Group: GroupAgent, ReadOnly: true},
 	"create_agent":         {Label: "新建专家", Group: GroupAgent},

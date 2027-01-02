@@ -6529,6 +6529,7 @@ export default {
       mcpToolNeedsConfirm: '需确认',
       mcpToolGroup: {
         history: '对话记录',
+        session: '会话',
         kb: '知识库',
         usage: '用量与花费',
         task: '定时任务',

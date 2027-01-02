@@ -1980,6 +1980,8 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	confirm.SetSessionUnattendedLookup(service.SessionIsUnattended)
 	// 确认弹窗里要写清动的是哪个任务（「每日备份」每天 18:00）。
 	confirm.SetTaskLookup(service.GetTaskByID)
+	// 确认弹窗里要写清运行的是哪个工作流（「工作流「发布流程」」）。
+	confirm.SetWorkflowNameLookup(plugworkflow.GetWorkflowName)
 	// 确认弹窗里要写清删的是哪条待办（「待办「xxx」」）。
 	confirm.SetTodoTitleLookup(func(id int64) (string, error) {
 		t, err := plugtodo.GetTodoTitle(id)

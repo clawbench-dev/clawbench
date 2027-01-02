@@ -244,6 +244,15 @@ func getWorkflow(id string) (*Workflow, error) {
 	return scanWorkflow(row)
 }
 
+// GetWorkflowName 供确认弹窗描述用（cmd/server 注入给 confirm.SetWorkflowNameLookup）。
+func GetWorkflowName(id string) (string, bool) {
+	wf, err := getWorkflow(id)
+	if err != nil || wf == nil || wf.Name == "" {
+		return "", false
+	}
+	return wf.Name, true
+}
+
 // listWorkflows 按项目列流程，最近更新的在前。
 //
 // 全局流程（project_id = 0，含应用自带的工作流）每个项目都列出来。
