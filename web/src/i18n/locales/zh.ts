@@ -741,6 +741,8 @@ export default {
     disabled: '已停用',
     edit: '编辑',
     delete: '删除',
+    setDefault: '设为默认展示',
+    unsetDefault: '取消默认展示',
     deleteConfirm: '确定删除「{name}」吗？',
     provider: '模型提供商',
     credential: '凭据',

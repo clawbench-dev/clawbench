@@ -1139,6 +1139,7 @@ UNIQUE：`(type, key_id)`
 | notify_threshold | INTEGER | NOT NULL | `80` | 窗口已用百分比达到该值时提醒一次（0 = 不提醒） |
 | notify_exhausted | INTEGER | NOT NULL | `1` | 窗口用尽时是否再提醒一次 |
 | notify_state | TEXT | NOT NULL | `'{}'` | 已提醒状态（JSON：`窗口|重置时间 → warning/exhausted`），周期重置后自动重新武装 |
+| is_default | INTEGER | NOT NULL | `0` | 是否默认展示；同一时间最多一个为 1，页面 / 顶部浮层 / 手机端打开时优先显示它，未设置时回落到第一个已启用监控源 |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | 更新时间 |
 

@@ -46,6 +46,18 @@
           ></button>
           <button
             type="button"
+            class="um-icon-btn um-star-btn"
+            :class="{ active: m.isDefault }"
+            :title="m.isDefault ? t('usageMonitor.unsetDefault') : t('usageMonitor.setDefault')"
+            :aria-label="m.isDefault ? t('usageMonitor.unsetDefault') : t('usageMonitor.setDefault')"
+            :aria-pressed="m.isDefault"
+            :data-action="`default-monitor-${m.id}`"
+            @click="toggleDefault(m)"
+          >
+            <Star :size="14" :fill="m.isDefault ? 'currentColor' : 'none'" />
+          </button>
+          <button
+            type="button"
             class="um-icon-btn"
             :title="t('usageMonitor.edit')"
             :aria-label="t('usageMonitor.edit')"
@@ -204,7 +216,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Pencil, Plus, Trash2 } from 'lucide-vue-next'
+import { Pencil, Plus, Star, Trash2 } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import UsageProviderIcon from '@/components/common/UsageProviderIcon.vue'
 import '@/assets/modal-footer-btn.css'
@@ -221,6 +233,7 @@ const { target: panelFooterTarget } = useSettingsPanelFooter()
 const { confirm } = useDialog()
 const {
   monitors, providers, loaded, load, createMonitor, updateMonitor, deleteMonitor, testMonitor,
+  setDefaultMonitor,
 } = useUsageMonitors()
 
 const drawerOpen = ref(false)
@@ -399,6 +412,14 @@ async function toggleEnabled(m: UsageMonitor) {
   }
 }
 
+async function toggleDefault(m: UsageMonitor) {
+  try {
+    await setDefaultMonitor(m.id, !m.isDefault)
+  } catch {
+    // keep the old state; the list still reflects the server
+  }
+}
+
 async function removeMonitor(m: UsageMonitor) {
   const ok = await confirm(t('usageMonitor.deleteConfirm', { name: m.name }), { dangerous: true })
   if (!ok) return
@@ -436,6 +457,7 @@ async function removeMonitor(m: UsageMonitor) {
 .um-switch.on::after { transform: translateX(14px); }
 .um-icon-btn { border: 1px solid transparent; background: transparent; color: var(--text-muted); width: 28px; height: 28px; border-radius: var(--radius-sm); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .um-icon-btn:hover { background: color-mix(in srgb, var(--text-primary) 8%, transparent); color: var(--text-primary); }
+.um-star-btn.active { color: var(--color-warn, #d9730d); }
 .um-form { padding: var(--space-5) var(--space-7) var(--space-6); display: flex; flex-direction: column; gap: var(--space-4); }
 .um-provider-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .um-provider-option { display: flex; align-items: center; gap: 8px; padding: 8px 9px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-primary); cursor: pointer; font: inherit; font-size: var(--font-size-sm); color: var(--text-secondary); text-align: left; }

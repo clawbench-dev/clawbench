@@ -76,6 +76,40 @@ func TestServeUsageMonitors_CreateListRefreshDelete(t *testing.T) {
 	assert.True(t, testResp.OK)
 	assert.NotNil(t, testResp.Snapshot)
 
+	// isDefault can be toggled through the partial update; only one stays default.
+	firstID := created.ID
+	w = callHandler(ServeUsageMonitors, handlertest.NewRequest(t, http.MethodPost, "/api/usage/monitors", map[string]any{
+		"name": "第二个", "provider": "command", "command": cmd,
+	}))
+	require.Equal(t, http.StatusCreated, w.Code)
+	var second struct {
+		ID int64 `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &second))
+	secondID := strconv.FormatInt(second.ID, 10)
+	for _, want := range []struct {
+		id  int64
+		url string
+	}{{firstID, id}, {second.ID, secondID}} {
+		w = callHandler(ServeUsageMonitorSubRoutes, handlertest.NewRequest(t, http.MethodPut, "/api/usage/monitors/"+want.url, map[string]any{"isDefault": true}))
+		require.Equal(t, http.StatusOK, w.Code)
+	}
+	w = callHandler(ServeUsageMonitors, handlertest.NewRequest(t, http.MethodGet, "/api/usage/monitors", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	var withDefaults struct {
+		Monitors []struct {
+			ID        int64 `json:"id"`
+			IsDefault bool  `json:"isDefault"`
+		} `json:"monitors"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &withDefaults))
+	require.Len(t, withDefaults.Monitors, 2)
+	for _, m := range withDefaults.Monitors {
+		assert.Equal(t, m.ID == second.ID, m.IsDefault, "only the last marked monitor is the default")
+	}
+	w = callHandler(ServeUsageMonitorSubRoutes, handlertest.NewRequest(t, http.MethodDelete, "/api/usage/monitors/"+secondID, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+
 	// Delete removes it.
 	w = callHandler(ServeUsageMonitorSubRoutes, handlertest.NewRequest(t, http.MethodDelete, "/api/usage/monitors/"+id, nil))
 	require.Equal(t, http.StatusOK, w.Code)

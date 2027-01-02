@@ -736,6 +736,8 @@ export default {
     disabled: 'Disabled',
     edit: 'Edit',
     delete: 'Delete',
+    setDefault: 'Show by default',
+    unsetDefault: 'Stop showing by default',
     deleteConfirm: 'Delete "{name}"?',
     provider: 'Model provider',
     credential: 'Credential',

@@ -1481,6 +1481,13 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if _, err := store.WriteExec(dbschema.UsageMonitorsDDL); err != nil {
 		return fmt.Errorf("failed to create usage_monitors table: %w", err)
 	}
+	// usage_monitors.is_default: the CREATE above is a no-op on an existing
+	// database, so the column would never appear there.
+	if !tableHasColumn("usage_monitors", "is_default") {
+		if _, err := store.WriteExec("ALTER TABLE usage_monitors ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return fmt.Errorf("failed to add usage_monitors.is_default: %w", err)
+		}
+	}
 	// Mail client (accounts, folders, cached headers, attachments, drafts).
 	// Defined in mail_store.go so tests share one source of truth.
 	if _, err := store.WriteExec(dbschema.MailDDL); err != nil {

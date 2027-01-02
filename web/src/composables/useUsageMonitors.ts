@@ -36,6 +36,7 @@ export interface UsageMonitor {
   enabled: boolean
   notifyThreshold: number
   notifyExhausted: boolean
+  isDefault: boolean
   hasSecret: boolean
   createdAt?: string
   updatedAt?: string
@@ -62,6 +63,7 @@ export interface MonitorPayload {
   enabled?: boolean
   notifyThreshold?: number
   notifyExhausted?: boolean
+  isDefault?: boolean
 }
 
 export interface TestResult {
@@ -130,11 +132,31 @@ function applySnapshot(monitorId: number, snapshot: UsageSnapshot) {
   monitors.value = next
 }
 
-function ensureSelected() {
+function ensureSelected(preferDefault = false) {
+  // On load the server-side default wins: it is the one shared answer every
+  // device (page, header popover, phone panel) opens on. A local selection is
+  // only a fallback for installs that never marked a default. Later upserts
+  // keep whatever the user is currently looking at.
+  const def = preferDefault ? monitors.value.find((m) => m.isDefault && m.enabled) : undefined
+  if (def) {
+    selectedId.value = def.id
+    writeSelected(def.id)
+    return
+  }
   if (selectedId.value != null && monitors.value.some((m) => m.id === selectedId.value && m.enabled)) return
   const first = monitors.value.find((m) => m.enabled) ?? monitors.value[0]
   selectedId.value = first ? first.id : null
   writeSelected(selectedId.value)
+}
+
+/** Mark one monitor as the default shown on open (or clear it). */
+async function setDefaultMonitor(id: number, isDefault: boolean): Promise<void> {
+  const view = await apiPut<UsageMonitor>(`/api/usage/monitors/${id}`, { isDefault })
+  monitors.value = monitors.value.map((m) =>
+    m.id === view.id ? { ...m, ...view } : { ...m, isDefault: isDefault ? false : m.isDefault },
+  )
+  if (isDefault) select(view.id)
+  ensureSelected()
 }
 
 function load(): Promise<void> {
@@ -146,7 +168,7 @@ function load(): Promise<void> {
       const data = await apiGet<{ monitors: UsageMonitor[]; providers: UsageProviderInfo[] }>('/api/usage/monitors')
       monitors.value = data.monitors ?? []
       providers.value = data.providers ?? []
-      ensureSelected()
+      ensureSelected(true)
       loaded.value = true
     } catch (err) {
       error.value = err instanceof Error ? err.message : String(err)
@@ -213,6 +235,7 @@ async function testMonitor(payload: MonitorPayload): Promise<TestResult> {
 }
 
 const enabledMonitors = computed(() => monitors.value.filter((m) => m.enabled))
+const defaultMonitor = computed(() => monitors.value.find((m) => m.isDefault) ?? null)
 const selected = computed(() => {
   const found = monitors.value.find((m) => m.id === selectedId.value)
   return found ?? enabledMonitors.value[0] ?? monitors.value[0] ?? null
@@ -227,6 +250,7 @@ export function useUsageMonitors() {
     selectedId,
     selected,
     enabledMonitors,
+    defaultMonitor,
     loading,
     loaded,
     error,
@@ -239,6 +263,7 @@ export function useUsageMonitors() {
     deleteMonitor,
     refreshMonitor,
     testMonitor,
+    setDefaultMonitor,
   }
 }
 

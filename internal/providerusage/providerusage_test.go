@@ -137,6 +137,39 @@ func TestStoreCRUDAndSecret(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotFound)
 }
 
+func TestStoreDefaultMonitorIsExclusive(t *testing.T) {
+	setupDB(t)
+	a, err := CreateMonitor(Monitor{Name: "A", Provider: ProviderClaude, Enabled: true})
+	require.NoError(t, err)
+	b, err := CreateMonitor(Monitor{Name: "B", Provider: ProviderClaude, Enabled: true})
+	require.NoError(t, err)
+	assert.False(t, a.IsDefault)
+
+	yes := true
+	got, err := UpdateMonitor(a.ID, MonitorPatch{IsDefault: &yes})
+	require.NoError(t, err)
+	assert.True(t, got.IsDefault)
+
+	// Marking the second one clears the first: only one default can exist.
+	got, err = UpdateMonitor(b.ID, MonitorPatch{IsDefault: &yes})
+	require.NoError(t, err)
+	assert.True(t, got.IsDefault)
+	first, err := GetMonitor(a.ID)
+	require.NoError(t, err)
+	assert.False(t, first.IsDefault)
+
+	// Clearing the default leaves none.
+	no := false
+	got, err = UpdateMonitor(b.ID, MonitorPatch{IsDefault: &no})
+	require.NoError(t, err)
+	assert.False(t, got.IsDefault)
+	list, err := ListMonitors()
+	require.NoError(t, err)
+	for _, m := range list {
+		assert.False(t, m.IsDefault)
+	}
+}
+
 func TestValidateMonitor(t *testing.T) {
 	assert.Error(t, ValidateMonitor(Monitor{Name: "", Provider: ProviderClaude}))
 	assert.Error(t, ValidateMonitor(Monitor{Name: "x", Provider: "nope"}))

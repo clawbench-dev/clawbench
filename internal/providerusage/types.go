@@ -59,9 +59,13 @@ type Monitor struct {
 	Enabled         bool   `json:"enabled"`
 	NotifyThreshold int    `json:"notifyThreshold"`
 	NotifyExhausted bool   `json:"notifyExhausted"`
-	HasSecret       bool   `json:"hasSecret"`
-	CreatedAt       string `json:"createdAt,omitempty"`
-	UpdatedAt       string `json:"updatedAt,omitempty"`
+	// IsDefault marks the monitor the page, header popover and phone panel
+	// open on. At most one monitor carries it; a user without a local
+	// selection falls back to the first enabled monitor.
+	IsDefault bool   `json:"isDefault"`
+	HasSecret bool   `json:"hasSecret"`
+	CreatedAt string `json:"createdAt,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 
 	// Secret is write-only: never serialized into an API response.
 	Secret string `json:"-"`
