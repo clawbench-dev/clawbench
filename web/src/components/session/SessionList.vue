@@ -1014,7 +1014,9 @@ onUnmounted(() => {
   justify-content: center;
   gap: var(--space-2, 4px);
   padding: calc(6 * var(--dp)) calc(10 * var(--dp));
+  border: 0;
   border-top: 1px solid var(--border-color, #dee2e6);
+  border-radius: 0;
   background: var(--bg-secondary, #f5f5f5);
   font: inherit;
   font-size: var(--font-size-xs);
