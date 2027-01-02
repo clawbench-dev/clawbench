@@ -752,7 +752,7 @@ export default {
     nameHint: 'The same provider can be added more than once; use the name to tell accounts apart.',
     command: 'Command',
     commandPlaceholder: 'e.g. python3 ~/scripts/claude-usage.py',
-    commandHint: 'The server runs this command on a timer and reads the JSON it writes to stdout; the key is passed as CLAWBENCH_USAGE_KEY.',
+    commandHint: 'The server runs this command on a timer and reads the JSON it writes to stdout; the key is passed as CLAWBENCH_USAGE_KEY. Read the built-in skill usage-monitor-authoring before writing your own script.',
     interval: 'Refresh interval (seconds)',
     timeout: 'Timeout (seconds)',
     secret: 'Secret (optional)',
